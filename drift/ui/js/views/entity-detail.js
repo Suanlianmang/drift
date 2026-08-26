@@ -2,38 +2,11 @@
 // detail page. Mirrors views/elements.js's element (singular) detail route
 // alongside its elements (plural) list route.
 //
-// Three sections: header (name/status/rationale/hypothesis/focus), all
-// variants (not just the selected one) with a per-variant select action,
-// a decision log (this entity's deltas, newest first), and a compare
-// section scoped to *this entity's own variants* — check 2-4 variants
-// above and their rendered files appear side by side below. Compare
-// selection is local page state (module-level, keyed per entity), not the
-// removed global store.compareSelection.
+// Two sections: header (name/status/rationale/hypothesis/focus), all
+// variants (not just the selected one) with a view link and a per-variant
+// select action, and a decision log (this entity's deltas, newest first).
 
 import { h } from "/ui/js/dom.js";
-
-const COMPARE_MAX = 4;
-
-// Keyed per entity so navigating from one entity's detail page to another's
-// (without an intervening full reload) starts with an empty selection
-// instead of leaking the previous entity's variant ids.
-let compareState = { key: null, ids: [] };
-
-function compareStateFor(entityType, entityId) {
-  const key = `${entityType}:${entityId}`;
-  if (compareState.key !== key) compareState = { key, ids: [] };
-  return compareState;
-}
-
-function toggleCompareId(state, variantId) {
-  const index = state.ids.indexOf(variantId);
-  if (index >= 0) {
-    state.ids.splice(index, 1);
-    return;
-  }
-  if (state.ids.length >= COMPARE_MAX) return;
-  state.ids.push(variantId);
-}
 
 function entityHeader(entity) {
   const notes = [
@@ -51,32 +24,22 @@ function entityHeader(entity) {
   ]);
 }
 
-function variantCard(entityType, entity, variant, state, actions) {
+function variantCard(entityType, entity, variant, actions) {
   const isSelected = variant.file === entity.selected_file;
-  const checked = state.ids.includes(variant.id);
+  const viewHref = `/design/${variant.file}`;
 
   return h("div", { class: "card" }, [
     h("div", { class: "card-preview" }, [
-      h("iframe", { src: `/design/${variant.file}`, tabIndex: -1 }),
+      h("iframe", { src: viewHref, tabIndex: -1 }),
+      h("a", { class: "card-view-link", href: viewHref, target: "_blank", rel: "noopener" }),
     ]),
     h("div", { class: "card-body" }, [
-      h("div", { class: "card-title" }, variant.label || variant.file),
+      h("a", { class: "card-title", href: viewHref, target: "_blank", rel: "noopener" }, variant.label || variant.file),
       h("div", { class: "card-meta" }, [
         isSelected ? h("span", { class: "badge status-approved" }, "selected") : h("span", { class: "badge" }, variant.file),
       ]),
       variant.rationale ? h("div", { class: "card-meta" }, variant.rationale) : null,
       h("div", { class: "card-actions" }, [
-        h("label", { class: "compare-check" }, [
-          h("input", {
-            type: "checkbox",
-            checked,
-            onclick: () => {
-              toggleCompareId(state, variant.id);
-              actions.rerender();
-            },
-          }),
-          " Compare",
-        ]),
         isSelected
           ? null
           : h("button", { class: "btn", onclick: () => actions.selectVariant(variant) }, "Select this variant"),
@@ -97,26 +60,6 @@ function deltaRow(delta) {
   ]);
 }
 
-function compareSection(entity, state) {
-  if (state.ids.length < 2) {
-    return h("div", { class: "empty-state" }, "Check 2-4 variants above to compare them side by side.");
-  }
-  const selected = state.ids
-    .map((id) => (entity.variants || []).find((v) => v.id === id))
-    .filter(Boolean);
-
-  return h("div", { class: "grid" }, selected.map((variant) =>
-    h("div", { class: "card" }, [
-      h("div", { class: "card-preview", style: { aspectRatio: "16 / 10" } }, [
-        h("iframe", { src: `/design/${variant.file}`, tabIndex: -1 }),
-      ]),
-      h("div", { class: "card-body" }, [
-        h("div", { class: "card-title" }, variant.label || variant.file),
-      ]),
-    ])
-  ));
-}
-
 export function entityDetailView(entityType, label) {
   return async function render(container, { api, params, rerender }) {
     const id = Number(params.id);
@@ -134,7 +77,6 @@ export function entityDetailView(entityType, label) {
       return;
     }
 
-    const state = compareStateFor(entityType, id);
     const variants = entity.variants || [];
 
     async function selectVariant(variant) {
@@ -155,10 +97,8 @@ export function entityDetailView(entityType, label) {
         entityHeader(entity),
         h("div", { class: "section-title" }, `Variants (${variants.length})`),
         variants.length
-          ? h("div", { class: "grid" }, variants.map((v) => variantCard(entityType, entity, v, state, { rerender, selectVariant })))
+          ? h("div", { class: "grid" }, variants.map((v) => variantCard(entityType, entity, v, { selectVariant })))
           : h("div", { class: "empty-state" }, "No variants yet."),
-        h("div", { class: "section-title" }, "Compare"),
-        compareSection(entity, state),
         h("div", { class: "section-title" }, `Decision log (${deltas.length})`),
         deltas.length
           ? h("div", { class: "delta-list" }, deltas.map(deltaRow))
