@@ -35,18 +35,21 @@ export function mount(root, node) {
   root.replaceChildren(node);
 }
 
-// Reference viewport width a thumbnail iframe renders its page at before
+// Reference viewport size a thumbnail iframe renders its page at before
 // being scaled down to fit its container. Keep in sync with
 // components.css's `.card-preview iframe` width/height rule.
 const PREVIEW_REFERENCE_WIDTH = 480;
+const PREVIEW_REFERENCE_HEIGHT = 900;
 
-// Mounts an iframe that always renders its src at PREVIEW_REFERENCE_WIDTH,
+// Mounts an iframe that always renders its src at the reference size above,
 // then shrinks the whole thing with a CSS transform (driven by the
 // `--preview-scale` custom property, see .card-preview iframe) to fit
-// whatever width its container actually ends up at. This shows the entire
-// page in a thumbnail, instead of native-scale content getting cropped by
-// the container's overflow:hidden. Caller must place the returned element
-// inside a positioned container (`.card-preview` already is) whose width
+// whatever box its container actually ends up at. Scale is the smaller of
+// the width-ratio and height-ratio ("contain" fit) so the entire reference
+// canvas is always visible — never cropped by the container's
+// overflow:hidden, even for content (e.g. vertically-centered layouts) that
+// sits below the top of the canvas. Caller must place the returned element
+// inside a positioned container (`.card-preview` already is) whose box
 // should drive the scale.
 export function previewIframe(props) {
   const iframe = h("iframe", { ...props, tabIndex: -1 });
@@ -54,9 +57,13 @@ export function previewIframe(props) {
   function scaleToFit() {
     const container = iframe.parentElement;
     if (!container) return;
-    const width = container.getBoundingClientRect().width;
-    if (width <= 0) return;
-    iframe.style.setProperty("--preview-scale", width / PREVIEW_REFERENCE_WIDTH);
+    const rect = container.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const scale = Math.min(
+      rect.width / PREVIEW_REFERENCE_WIDTH,
+      rect.height / PREVIEW_REFERENCE_HEIGHT,
+    );
+    iframe.style.setProperty("--preview-scale", scale);
   }
 
   iframe.addEventListener("load", scaleToFit);
