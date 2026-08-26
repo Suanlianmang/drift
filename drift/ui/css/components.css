@@ -19,15 +19,19 @@
   position: absolute;
   top: 0;
   left: 0;
-  /* Reference viewport the page renders at — see dom.js's previewIframe,
-     which sets --preview-scale to shrink this down to the container's
-     actual width so the whole page shows, not just a native-scale crop. */
+  /* Reference viewport width the page renders at — see dom.js's
+     previewIframe, which sets --preview-scale to shrink this down to the
+     container's actual size so the whole page shows, not just a
+     native-scale crop. */
   width: 480px;
   /* reset.css sets `img, iframe { max-width: 100% }`, which would clamp
      this fixed reference width down to the container's own width before
      the scale transform below ever runs — cancel it so the iframe always
      renders its full reference-size page. */
   max-width: none;
+  /* Fallback only, in case JS hasn't run yet — previewIframe immediately
+     sets an inline height (which wins over this) and then replaces it with
+     the page's real measured content height once its own iframe loads. */
   height: 900px;
   border: 0;
   pointer-events: none;

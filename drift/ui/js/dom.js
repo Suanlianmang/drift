@@ -35,38 +35,79 @@ export function mount(root, node) {
   root.replaceChildren(node);
 }
 
-// Reference viewport size a thumbnail iframe renders its page at before
+// Reference viewport width a thumbnail iframe renders its page at before
 // being scaled down to fit its container. Keep in sync with
-// components.css's `.card-preview iframe` width/height rule.
+// components.css's `.card-preview iframe` width rule.
 const PREVIEW_REFERENCE_WIDTH = 480;
-const PREVIEW_REFERENCE_HEIGHT = 900;
 
-// Mounts an iframe that always renders its src at the reference size above,
-// then shrinks the whole thing with a CSS transform (driven by the
+// Height the iframe renders at before its real content height is known, and
+// doubles as the assumed viewport for `min-height: 100vh` pages (e.g.
+// login.html): their 100vh resolves against whatever height the iframe has
+// *at that moment*, so this is effectively "how tall a viewport those pages
+// are designed to fill." 900 was the project's original assumption (see
+// components.css) and stays generous enough that no seeded design's
+// content-driven height (~400-550px in practice) gets clamped by it —
+// content-driven pages report their own real, shorter height regardless of
+// this number (see measureContentHeight's use of body.scrollHeight below).
+const PREVIEW_MEASURE_HEIGHT = 900;
+
+// Mounts an iframe that renders its src at a fixed reference width (see
+// above) and is scaled down with a CSS transform (driven by the
 // `--preview-scale` custom property, see .card-preview iframe) to fit
-// whatever box its container actually ends up at. Scale is the smaller of
-// the width-ratio and height-ratio ("contain" fit) so the entire reference
-// canvas is always visible — never cropped by the container's
-// overflow:hidden, even for content (e.g. vertically-centered layouts) that
-// sits below the top of the canvas. Caller must place the returned element
-// inside a positioned container (`.card-preview` already is) whose box
-// should drive the scale.
+// whatever box its container actually ends up at. Height is not blindly
+// assumed: the iframe first loads at PREVIEW_MEASURE_HEIGHT, then once
+// loaded we read the page's real content height (body.scrollHeight) and use
+// that for both the iframe's own height and the height-ratio term of the
+// scale calc. Scale is the smaller of the width-ratio and height-ratio
+// ("contain" fit) so the entire canvas is always visible — never cropped by
+// the container's overflow:hidden — while no longer leaving large unused
+// space for content shorter than PREVIEW_MEASURE_HEIGHT. Caller must place
+// the returned element inside a positioned container (`.card-preview`
+// already is) whose box should drive the scale.
 export function previewIframe(props) {
   const iframe = h("iframe", { ...props, tabIndex: -1 });
+  iframe.style.height = `${PREVIEW_MEASURE_HEIGHT}px`;
+
+  // Real content height in CSS px, filled in once by measureContentHeight
+  // after the iframe's page loads. Null until then — scaleToFit falls back
+  // to the measurement height so nothing crops before the real number is
+  // known. Cached here (not re-read on every scaleToFit call) so a resize
+  // doesn't re-trigger a contentDocument reflow.
+  let measuredHeight = null;
 
   function scaleToFit() {
     const container = iframe.parentElement;
     if (!container) return;
     const rect = container.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
+    const referenceHeight = measuredHeight ?? PREVIEW_MEASURE_HEIGHT;
     const scale = Math.min(
       rect.width / PREVIEW_REFERENCE_WIDTH,
-      rect.height / PREVIEW_REFERENCE_HEIGHT,
+      rect.height / referenceHeight,
     );
     iframe.style.setProperty("--preview-scale", scale);
   }
 
-  iframe.addEventListener("load", scaleToFit);
+  function measureContentHeight() {
+    const doc = iframe.contentDocument;
+    if (!doc) return;
+    // documentElement.scrollHeight is NOT usable here: per spec, the root
+    // element's scrollHeight is always at least the viewport's clientHeight
+    // — i.e. it always reports back (at minimum) the iframe's own forced
+    // height, regardless of how short the actual content is. body.scrollHeight
+    // is the one that reflects real content height for content-driven pages,
+    // while still correctly reporting a full-viewport height for pages that
+    // deliberately stretch to it (e.g. login.html's `body { min-height:
+    // 100vh }`, verified to report 900 there vs. ~400-550 for content-driven
+    // pages at this same reference height).
+    const height = doc.body ? doc.body.scrollHeight : doc.documentElement.scrollHeight;
+    if (height <= 0) return;
+    measuredHeight = height;
+    iframe.style.height = `${measuredHeight}px`;
+    scaleToFit();
+  }
+
+  iframe.addEventListener("load", measureContentHeight);
   // Mount is synchronous but layout of the container (grid column width)
   // only settles after the browser's next paint — scale once more on the
   // next frame so the size is right even before the iframe's own load
