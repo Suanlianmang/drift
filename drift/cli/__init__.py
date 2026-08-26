@@ -52,7 +52,7 @@ def main(argv: list[str], out) -> int:
             result = dispatch_entity(_ENTITY_GROUPS[args.group], args)
         elif args.group == "elements":
             result = dispatch_elements(args)
-        elif args.group in {"rules", "audit", "lint", "check", "suggestions", "scan"}:
+        elif args.group in {"rules", "audit", "lint", "check", "suggestions", "scan", "link-impl"}:
             result = dispatch_quality(args)
         elif args.group == "colors":
             result = dispatch_colors(args)

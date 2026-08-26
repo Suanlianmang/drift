@@ -25,13 +25,32 @@ Response = tuple[int, dict, bytes]
 # ---------------------------------------------------------------------------
 
 _measurements: dict[str, dict] = {}
+_MEASUREMENTS_MAX = 256  # a long-lived server must not accumulate this unbounded
 
-# In-memory elements.css cache, invalidated on any element/param write.
-_elements_css_cache: dict[str, str] = {"css": ""}
+# elements.css cache, keyed on a DB-derived stamp rather than an in-process
+# flag. drift elements set/approve/fork and the scanner all write params via
+# db/elements.py's set_param from CLI processes separate from any running
+# server — an in-process "dirty" flag never sees those writes, so the server
+# would keep serving a stale stylesheet forever. MAX(updated_at) across
+# elements/element_params is cheap to recompute per request and reflects
+# every writer, in-process or not.
+_elements_css_cache: dict[str, str] = {"stamp": "", "css": ""}
 
 
-def invalidate_elements_css() -> None:
-    _elements_css_cache["css"] = ""
+def _elements_css_stamp(db_path=None) -> str:
+    """Return the latest updated_at across elements/element_params, or ''."""
+    from drift.db import get_db
+
+    conn = get_db(db_path)
+    row = conn.execute(
+        "SELECT MAX(stamp) AS stamp FROM ("
+        "  SELECT MAX(updated_at) AS stamp FROM elements "
+        "  UNION ALL "
+        "  SELECT MAX(updated_at) AS stamp FROM element_params"
+        ")"
+    ).fetchone()
+    conn.close()
+    return row["stamp"] or ""
 
 
 def _json_response(data, status: int = 200) -> Response:
@@ -169,8 +188,6 @@ def handle(method: str, path: str, query: dict, body: bytes, db_path=None) -> Re
             return _json_response(element) if element else _error("element not found", 404)
         if method == "DELETE":
             deleted = elements_db.delete_element(element_id, db_path)
-            if deleted:
-                invalidate_elements_css()
             return _json_response({"deleted": True}) if deleted else _error("not found", 404)
 
     match = _RE_ELEMENT_PARAMS.match(path)
@@ -193,6 +210,9 @@ def handle(method: str, path: str, query: dict, body: bytes, db_path=None) -> Re
     if match:
         token = match.group(1)
         if method == "POST":
+            if token not in _measurements and len(_measurements) >= _MEASUREMENTS_MAX:
+                oldest_token = next(iter(_measurements))
+                del _measurements[oldest_token]
             _measurements[token] = data
             return _json_response({"stored": True})
         if method == "GET":
@@ -312,7 +332,6 @@ def _create_element(data: dict, db_path) -> Response:
         element = elements_db.create_element(role, variant, db_path)
     except (ValueError, AssertionError) as exc:
         return _error(str(exc))
-    invalidate_elements_css()
     return _json_response(element, 201)
 
 
@@ -325,7 +344,6 @@ def _patch_element_params(element_id: int, data: dict, db_path) -> Response:
             result = elements_db.set_param(element_id, name, value, source="set", db_path=db_path)
     except (ValueError, AssertionError) as exc:
         return _error(str(exc))
-    invalidate_elements_css()
     return _json_response(result)
 
 
@@ -354,7 +372,6 @@ def _fork_element(element_id: int, data: dict, db_path) -> Response:
         result = elements_db.fork_element(element["key"], variant, reason, resolved_values, db_path)
     except (ValueError, AssertionError) as exc:
         return _error(str(exc))
-    invalidate_elements_css()
     return _json_response(result, 201)
 
 
@@ -362,9 +379,21 @@ def _fork_element(element_id: int, data: dict, db_path) -> Response:
 # elements.css generation
 # ---------------------------------------------------------------------------
 
+def _escape_css_selector(value: str) -> str:
+    """Escape a value for safe interpolation inside a CSS attribute-selector
+    string, e.g. [data-drift="VALUE"].
+
+    Defense in depth: db/elements.py's _make_key already restricts role and
+    variant to a safe charset, so a crafted key should never reach here —
+    but generation must not rely on that invariant blindly.
+    """
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "").replace("\r", "")
+
+
 def generate_elements_css(db_path=None, use_cache: bool = True) -> str:
     """Generate the aggregate stylesheet: one [data-drift="key"] block per element."""
-    if use_cache and _elements_css_cache["css"]:
+    stamp = _elements_css_stamp(db_path)
+    if use_cache and stamp and stamp == _elements_css_cache["stamp"]:
         return _elements_css_cache["css"]
 
     blocks = []
@@ -372,9 +401,10 @@ def generate_elements_css(db_path=None, use_cache: bool = True) -> str:
         if not element["params"]:
             continue
         declarations = "\n".join(f"  --{name}: {value};" for name, value in sorted(element["params"].items()))
-        blocks.append(f'[data-drift="{element["key"]}"] {{\n{declarations}\n}}')
+        blocks.append(f'[data-drift="{_escape_css_selector(element["key"])}"] {{\n{declarations}\n}}')
 
     css = "\n\n".join(blocks) + ("\n" if blocks else "")
     if use_cache:
+        _elements_css_cache["stamp"] = stamp
         _elements_css_cache["css"] = css
     return css

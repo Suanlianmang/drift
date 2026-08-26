@@ -8,20 +8,18 @@ and DB writes; analysis/scan.py stays a pure str -> ScanResult function.
 
 import argparse
 import hashlib
-import re
 
 from drift import paths
 from drift.analysis import contrast as contrast_analysis
 from drift.analysis import lint as lint_analysis
 from drift.analysis import promote as promote_analysis
 from drift.analysis import similarity as similarity_analysis
+from drift.analysis.normalize import parse_custom_properties
 from drift.analysis.scan import scan_html, shingle, structural_signature
 from drift.db import deltas as deltas_db
 from drift.db import elements as elements_db
 from drift.db import entities as entities_db
 from drift.db import quality as quality_db
-
-_RE_STYLE_PROP = re.compile(r'--([\w-]+)\s*:\s*([^;]+);?')
 
 
 def build_quality_parsers(sub) -> None:
@@ -102,10 +100,16 @@ def run_scan(force: bool = False) -> dict:
         hosts_for_file = hosts_by_file.get(path.name, [])
 
         for occurrence in result.elements:
-            element = elements_db.get_or_create_element(occurrence.role, occurrence.variant, origin="scanned")
+            try:
+                element = elements_db.get_or_create_element(occurrence.role, occurrence.variant, origin="scanned")
+            except ValueError:
+                # data-drift="role/variant" with a role or variant outside the
+                # safe key charset (db/elements.py's _make_key) — skip this
+                # occurrence rather than aborting the whole scan.
+                continue
             elements_seen.add(element["key"])
             if occurrence.has_inline_override and occurrence.inline_style:
-                overrides = {m.group(1): m.group(2).strip() for m in _RE_STYLE_PROP.finditer(occurrence.inline_style)}
+                overrides = parse_custom_properties(occurrence.inline_style)
                 if overrides:
                     elements_db.replace_scanned_params(element["id"], overrides)
             for host_type, host_id in hosts_for_file:
@@ -131,16 +135,22 @@ def _rebuild_scanned_component_usage(include_file: str, screen_id: int, screen_f
     """If an include filename matches a registered component's variant file, record scanned usage."""
     from drift.db import get_db
 
-    for component in entities_db.list_entities("component"):
-        if any(v["file"] == include_file for v in component["variants"]):
-            conn = get_db(None)
-            conn.execute(
-                "INSERT OR IGNORE INTO component_usage (component_id, screen_id, origin, variant_id, file) "
-                "VALUES (?, ?, 'scanned', NULL, ?)",
-                (component["id"], screen_id, screen_file),
-            )
-            conn.commit()
-            conn.close()
+    matches = [
+        component for component in entities_db.list_entities("component")
+        if any(v["file"] == include_file for v in component["variants"])
+    ]
+    if not matches:
+        return
+
+    conn = get_db(None)
+    for component in matches:
+        conn.execute(
+            "INSERT OR IGNORE INTO component_usage (component_id, screen_id, origin, variant_id, file) "
+            "VALUES (?, ?, 'scanned', NULL, ?)",
+            (component["id"], screen_id, screen_file),
+        )
+    conn.commit()
+    conn.close()
 
 
 def _cmd_scan(args: argparse.Namespace) -> dict:
@@ -179,11 +189,6 @@ def _cmd_audit(_args: argparse.Namespace) -> dict:
 
 
 def _cmd_lint(args: argparse.Namespace) -> dict:
-    known_keys = {e["key"] for e in elements_db.list_elements()}
-    managed_params: set[str] = set()
-    for element in elements_db.list_elements():
-        managed_params |= set(element["params"])
-
     files = [paths.DESIGN_DIR / args.file] if getattr(args, "file", None) else sorted(
         p for p in paths.DESIGN_DIR.iterdir() if p.is_file() and p.suffix.lower() == ".html"
     ) if paths.DESIGN_DIR.is_dir() else []
@@ -193,8 +198,7 @@ def _cmd_lint(args: argparse.Namespace) -> dict:
         if not path.exists():
             continue
         text = path.read_text(encoding="utf-8")
-        scan = scan_html(text)
-        issues = lint_analysis.run_all(text, scan, path.name, known_keys, managed_params)
+        issues = lint_analysis.run_all(text, path.name)
         all_issues.extend(issues)
 
     lines = [f"=== LINT: {len(all_issues)} issue(s) ==="]
@@ -244,11 +248,12 @@ def _cmd_check_impl(_args: argparse.Namespace) -> dict:
         current_hash = _file_hash(text)
 
         screen = entities_db.get_entity("screen", link["screen_id"])
-        mock_keys, shipped_keys = set(), {m.group(1) for m in re.finditer(r'data-drift="([^"]+)"', text)}
+        mock_keys: set[str] = set()
+        shipped_keys = {e.key for e in scan_html(text).elements}
         if screen and screen.get("selected_file"):
             mock_path = paths.DESIGN_DIR / screen["selected_file"]
             if mock_path.exists():
-                mock_keys = {m.group(1) for m in re.finditer(r'data-drift="([^"]+)"', mock_path.read_text(encoding="utf-8"))}
+                mock_keys = {e.key for e in scan_html(mock_path.read_text(encoding="utf-8")).elements}
 
         results.append({
             **link,

@@ -48,10 +48,11 @@ def build_top_parsers(sub) -> None:
     p_av.add_argument("--rationale", default=None)
 
     p_sc = sub.add_parser("screenshot", help="Screenshot the selected file, or a specific variant")
-    p_sc.add_argument("--type", choices=_ENTITY_TYPES, default=None)
+    p_sc.add_argument("--type", choices=_ENTITY_TYPES, default=None,
+                       help="Required alongside --variant-id (variant ids are only unique per entity type)")
     p_sc.add_argument("--id", type=int, default=None)
     p_sc.add_argument("--variant-id", type=int, default=None, dest="variant_id",
-                       help="Capture this exact variant, no select/reselect dance")
+                       help="Capture this exact variant, no select/reselect dance. Requires --type.")
     p_sc.add_argument("--width", type=int, default=1280)
     p_sc.add_argument("--height", type=int, default=800, help="Ignored when --element is set (crop height is measured, not chosen)")
     p_sc.add_argument("--js", default=None)
@@ -73,7 +74,9 @@ def build_top_parsers(sub) -> None:
     p_exp.add_argument("--id", type=int, required=True)
 
     p_cmp = sub.add_parser("compare", help="Capture a contact-sheet PNG of 1-4 variants (server must be running)")
-    p_cmp.add_argument("--variant-ids", required=True, dest="variant_ids", help="Comma-separated variant IDs, e.g. 24,27,28")
+    p_cmp.add_argument("--variant-ids", required=True, dest="variant_ids",
+                        help="Comma-separated type:id pairs, e.g. screen:24,component:5 "
+                             "(variant ids are only unique per entity type, so the type is required)")
     p_cmp.add_argument("--width", type=int, default=1200)
     p_cmp.add_argument("--height", type=int, default=900)
 
@@ -104,8 +107,20 @@ def _cmd_init(_args: argparse.Namespace) -> dict:
 
     if paths.DESIGN_DIR.is_dir():
         html_files = sorted(p.name for p in paths.DESIGN_DIR.iterdir() if p.name.lower().endswith(".html"))
-        count = _seed_from_design(html_files) if html_files else 0
-        lines.append(f"Seeded {count} screen(s) from .drift/design/." if count else ".drift/design/ found but no HTML files to seed.")
+        # Idempotency: re-seeding a project that already has entities would
+        # duplicate every screen (schema uses CREATE TABLE IF NOT EXISTS, so
+        # a second `init` otherwise succeeds silently and doubles up).
+        # Grouping-then-creating can't be made incremental without risking a
+        # half-seeded screen (new variant of an already-seeded group creating
+        # a second screen of the same name), so refuse outright instead.
+        already_has_entities = any(entities_db.list_entities(t) for t in _ENTITY_TYPES)
+        if already_has_entities:
+            lines.append("Screens/components/flows already exist — skipping seed (init is not meant to be re-run after entities exist).")
+        elif html_files:
+            count = _seed_from_design(html_files)
+            lines.append(f"Seeded {count} screen(s) from .drift/design/.")
+        else:
+            lines.append(".drift/design/ found but no HTML files to seed.")
     else:
         lines.append("No .drift/design/ directory found — skipping seed.")
 
@@ -348,7 +363,8 @@ def _cmd_serve(args: argparse.Namespace) -> dict:
 
     server_module = "drift.server.app"
     port = getattr(args, "port", 7842)
-    os.environ.setdefault("DRIFT_PORT", str(port))
+    os.environ["DRIFT_PORT"] = str(port)  # plain assignment: setdefault would silently ignore --port
+                                            # if DRIFT_PORT happened to already be exported in the shell
     subprocess.run([sys.executable, "-c", f"import os; from drift import paths as p; from pathlib import Path; "
                                             f"p.configure(Path.cwd()); from drift.server.app import serve; "
                                             f"serve('127.0.0.1', int(os.environ.get('DRIFT_PORT', {port})))"])
@@ -431,23 +447,40 @@ def _cmd_add_variant(args: argparse.Namespace) -> dict:
     return {"kind": "lines", "lines": lines, "data": variant}
 
 
-def _running_server_port() -> int | None:
-    """Return the drift server's port if a live process is behind the PID file, else None."""
+def _running_server_info() -> dict | None:
+    """Return {"pid", "port", "js_nonce"} for a live drift server, else None.
+
+    Reads ~/.drift/server.json, written by server/app.py's serve() — the
+    only source of truth for what port/nonce a separately-started server
+    actually bound (the CLI's own DRIFT_PORT env var is unrelated to that).
+    """
+    import json
     import os
 
-    if not paths.PID_FILE.exists():
+    if not paths.SERVER_INFO_FILE.exists():
         return None
     try:
-        pid = int(paths.PID_FILE.read_text().strip())
-        os.kill(pid, 0)
-    except (ProcessLookupError, ValueError):
+        info = json.loads(paths.SERVER_INFO_FILE.read_text())
+        os.kill(int(info["pid"]), 0)
+    except (ProcessLookupError, ValueError, OSError, KeyError, json.JSONDecodeError):
         return None
-    return int(os.environ.get("DRIFT_PORT", "7842"))
+    return info
+
+
+def _running_server_port() -> int | None:
+    """Return the drift server's port if a live process is behind server.json, else None."""
+    info = _running_server_info()
+    return int(info["port"]) if info else None
 
 
 def _build_capture_url(selected_file: str, port: int | None, js: str | None, classes: list[str],
-                        extra_query: list[tuple[str, str]] | None = None) -> tuple[str, list[str]]:
-    """Build the URL + extra Chrome args for one capture pass."""
+                        js_nonce: str | None = None, extra_query: list[tuple[str, str]] | None = None) -> tuple[str, list[str]]:
+    """Build the URL + extra Chrome args for one capture pass.
+
+    js_nonce must match the running server's per-process nonce (from
+    _running_server_info) or the server drops ?js= silently — see
+    server/static.py's _build_injection_script.
+    """
     from urllib.parse import urlencode
 
     if port is None:
@@ -456,11 +489,13 @@ def _build_capture_url(selected_file: str, port: int | None, js: str | None, cla
     params = [("class", c) for c in classes] + list(extra_query or [])
     if js:
         params.append(("js", js))
+        if js_nonce:
+            params.append(("token", js_nonce))
     url = f"http://localhost:{port}/design/{selected_file}" + ("?" + urlencode(params) if params else "")
     return url, ["--virtual-time-budget=5000"]
 
 
-def _capture_element(selected_file: str, selector: str, viewport_width: int, port: int, out) -> str | None:
+def _capture_element(selected_file: str, selector: str, viewport_width: int, port: int, js_nonce: str | None, out) -> str | None:
     """Two-pass element capture (P4/D5): measure the bbox, then crop to it.
 
     Returns an error message string, or None on success (out is written).
@@ -473,7 +508,7 @@ def _capture_element(selected_file: str, selector: str, viewport_width: int, por
 
     token = ids.token()
     measure_js = layout_pin_script(viewport_width) + measure_script(selector, token, port)
-    measure_url, measure_extra = _build_capture_url(selected_file, port, measure_js, [])
+    measure_url, measure_extra = _build_capture_url(selected_file, port, measure_js, [], js_nonce)
 
     throwaway = paths.SCREENSHOTS_DIR / f"_measure-{token}.png"
     result = run_chrome(measure_url, throwaway, viewport_width, 600, measure_extra)
@@ -498,7 +533,7 @@ def _capture_element(selected_file: str, selector: str, viewport_width: int, por
     bbox = BBox(bbox_data["x"], bbox_data["y"], bbox_data["width"], bbox_data["height"])
     crop_width, crop_height = crop_window_size(bbox)
     capture_js = layout_pin_script(viewport_width) + translate_script(bbox)
-    capture_url, capture_extra = _build_capture_url(selected_file, port, capture_js, [])
+    capture_url, capture_extra = _build_capture_url(selected_file, port, capture_js, [], js_nonce)
 
     result = run_chrome(capture_url, out, crop_width, crop_height, capture_extra)
     if result.returncode != 0:
@@ -512,16 +547,20 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
     entity_id = args.id
 
     if args.variant_id is not None:
-        for et in _ENTITY_TYPES:
-            for entity in entities_db.list_entities(et):
-                match = next((v for v in entity["variants"] if v["id"] == args.variant_id), None)
-                if match:
-                    variant, entity_type, entity_id = match, et, entity["id"]
-                    break
-            if variant:
+        # Variant ids are only unique per entity-type table (screen_variants /
+        # component_variants / flow_variants each have their own AUTOINCREMENT
+        # space) — --type is required so id 3 in screen_variants can't be
+        # confused with id 3 in component_variants.
+        if entity_type is None:
+            text = "Error: --variant-id requires --type (variant ids are only unique per entity type)."
+            return {"kind": "error", "text": text, "data": {"error": text}}
+        for entity in entities_db.list_entities(entity_type):
+            match = next((v for v in entity["variants"] if v["id"] == args.variant_id), None)
+            if match:
+                variant, entity_id = match, entity["id"]
                 break
         if variant is None:
-            text = f"Error: variant #{args.variant_id} not found."
+            text = f"Error: {entity_type} variant #{args.variant_id} not found."
             return {"kind": "error", "text": text, "data": {"error": text}}
         selected_file = variant["file"]
     else:
@@ -549,7 +588,9 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
     paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
     out = paths.SCREENSHOTS_DIR / f"{entity_type}-{entity_id}-{variant['id'] if variant else 'x'}.png"
 
-    port = _running_server_port()
+    server_info = _running_server_info()
+    port = int(server_info["port"]) if server_info else None
+    js_nonce = server_info["js_nonce"] if server_info else None
     element_selector = getattr(args, "element", None)
 
     if (getattr(args, "js", None) or getattr(args, "classes", []) or element_selector) and port is None:
@@ -557,11 +598,11 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
         return {"kind": "error", "text": text, "data": {"error": text}}
 
     if element_selector:
-        error = _capture_element(selected_file, element_selector, args.width, port, out)
+        error = _capture_element(selected_file, element_selector, args.width, port, js_nonce, out)
         if error:
             return {"kind": "error", "text": error, "data": {"error": error}}
     else:
-        url, extra_args = _build_capture_url(selected_file, port, getattr(args, "js", None), getattr(args, "classes", []))
+        url, extra_args = _build_capture_url(selected_file, port, getattr(args, "js", None), getattr(args, "classes", []), js_nonce)
         result = run_chrome(url, out, args.width, args.height, extra_args)
         if result.returncode != 0:
             text = f"Error: Chrome exited {result.returncode}. {result.stderr[:400] if result.stderr else ''}"
@@ -572,7 +613,10 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
         return {"kind": "error", "text": text, "data": {"error": text}}
 
     if variant:
-        variants_db.update_variant_screenshot(entity_type, variant["id"], str(out))
+        # Bare filename, not the absolute path — matches how /screenshots/<name>
+        # (server/app.py) resolves names relative to SCREENSHOTS_DIR, and how
+        # the server's own upload path (_upload_screenshot) stores screenshots.
+        variants_db.update_variant_screenshot(entity_type, variant["id"], out.name)
 
     text = f"Screenshot saved: {out}"
     return {"kind": "message", "text": text, "data": {"path": str(out)}}
@@ -585,16 +629,22 @@ def _cmd_compare(args: argparse.Namespace) -> dict:
         return {"kind": "error", "text": text, "data": {"error": text}}
 
     try:
-        variant_ids = [int(v) for v in args.variant_ids.split(",") if v.strip()]
+        # "type:id" pairs — variant ids are only unique per entity-type table.
+        pairs = [item for item in args.variant_ids.split(",") if item.strip()]
+        for item in pairs:
+            entity_type, _, id_str = item.partition(":")
+            if entity_type not in _ENTITY_TYPES or not id_str.isdigit():
+                raise ValueError(item)
     except ValueError:
-        text = "Error: --variant-ids must be a comma-separated list of integers."
+        text = "Error: --variant-ids must be a comma-separated list of type:id pairs, e.g. screen:24,component:5."
         return {"kind": "error", "text": text, "data": {"error": text}}
-    if not (1 <= len(variant_ids) <= 4):
+    if not (1 <= len(pairs) <= 4):
         text = "Error: compare supports 1-4 variant ids."
         return {"kind": "error", "text": text, "data": {"error": text}}
 
     paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
-    out = paths.SCREENSHOTS_DIR / f"compare-{'-'.join(str(v) for v in variant_ids)}-{ids.suffix()}.png"
+    slug = "-".join(item.replace(":", "") for item in pairs)
+    out = paths.SCREENSHOTS_DIR / f"compare-{slug}-{ids.suffix()}.png"
     url = f"http://localhost:{port}/compare?ids={args.variant_ids}"
 
     result = run_chrome(url, out, args.width, args.height, ["--virtual-time-budget=5000"])

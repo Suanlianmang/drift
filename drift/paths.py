@@ -17,6 +17,7 @@ INSTALL_DIR = Path.home() / ".drift"
 LIB_DIR     = INSTALL_DIR / "lib"
 BIN_DIR     = INSTALL_DIR / "bin"
 PID_FILE    = INSTALL_DIR / "server.pid"
+SERVER_INFO_FILE = INSTALL_DIR / "server.json"  # {"pid":, "port":, "js_nonce":} for the live server
 TEMPLATE_PATH = LIB_DIR / "drift" / "data" / "system.md"
 
 # ---------------------------------------------------------------------------

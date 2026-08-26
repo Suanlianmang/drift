@@ -9,7 +9,6 @@ import re
 from dataclasses import dataclass
 
 from drift.analysis.normalize import find_raw_hex
-from drift.analysis.scan import ScanResult
 
 _RE_STYLE_ATTR = re.compile(r'style=["\']([^"\']*)["\']', re.IGNORECASE)
 _RE_FONT_WEIGHT = re.compile(r'font-weight\s*:\s*([0-9]{3}|normal|bold)', re.IGNORECASE)
@@ -29,37 +28,6 @@ def check_no_raw_hex(text: str, file: str) -> list[LintIssue]:
     issues = []
     for match in find_raw_hex(text):
         issues.append(LintIssue("no-raw-hex", file, f"raw hex color {match!r} — use a token or element param"))
-    return issues
-
-
-def check_element_declared(scan: ScanResult, file: str, known_keys: set[str]) -> list[LintIssue]:
-    """Flag data-drift identities referencing a role/variant not in the known element set."""
-    issues = []
-    for element in scan.elements:
-        if element.key not in known_keys:
-            issues.append(
-                LintIssue("element-declared", file, f"data-drift={element.key!r} has no registered element identity")
-            )
-    return issues
-
-
-def check_param_hardcoded(scan: ScanResult, file: str, managed_params: set[str]) -> list[LintIssue]:
-    """Flag an inline style override of a param name known to be managed via elements.css.
-
-    Suggests a fork rather than silently allowing per-instance drift.
-    """
-    issues = []
-    for element in scan.elements:
-        if not element.inline_style:
-            continue
-        for prop_name in managed_params:
-            if re.search(rf'--{re.escape(prop_name)}\s*:', element.inline_style):
-                issues.append(
-                    LintIssue(
-                        "param-hardcoded", file,
-                        f"{element.key!r} overrides managed param --{prop_name} inline — fork instead?",
-                    )
-                )
     return issues
 
 
@@ -89,13 +57,17 @@ def check_token_only(text: str, file: str, raw_px_pattern: str = r'\b\d+px\b') -
     return issues
 
 
-def run_all(text: str, scan: ScanResult, file: str, known_keys: set[str],
-            managed_params: set[str]) -> list[LintIssue]:
-    """Run every lint check and return the combined issue list."""
+def run_all(text: str, file: str) -> list[LintIssue]:
+    """Run every lint check and return the combined issue list.
+
+    element-declared and param-hardcoded checks were removed here: run_scan
+    auto-registers every scanned data-drift identity (get_or_create_element)
+    and adopts inline overrides (replace_scanned_params) before lint ever
+    runs, so both checks could structurally only ever fire on a file that
+    hasn't been scanned yet — scanning already resolves what they'd flag.
+    """
     issues: list[LintIssue] = []
     issues += check_no_raw_hex(text, file)
-    issues += check_element_declared(scan, file, known_keys)
-    issues += check_param_hardcoded(scan, file, managed_params)
     issues += check_weights(text, file)
     issues += check_banned_phrase(text, file)
     return issues

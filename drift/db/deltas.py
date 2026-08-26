@@ -73,13 +73,19 @@ def list_recent_outcome_deltas(outcome_type: str, days: int, limit: int, db_path
     return [row_to_dict(r) for r in rows]
 
 
-def update_delta_outcome(delta_id: int, outcome: str, db_path=None) -> dict | None:
-    """Set the outcome on a delta. Returns updated delta or None if not found."""
+def update_delta_outcome(delta_id: int, outcome_type: str, db_path=None) -> dict | None:
+    """Set outcome_type on a delta. Returns updated delta or None if not found.
+
+    Writes the same column add_delta / log --outcome writes — deltas has a
+    single outcome column (outcome_type), so a delta shows one outcome
+    regardless of which command wrote it.
+    """
     assert isinstance(delta_id, int) and delta_id > 0, f"delta_id must be positive int: {delta_id!r}"
-    assert isinstance(outcome, str) and outcome, f"outcome must be a non-empty str: {outcome!r}"
+    if outcome_type not in VALID_OUTCOME_TYPES:
+        raise ValueError(f"outcome_type must be one of {sorted(VALID_OUTCOME_TYPES)}: {outcome_type!r}")
 
     conn = get_db(db_path)
-    cursor = conn.execute("UPDATE deltas SET outcome = ? WHERE id = ?", (outcome, delta_id))
+    cursor = conn.execute("UPDATE deltas SET outcome_type = ? WHERE id = ?", (outcome_type, delta_id))
     if cursor.rowcount == 0:
         conn.close()
         return None

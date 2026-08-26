@@ -4,6 +4,8 @@ import re
 
 _RE_HEX = re.compile(r"#[0-9a-fA-F]{3,8}\b")
 _RE_WHITESPACE = re.compile(r"\s+")
+_RE_CUSTOM_PROP_DECL = re.compile(r"--[\w-]+\s*:\s*[^;]*;?")
+_RE_STYLE_CUSTOM_PROP = re.compile(r'--([\w-]+)\s*:\s*([^;]+);?')
 
 
 def normalize_value(value: str) -> str:
@@ -19,10 +21,32 @@ def normalize_target(target: str) -> str:
 
 
 def find_raw_hex(text: str) -> list[str]:
-    """Return every raw hex color literal found in a string."""
-    return _RE_HEX.findall(text)
+    """Return every raw hex color literal found in a string.
+
+    Excludes hex values that appear as the value of a CSS custom-property
+    declaration (--name: #hex;) — that's the token *definition* itself
+    (e.g. tokens.css), not a raw-hex violation. Only hex values used
+    directly outside of a token declaration are flagged by the no-raw-hex
+    lint rule (analysis/lint.py's check_no_raw_hex).
+    """
+    excluded_spans = [m.span() for m in _RE_CUSTOM_PROP_DECL.finditer(text)]
+    return [
+        m.group(0) for m in _RE_HEX.finditer(text)
+        if not any(start <= m.start() < end for start, end in excluded_spans)
+    ]
 
 
 def is_hex_color(value: str) -> bool:
     """True if value looks like a #rgb/#rrggbb/#rrggbbaa literal."""
     return bool(_RE_HEX.fullmatch(value.strip()))
+
+
+def parse_custom_properties(style: str) -> dict[str, str]:
+    """Parse a `style="--name: value; --other: value2"` attribute into a dict.
+
+    Pure string parsing shared by the scanner (cmd_quality.py's run_scan
+    reads a data-drift element's inline style override) — this belongs
+    here, not inline in the CLI layer, for the same reason scan_html does:
+    it's parsing, not orchestration.
+    """
+    return {m.group(1): m.group(2).strip() for m in _RE_STYLE_CUSTOM_PROP.finditer(style)}

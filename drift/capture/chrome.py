@@ -5,6 +5,7 @@ Everything that needs headless Chrome (screenshot, measure, compare) calls
 run_chrome(). Nothing else in drift calls subprocess.run / Popen directly.
 """
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -46,16 +47,29 @@ def run_chrome(url: str, out: Path, width: int, height: int,
     if chrome is None:
         raise FileNotFoundError("Chrome/Chromium not found. Install Google Chrome and retry.")
 
+    # --no-sandbox disables Chrome's own process sandbox — only needed when
+    # running as root (common in CI/containers, where the sandbox setuid
+    # helper refuses to run), not a blanket downgrade for local rendering.
+    running_as_root = hasattr(os, "geteuid") and os.geteuid() == 0
     cmd = [
         chrome,
         "--headless=new",
-        "--no-sandbox",
+        *(["--no-sandbox"] if running_as_root else []),
         "--disable-gpu",
         f"--window-size={width},{height}",
         f"--screenshot={out}",
         *(extra or []),
         url,
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        # Caught here, not left to propagate: every caller (cli/cmd_top.py's
+        # screenshot/compare, capture/bbox.py's measure pass) already checks
+        # result.returncode != 0 and surfaces result.stderr — a failure-shaped
+        # CompletedProcess keeps that seam intact instead of requiring every
+        # caller to also catch TimeoutExpired. 124 is the conventional
+        # timeout exit code (matches the `timeout` coreutil).
+        return subprocess.CompletedProcess(cmd, returncode=124, stdout="", stderr=f"Chrome timed out after {timeout}s")
     assert result is not None, "subprocess.run returned None"
     return result

@@ -42,10 +42,14 @@ def _format_entity_summary(item: dict, entity_type: str) -> list[str]:
     lines.append(f"  #{item['id']} [{entity_type}] {item['name']} ({item['status']}){parent_note}")
     if entity_type == "component":
         used_in = item.get("used_in", [])
-        if used_in:
+        if len(used_in) >= 2:
             names = ", ".join(s["name"] for s in used_in)
             lines.append(f"      Used in: {names}")
-        elif len(used_in) < 2:
+        elif used_in:
+            names = ", ".join(s["name"] for s in used_in)
+            lines.append(f"      Used in: {names}")
+            lines.append("      ⚠ speculative — not confirmed in 2+ screens")
+        else:
             lines.append("      ⚠ speculative — not confirmed in 2+ screens")
     if entity_type == "flow":
         screens = item.get("screens", [])
@@ -108,25 +112,45 @@ def _format_entity_detail(result: dict) -> list[str]:
     return lines
 
 
+def _render_screen_line(screen: dict, indent: int, full: bool) -> list[str]:
+    prefix, sub = "  " * indent, "  " * (indent + 1)
+    variants = screen.get("variants", [])
+    n_flagged = sum(1 for v in variants if v.get("flag"))
+    file_str = f"  ● {screen['selected_file']}" if screen.get("selected_file") else ""
+    var_str = f"  ({len(variants)} variant{'s' if len(variants) != 1 else ''}{f', {n_flagged} flagged' if n_flagged else ''})" if variants else ""
+    lines = [f"{prefix}#{screen['id']}  [{screen['status']}]  {screen['name']}{file_str}{var_str}"]
+    if screen.get("hypothesis"):
+        lines.append(f"{sub}Hypothesis: {screen['hypothesis']}")
+    if screen.get("needs_review"):
+        lines.append(f"{sub}needs-review")
+    if full and screen.get("rationale"):
+        lines.append(f"{sub}Rationale: {screen['rationale']}")
+    return lines
+
+
+def _render_screen_tree(roots: list[dict], by_parent: dict, full: bool, total_screens: int) -> list[str]:
+    """Depth-first render via an explicit stack, not recursion — bounded by
+    total_screens so a parent-id cycle in the data (shouldn't happen once
+    db/entities.py's set_screen_parent rejects them, but old/corrupted data
+    might still have one) degrades to "stop early", never a stack overflow
+    or a silent empty subtree."""
+    lines: list[str] = []
+    stack = [(screen, 1) for screen in reversed(roots)]
+    steps = 0
+    max_steps = total_screens + 1
+    while stack and steps < max_steps:
+        screen, indent = stack.pop()
+        lines += _render_screen_line(screen, indent, full)
+        children = by_parent.get(screen["id"], [])
+        stack.extend((child, indent + 1) for child in reversed(children))
+        steps += 1
+    assert steps <= max_steps, "screen tree render exceeded entity count — cycle in parent_id data?"
+    return lines
+
+
 def _format_tree(result: dict) -> list[str]:
     lines = ["=== PROJECT TREE ==="]
     full = result["full"]
-
-    def render_screen(screen: dict, indent: int, by_parent: dict) -> None:
-        prefix, sub = "  " * indent, "  " * (indent + 1)
-        variants = screen.get("variants", [])
-        n_flagged = sum(1 for v in variants if v.get("flag"))
-        file_str = f"  ● {screen['selected_file']}" if screen.get("selected_file") else ""
-        var_str = f"  ({len(variants)} variant{'s' if len(variants) != 1 else ''}{f', {n_flagged} flagged' if n_flagged else ''})" if variants else ""
-        lines.append(f"{prefix}#{screen['id']}  [{screen['status']}]  {screen['name']}{file_str}{var_str}")
-        if screen.get("hypothesis"):
-            lines.append(f"{sub}Hypothesis: {screen['hypothesis']}")
-        if screen.get("needs_review"):
-            lines.append(f"{sub}needs-review")
-        if full and screen.get("rationale"):
-            lines.append(f"{sub}Rationale: {screen['rationale']}")
-        for child in by_parent.get(screen["id"], []):
-            render_screen(child, indent + 1, by_parent)
 
     screens = result["screens"]
     by_parent: dict = {}
@@ -138,8 +162,7 @@ def _format_tree(result: dict) -> list[str]:
     lines.append("")
     lines.append(f"SCREENS ({len(screens)})")
     if screens:
-        for root in roots:
-            render_screen(root, 1, by_parent)
+        lines += _render_screen_tree(roots, by_parent, full, len(screens))
     else:
         lines.append("  (none)")
 
@@ -203,7 +226,7 @@ def _format_context(result: dict) -> list[str]:
             lines.append(f"  {date_str}  {d['type']}   {target_str}")
             if d.get("reason"):
                 lines.append(f"              Reason:  {d['reason']}")
-            lines.append(f"              Outcome: {d.get('outcome') or 'not recorded'}")
+            lines.append(f"              Outcome: {d.get('outcome_type') or 'not recorded'}")
     else:
         lines.append("  (none)")
 
@@ -271,7 +294,7 @@ def _format_explain(result: dict) -> list[str]:
             lines.append(f"  #{d['id']}  {date_str}  {d['type']}  {target_str}")
             if d.get("reason"):
                 lines.append(f"        Reason:  {d['reason']}")
-            lines.append(f"        Outcome: {d.get('outcome') or '(none)'}")
+            lines.append(f"        Outcome: {d.get('outcome_type') or '(none)'}")
     else:
         lines.append("  (none)")
 
@@ -287,7 +310,7 @@ def _format_explain(result: dict) -> list[str]:
     else:
         lines.append("  (none)")
 
-    open_questions = [d for d in deltas if not d.get("outcome")]
+    open_questions = [d for d in deltas if not d.get("outcome_type")]
     lines += ["", "OPEN QUESTIONS:"]
     if open_questions:
         for d in open_questions:

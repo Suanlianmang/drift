@@ -184,10 +184,16 @@ def update_entity(entity_type: str, entity_id: int, db_path=None, **fields) -> d
     _assert_positive_id(entity_id, "entity_id")
     assert fields, "At least one field required for update"
 
+    # This whitelist is the only thing standing between an arbitrary JSON
+    # body key (api.py's _update_entity passes **data straight through) and
+    # the column list interpolated into the UPDATE below — assert is wrong
+    # here because `python -O` strips it, turning the whitelist into a no-op
+    # and this into a SQL-injection-via-arbitrary-column-name.
     unknown = set(fields) - _VALID_FIELDS
-    assert not unknown, f"Unknown {entity_type} fields: {unknown}"
-    if "status" in fields:
-        assert fields["status"] in _VALID_STATUSES, f"Invalid status: {fields['status']!r}"
+    if unknown:
+        raise ValueError(f"Unknown {entity_type} fields: {unknown}")
+    if "status" in fields and fields["status"] not in _VALID_STATUSES:
+        raise ValueError(f"Invalid status: {fields['status']!r}")
 
     table = TABLE[entity_type]
     assignments = ", ".join(f"{col} = ?" for col in fields)
@@ -220,17 +226,41 @@ def delete_entity(entity_type: str, entity_id: int, db_path=None) -> bool:
     return deleted
 
 
+def _would_create_cycle(conn: sqlite3.Connection, screen_id: int, parent_id: int) -> bool:
+    """True if walking parent_id up to the root ever reaches screen_id.
+
+    Bounded by the number of screens — no recursion, a fixed work loop with
+    an explicit step cap, same shape as get_screen_tree's traversal.
+    """
+    max_steps = conn.execute("SELECT COUNT(*) AS n FROM screens").fetchone()["n"] + 1
+    current = parent_id
+    steps = 0
+    while current is not None and steps < max_steps:
+        if current == screen_id:
+            return True
+        row = conn.execute("SELECT parent_id FROM screens WHERE id = ?", (current,)).fetchone()
+        current = row["parent_id"] if row is not None else None
+        steps += 1
+    assert steps <= max_steps, "screen ancestor walk exceeded entity count — cycle already present?"
+    return False
+
+
 def set_screen_parent(screen_id: int, parent_id: int | None, db_path=None) -> dict | None:
     """Set or clear the parent of a screen. Returns updated screen or None."""
     _assert_positive_id(screen_id, "screen_id")
     assert parent_id is None or isinstance(parent_id, int), f"parent_id must be int or None: {parent_id!r}"
-    assert parent_id != screen_id, "A screen cannot be its own parent"
+    if parent_id == screen_id:
+        raise ValueError("A screen cannot be its own parent")
 
     conn = get_db(db_path)
     exists = conn.execute("SELECT 1 FROM screens WHERE id = ?", (screen_id,)).fetchone()
     if exists is None:
         conn.close()
         return None
+
+    if parent_id is not None and _would_create_cycle(conn, screen_id, parent_id):
+        conn.close()
+        raise ValueError(f"Screen {parent_id} is a descendant of screen {screen_id} — would create a cycle")
 
     conn.execute(
         "UPDATE screens SET parent_id = ?, updated_at = ? WHERE id = ?",
@@ -268,14 +298,20 @@ def get_screen_tree(db_path=None) -> list[dict]:
 
 
 def link_component_screen(component_id: int, screen_id: int, db_path=None) -> bool:
-    """Manually link a component to a screen. INSERT OR IGNORE — always True."""
+    """Manually link a component to a screen. INSERT OR IGNORE — always True.
+
+    Uses '' (not NULL) for the manual link's file: SQLite treats every NULL
+    as distinct from every other NULL, so the UNIQUE(component_id, screen_id,
+    origin, file) index never matched on repeat calls with file=NULL and
+    INSERT OR IGNORE silently inserted a duplicate row every time.
+    """
     _assert_positive_id(component_id, "component_id")
     _assert_positive_id(screen_id, "screen_id")
 
     conn = get_db(db_path)
     conn.execute(
         "INSERT OR IGNORE INTO component_usage (component_id, screen_id, origin, file) "
-        "VALUES (?, ?, 'manual', NULL)",
+        "VALUES (?, ?, 'manual', '')",
         (component_id, screen_id),
     )
     conn.commit()

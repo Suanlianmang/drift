@@ -129,8 +129,7 @@ CREATE TABLE IF NOT EXISTS deltas (
     from_val     TEXT,
     to_val       TEXT,
     reason       TEXT,
-    outcome      TEXT,
-    outcome_type TEXT,
+    outcome_type TEXT CHECK(outcome_type IS NULL OR outcome_type IN ('accepted','rejected','revised')),
     created_at   TEXT DEFAULT (datetime('now'))
 );
 

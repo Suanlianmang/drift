@@ -92,10 +92,14 @@ def update_variant(entity_type: str, variant_id: int, db_path=None, **fields) ->
     _assert_entity_type(entity_type)
     _assert_positive_id(variant_id, "variant_id")
     assert fields, "at least one field required"
+    # Whitelist gates what column names get interpolated into the UPDATE
+    # below — must be an unconditional check (raise), not assert (stripped
+    # under python -O), the same reasoning as db/entities.py's update_entity.
     unknown = set(fields) - _VALID_FIELDS
-    assert not unknown, f"unknown variant fields: {unknown}"
-    if "flag" in fields:
-        assert fields["flag"] in _VALID_FLAGS, f"invalid flag: {fields['flag']!r}"
+    if unknown:
+        raise ValueError(f"unknown variant fields: {unknown}")
+    if "flag" in fields and fields["flag"] not in _VALID_FLAGS:
+        raise ValueError(f"invalid flag: {fields['flag']!r}")
 
     table = VARIANT_TABLE[entity_type]
     assignments = ", ".join(f"{c} = ?" for c in fields)
@@ -163,12 +167,3 @@ def update_variant_screenshot(entity_type: str, variant_id: int, screenshot_path
     conn.commit()
     conn.close()
     return cursor.rowcount > 0
-
-
-def update_any_variant_screenshot(variant_id: int, screenshot_path: str, db_path=None) -> bool:
-    """Set the screenshot field on a variant, trying all three variant tables."""
-    _assert_positive_id(variant_id, "variant_id")
-    for entity_type in ENTITY_TYPES:
-        if update_variant_screenshot(entity_type, variant_id, screenshot_path, db_path):
-            return True
-    return False

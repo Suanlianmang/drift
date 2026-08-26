@@ -6,6 +6,7 @@ An element identity is declared via `data-drift="role/variant"` in markup.
 `key` is always `"{role}/{variant}"`.
 """
 
+import re
 import sqlite3
 
 from drift import clock
@@ -15,11 +16,21 @@ VALID_ORIGINS = {"scanned", "manual"}
 VALID_PARAM_SOURCES = {"set", "scan", "fork"}
 VALID_STATUSES = {"exploring", "approved", "finalised"}
 
+# role/variant become a CSS attribute-selector value (server/api.py's
+# generate_elements_css emits [data-drift="role/variant"]); the scanner
+# auto-creates identities from any data-drift="..." attribute found in
+# design markup, so this charset is the actual boundary against a crafted
+# attribute value injecting CSS into the stylesheet served to every page.
+_RE_KEY_PART = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
 
 def _make_key(role: str, variant: str) -> str:
-    assert role and role.strip(), "role must not be empty"
-    assert variant and variant.strip(), "variant must not be empty"
-    return f"{role.strip()}/{variant.strip()}"
+    role, variant = role.strip(), variant.strip()
+    if not _RE_KEY_PART.match(role):
+        raise ValueError(f"role must match {_RE_KEY_PART.pattern!r}: {role!r}")
+    if not _RE_KEY_PART.match(variant):
+        raise ValueError(f"variant must match {_RE_KEY_PART.pattern!r}: {variant!r}")
+    return f"{role}/{variant}"
 
 
 def _attach_params(conn: sqlite3.Connection, element: dict) -> dict:
@@ -164,13 +175,18 @@ def replace_scanned_params(element_id: int, params: dict[str, str], db_path=None
     assert isinstance(element_id, int) and element_id > 0, f"element_id must be positive int: {element_id!r}"
     assert isinstance(params, dict), f"params must be a dict: {params!r}"
 
-    for name, value in params.items():
-        conn = get_db(db_path)
-        current = conn.execute(
+    # One connection for the whole batch's reads, not one per param.
+    conn = get_db(db_path)
+    current_sources: dict[str, str | None] = {}
+    for name in params:
+        row = conn.execute(
             "SELECT source FROM element_params WHERE element_id = ? AND name = ?", (element_id, name)
         ).fetchone()
-        conn.close()
-        if current is not None and current["source"] != "scan":
+        current_sources[name] = row["source"] if row is not None else None
+    conn.close()
+
+    for name, value in params.items():
+        if current_sources[name] is not None and current_sources[name] != "scan":
             continue
         set_param(element_id, name, value, source="scan", db_path=db_path)
 

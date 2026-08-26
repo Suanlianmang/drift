@@ -11,17 +11,43 @@ from pathlib import Path
 
 from drift import paths
 
+# Every function in db/*.py opens and closes its own connection per call
+# (by design — callers never hold a connection across calls). A bare
+# sqlite3.connect(":memory:") gives each of those calls its own private,
+# empty database, so init_db(":memory:") followed by any other call raises
+# "no such table" — the schema vanished the moment init_db's connection
+# closed. Routing ":memory:" through SQLite's shared-cache URI form fixes
+# this without threading a connection through every function signature:
+# every ":memory:" caller in this process now opens the *same* in-memory
+# database. _MEMORY_URI is opened once and kept open for the process
+# lifetime purely to keep the shared-cache DB alive — SQLite drops a
+# shared-cache in-memory DB the moment its last connection closes, and
+# every db/*.py call closes its own connection immediately after use.
+_MEMORY_URI = "file::memory:?cache=shared"
+_memory_keepalive: sqlite3.Connection | None = None
+
 
 def get_db(db_path: str | Path | None = None) -> sqlite3.Connection:
     """Return a connection with Row factory, FK enforcement, and WAL mode.
 
-    db_path defaults to paths.DB_PATH. Pass ":memory:" for tests.
+    db_path defaults to paths.DB_PATH. Pass ":memory:" for tests — every
+    ":memory:" caller within the same process shares one database (see
+    _MEMORY_URI above), so init_db(":memory:") followed by other
+    ":memory:" calls sees the schema it created.
     """
+    global _memory_keepalive
+
     if db_path is None:
         db_path = paths.DB_PATH
     assert db_path, "db_path must not be empty"
 
-    conn = sqlite3.connect(db_path)
+    if str(db_path) == ":memory:":
+        if _memory_keepalive is None:
+            _memory_keepalive = sqlite3.connect(_MEMORY_URI, uri=True)
+        conn = sqlite3.connect(_MEMORY_URI, uri=True)
+    else:
+        conn = sqlite3.connect(db_path)
+
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     if str(db_path) != ":memory:":

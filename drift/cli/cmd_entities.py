@@ -11,9 +11,46 @@ import argparse
 from drift.db import entities as entities_db
 from drift.db import variants as variants_db
 from drift.db import deltas as deltas_db
+from drift.db.deltas import VALID_OUTCOME_TYPES
 
 _STATUS_CHOICES = ["exploring", "approved", "finalised"]
 _DELTA_TYPE_CHOICES = ["layout", "copy", "color", "spacing", "interaction", "other"]
+_OUTCOME_CHOICES = sorted(VALID_OUTCOME_TYPES)
+
+# Commands that reduce to "update one entities_db field, then report a
+# fixed-shape message" — table-driven instead of a near-identical 5-line
+# `if command == ...` block per command. select-variant/change/link/unlink
+# and the variant-level commands stay as explicit branches below: each does
+# more than a single field update (id-or-name resolution, carried-over
+# rationale, warning lookups, or a different underlying db module), so
+# forcing them into this table would obscure what they actually do.
+_SIMPLE_UPDATE_FIELD = {
+    "set-rationale": "rationale",
+    "set-description": "description",
+    "rename": "name",
+    "set-hypothesis": "hypothesis",
+    "set-focus": "focus",
+    "needs-review": "needs_review",
+    "clear-needs-review": "needs_review",
+}
+_SIMPLE_UPDATE_VALUE = {
+    "set-rationale": lambda args: args.rationale,
+    "set-description": lambda args: args.description,
+    "rename": lambda args: args.name,
+    "set-hypothesis": lambda args: args.hypothesis,
+    "set-focus": lambda args: args.area,
+    "needs-review": lambda _args: 1,
+    "clear-needs-review": lambda _args: 0,
+}
+_SIMPLE_UPDATE_MESSAGE = {
+    "set-rationale": "rationale updated.",
+    "set-description": "description updated.",
+    "rename": "renamed to: {value}",
+    "set-hypothesis": "hypothesis updated.",
+    "set-focus": "focus updated.",
+    "needs-review": "marked for review.",
+    "clear-needs-review": "review cleared.",
+}
 
 
 def _resolve_id_or_name(entity_type: str, value: str) -> int:
@@ -82,7 +119,7 @@ def build_entity_subparser(sub, group_name: str, entity_type: str) -> None:
 
     p = cmds.add_parser("record-outcome", help="Record outcome on a delta")
     p.add_argument("--delta-id", type=int, required=True, dest="delta_id")
-    p.add_argument("--outcome", required=True)
+    p.add_argument("--outcome", required=True, choices=_OUTCOME_CHOICES)
 
     p = cmds.add_parser("select-variant", help="Set variant as selected")
     p.add_argument("--variant-id", type=int, default=None, dest="variant_id")
@@ -179,53 +216,21 @@ def dispatch_entity(entity_type: str, args: argparse.Namespace) -> dict:
             text += "  (checklist gate skipped via --force)"
         return {"kind": "message", "text": text, "data": item}
 
-    if command == "set-rationale":
-        item = entities_db.update_entity(entity_type, args.id, rationale=args.rationale)
+    if command in _SIMPLE_UPDATE_FIELD:
+        field = _SIMPLE_UPDATE_FIELD[command]
+        value = _SIMPLE_UPDATE_VALUE[command](args)
+        item = entities_db.update_entity(entity_type, args.id, **{field: value})
         if item is None:
             return _not_found(entity_type, args.id)
-        return {"kind": "message", "text": f"{entity_type.capitalize()} #{item['id']} rationale updated.", "data": item}
-
-    if command == "set-description":
-        item = entities_db.update_entity(entity_type, args.id, description=args.description)
-        if item is None:
-            return _not_found(entity_type, args.id)
-        return {"kind": "message", "text": f"{entity_type.capitalize()} #{item['id']} description updated.", "data": item}
-
-    if command == "rename":
-        item = entities_db.update_entity(entity_type, args.id, name=args.name)
-        if item is None:
-            return _not_found(entity_type, args.id)
-        return {"kind": "message", "text": f"{entity_type.capitalize()} #{item['id']} renamed to: {item['name']}", "data": item}
+        suffix = _SIMPLE_UPDATE_MESSAGE[command].format(value=item.get(field))
+        text = f"{entity_type.capitalize()} #{item['id']} {suffix}"
+        return {"kind": "message", "text": text, "data": item}
 
     if command == "delete":
         deleted = entities_db.delete_entity(entity_type, args.id)
         if not deleted:
             return _not_found(entity_type, args.id)
         return {"kind": "message", "text": f"{entity_type.capitalize()} #{args.id} deleted.", "data": {"deleted": True}}
-
-    if command == "set-hypothesis":
-        item = entities_db.update_entity(entity_type, args.id, hypothesis=args.hypothesis)
-        if item is None:
-            return _not_found(entity_type, args.id)
-        return {"kind": "message", "text": f"{entity_type.capitalize()} #{args.id} hypothesis updated.", "data": item}
-
-    if command == "set-focus":
-        item = entities_db.update_entity(entity_type, args.id, focus=args.area)
-        if item is None:
-            return _not_found(entity_type, args.id)
-        return {"kind": "message", "text": f"{entity_type.capitalize()} #{args.id} focus updated.", "data": item}
-
-    if command == "needs-review":
-        item = entities_db.update_entity(entity_type, args.id, needs_review=1)
-        if item is None:
-            return _not_found(entity_type, args.id)
-        return {"kind": "message", "text": f"{entity_type.capitalize()} #{args.id} marked for review.", "data": item}
-
-    if command == "clear-needs-review":
-        item = entities_db.update_entity(entity_type, args.id, needs_review=0)
-        if item is None:
-            return _not_found(entity_type, args.id)
-        return {"kind": "message", "text": f"{entity_type.capitalize()} #{args.id} review cleared.", "data": item}
 
     if command == "record-outcome":
         delta = deltas_db.update_delta_outcome(args.delta_id, args.outcome)

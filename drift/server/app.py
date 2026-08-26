@@ -9,12 +9,13 @@ import json
 import os
 import re
 import signal
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from drift import paths
+from drift import ids, paths
 from drift.db import entities as entities_db
 from drift.db import variants as variants_db
 from drift.capture.sheet import render_compare_sheet
@@ -26,12 +27,19 @@ _RE_UI = re.compile(r"^/ui/([\w./\-]+)$")
 _RE_DESIGN = re.compile(r"^/design/(.+)$")
 _RE_SCREENSHOTS = re.compile(r"^/screenshots/(.+)$")
 _RE_SCREEN_BY_ID = re.compile(r"^/screen/(\d+)$")
-_RE_VARIANT_SCREENSHOT_UPLOAD = re.compile(r"^/variants/(\d+)/screenshot$")
+_RE_VARIANT_SCREENSHOT_UPLOAD = re.compile(r"^/variants/(screen|component|flow)/(\d+)/screenshot$")
+
+# Per-process nonce gating ?js= execution on /design/*, set once in serve().
+# See static._build_injection_script — a bare ?js= without a matching
+# ?token= is dropped rather than executed. None outside serve() (e.g. in
+# tests calling api.handle directly), which makes ?js= unconditionally inert.
+_JS_NONCE: str | None = None
 
 
 def _send(handler: BaseHTTPRequestHandler, status: int, headers: dict, body: bytes) -> None:
     assert isinstance(body, bytes), "body must be bytes"
     handler.send_response(status)
+    headers = {**headers, "X-Frame-Options": "SAMEORIGIN"}
     for key, value in headers.items():
         handler.send_header(key, value)
     handler.send_header("Content-Length", str(len(body)))
@@ -84,10 +92,11 @@ class DriftHandler(BaseHTTPRequestHandler):
 
         match = _RE_UI.match(path)
         if match:
-            if not static.is_safe_subpath(match.group(1)):
+            raw = unquote(match.group(1))
+            if not static.is_safe_subpath(raw):
                 _json_error(self, "invalid path", 400)
                 return
-            status, headers, body = static.read_static_file(_UI_DIR / match.group(1))
+            status, headers, body = static.read_static_file(_UI_DIR, raw)
             _send(self, status, headers, body)
             return
 
@@ -97,7 +106,7 @@ class DriftHandler(BaseHTTPRequestHandler):
             if not static.is_safe_subpath(raw):
                 _json_error(self, "invalid path", 400)
                 return
-            status, headers, body = static.read_design_file(paths.DESIGN_DIR / raw, paths.DESIGN_DIR, query)
+            status, headers, body = static.read_design_file(paths.DESIGN_DIR, raw, query, _JS_NONCE)
             _send(self, status, headers, body)
             return
 
@@ -107,7 +116,7 @@ class DriftHandler(BaseHTTPRequestHandler):
             if not static.is_safe_subpath(raw):
                 _json_error(self, "invalid path", 400)
                 return
-            status, headers, body = static.read_static_file(paths.SCREENSHOTS_DIR / raw)
+            status, headers, body = static.read_static_file(paths.SCREENSHOTS_DIR, raw)
             _send(self, status, headers, body)
             return
 
@@ -148,7 +157,7 @@ class DriftHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         match = _RE_VARIANT_SCREENSHOT_UPLOAD.match(urlparse(self.path).path)
         if match:
-            self._upload_screenshot(int(match.group(1)))
+            self._upload_screenshot(match.group(1), int(match.group(2)))
             return
         self._delegate("POST")
 
@@ -161,8 +170,27 @@ class DriftHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         self._delegate("DELETE")
 
+    def _origin_allowed(self) -> bool:
+        """Reject cross-origin mutating /api/* requests.
+
+        Browsers attach Origin on cross-origin fetch/XHR (always for
+        non-GET/JSON requests, which is exactly what mutating /api/* calls
+        are). No Origin header means the request didn't come from a browser
+        context that sets one (curl, same-page form nav) — allow it through;
+        a mismatched Origin is the actual cross-site attack this blocks.
+        """
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        host = self.headers.get("Host", "")
+        origin_host = urlparse(origin).netloc
+        return bool(host) and origin_host == host
+
     def _delegate(self, method: str) -> None:
         parsed = urlparse(self.path)
+        if not self._origin_allowed():
+            _json_error(self, "cross-origin request rejected", 403)
+            return
         body = self._read_body()
         status, headers, response_body = api.handle(method, parsed.path, self._query_dict(parsed.query), body)
         _send(self, status, headers, response_body)
@@ -203,26 +231,35 @@ class DriftHandler(BaseHTTPRequestHandler):
                 _json_error(self, "Screen has no variants", 404)
                 return
             selected = variants[0]["file"]
-        status, headers, body = static.read_design_file(paths.DESIGN_DIR / selected, paths.DESIGN_DIR, query)
+        status, headers, body = static.read_design_file(paths.DESIGN_DIR, selected, query, _JS_NONCE)
         _send(self, status, headers, body)
 
     def _serve_compare(self, query: str) -> None:
         qs = parse_qs(query)
         raw_ids = qs.get("ids", [""])[0]
         try:
-            variant_ids = [int(v) for v in raw_ids.split(",") if v.strip()]
+            # "type:id" pairs, e.g. "screen:24,component:5" — variant ids are
+            # only unique per entity-type table, so the type is required to
+            # look up the right row (see _find_variant_entry).
+            keys = [item for item in raw_ids.split(",") if item.strip()]
+            variant_keys = []
+            for item in keys:
+                entity_type, _, id_str = item.partition(":")
+                if entity_type not in ("screen", "component", "flow") or not id_str:
+                    raise ValueError(item)
+                variant_keys.append((entity_type, int(id_str)))
         except ValueError:
-            _json_error(self, "ids must be a comma-separated list of integers", 400)
+            _json_error(self, "ids must be a comma-separated list of type:id pairs, e.g. screen:24,component:5", 400)
             return
-        if not (1 <= len(variant_ids) <= 4):
+        if not (1 <= len(variant_keys) <= 4):
             _json_error(self, "compare supports 1-4 ids", 400)
             return
 
         entries = []
-        for variant_id in variant_ids:
-            entry = self._find_variant_entry(variant_id)
+        for entity_type, variant_id in variant_keys:
+            entry = self._find_variant_entry(entity_type, variant_id)
             if entry is None:
-                _json_error(self, f"variant {variant_id} not found", 404)
+                _json_error(self, f"{entity_type} variant {variant_id} not found", 404)
                 return
             entries.append(entry)
 
@@ -230,13 +267,12 @@ class DriftHandler(BaseHTTPRequestHandler):
         _send(self, 200, {"Content-Type": "text/html; charset=utf-8"}, html.encode("utf-8"))
 
     @staticmethod
-    def _find_variant_entry(variant_id: int) -> dict | None:
-        for entity_type in ("screen", "component", "flow"):
-            for entity in entities_db.list_entities(entity_type, None):
-                for variant in entity.get("variants", []):
-                    if variant["id"] == variant_id:
-                        label = variant.get("label") or variant["file"]
-                        return {"src": f"/design/{variant['file']}", "label": f"{entity['name']} — {label}"}
+    def _find_variant_entry(entity_type: str, variant_id: int) -> dict | None:
+        for entity in entities_db.list_entities(entity_type, None):
+            for variant in entity.get("variants", []):
+                if variant["id"] == variant_id:
+                    label = variant.get("label") or variant["file"]
+                    return {"src": f"/design/{variant['file']}", "label": f"{entity['name']} — {label}"}
         return None
 
     def _serve_sse(self) -> None:
@@ -244,6 +280,7 @@ class DriftHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Connection", "keep-alive")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
         self.end_headers()
 
         sse.register(self.wfile)
@@ -259,48 +296,63 @@ class DriftHandler(BaseHTTPRequestHandler):
         finally:
             sse.unregister(self.wfile)
 
-    def _upload_screenshot(self, variant_id: int) -> None:
+    def _upload_screenshot(self, entity_type: str, variant_id: int) -> None:
         file_bytes = self._parse_multipart_file()
         if file_bytes is None:
             _json_error(self, "No file in request", 400)
             return
         paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
-        safe_name = f"variant_{variant_id}.png"
+        # Bare filename, not an absolute path — matches how /screenshots/<name>
+        # resolves names relative to SCREENSHOTS_DIR (see cli/cmd_top.py's
+        # _cmd_screenshot, which stores the same bare-filename shape).
+        safe_name = f"{entity_type}_variant_{variant_id}.png"
         (paths.SCREENSHOTS_DIR / safe_name).write_bytes(file_bytes)
-        updated = variants_db.update_any_variant_screenshot(variant_id, safe_name)
+        updated = variants_db.update_variant_screenshot(entity_type, variant_id, safe_name)
         if not updated:
-            _json_error(self, f"Variant {variant_id} not found", 404)
+            _json_error(self, f"{entity_type} variant {variant_id} not found", 404)
             return
         _send(self, 200, {"Content-Type": "application/json"}, json.dumps({"screenshot": safe_name}).encode("utf-8"))
 
 
-def _write_pid() -> None:
-    paths.PID_FILE.parent.mkdir(parents=True, exist_ok=True)
+def _write_server_info(port: int, js_nonce: str) -> None:
+    """Write pid + bound port + js_nonce next to each other.
+
+    cli/cmd_top.py's _running_server_info() reads this back — the CLI
+    process's own environment (DRIFT_PORT) has no relation to what port a
+    separately-started server actually bound, so this file is the only
+    source of truth for "what port/nonce does the live server use".
+    """
+    paths.SERVER_INFO_FILE.parent.mkdir(parents=True, exist_ok=True)
     paths.PID_FILE.write_text(str(os.getpid()))
+    paths.SERVER_INFO_FILE.write_text(json.dumps({"pid": os.getpid(), "port": port, "js_nonce": js_nonce}))
 
 
-def _remove_pid() -> None:
+def _remove_server_info() -> None:
     paths.PID_FILE.unlink(missing_ok=True)
+    paths.SERVER_INFO_FILE.unlink(missing_ok=True)
 
 
 def serve(host: str, port: int) -> None:
     """Start the drift server. Blocks forever (or until interrupted).
 
-    Writes ~/.drift/server.pid on start and removes it on exit (normal or
-    signaled) — `drift serve --stop` / `--restart` and the CLI's
-    _running_server_port() both depend on this file existing while the
-    server is alive.
+    Writes ~/.drift/server.pid and ~/.drift/server.json on start and removes
+    them on exit (normal or signaled) — `drift serve --stop` / `--restart`
+    and the CLI's _running_server_info() both depend on server.json existing
+    while the server is alive.
     """
+    global _JS_NONCE
+    _JS_NONCE = ids.token()
+
     try:
         from drift.cli.cmd_quality import run_scan
         run_scan()
     except Exception as exc:  # scan must never block server startup
         print(f"Warning: initial scan failed: {exc}")
 
-    _write_pid()
-    atexit.register(_remove_pid)
-    signal.signal(signal.SIGTERM, lambda _sig, _frame: (_remove_pid(), exit(0)))
-    signal.signal(signal.SIGINT, lambda _sig, _frame: (_remove_pid(), exit(0)))
+    _write_server_info(port, _JS_NONCE)
+    atexit.register(_remove_server_info)
+    signal.signal(signal.SIGTERM, lambda _sig, _frame: (_remove_server_info(), sys.exit(0)))
+    signal.signal(signal.SIGINT, lambda _sig, _frame: (_remove_server_info(), sys.exit(0)))
 
     stop_event = threading.Event()
     watcher = threading.Thread(

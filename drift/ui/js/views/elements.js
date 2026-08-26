@@ -31,25 +31,39 @@ export async function elementsListView(container, { api, navigate }) {
   );
 }
 
-function livePreviewSet(usage, name, value) {
+// Every usage iframe (attribute selector, not JS template literal, so
+// element keys/filenames with quotes can't break out).
+function usageIframes(host) {
+  return Array.from(document.querySelectorAll("iframe[data-usage-key]")).filter(
+    (iframe) => iframe.dataset.usageKey === host.file
+  );
+}
+
+function livePreviewSet(key, usage, name, value) {
+  // The generated stylesheet scopes params as [data-drift="key"] { --name: value; }.
+  // A property set directly on the matching element beats one inherited from
+  // <html>, so the preview must target that element, not documentElement —
+  // and only that element, not every data-drift identity on the page.
   for (const host of usage) {
-    const iframe = document.querySelector(`iframe[data-usage-key="${host.file}"]`);
-    if (!iframe || !iframe.contentDocument) continue;
-    try {
-      iframe.contentDocument.documentElement.style.setProperty(`--${name}`, value);
-    } catch (_err) {
-      // Cross-origin — shouldn't happen (same origin), ignore defensively.
+    for (const iframe of usageIframes(host)) {
+      if (!iframe.contentDocument) continue;
+      try {
+        const targets = iframe.contentDocument.querySelectorAll(`[data-drift="${key}"]`);
+        for (const target of targets) target.style.setProperty(`--${name}`, value);
+      } catch (_err) {
+        // Cross-origin — shouldn't happen (same origin), ignore defensively.
+      }
     }
   }
 }
 
-function paramRow(name, current, diffRow, usage, onCommit) {
+function paramRow(key, name, current, diffRow, usage, onCommit) {
   const drifted = diffRow && diffRow.drifted;
   return h("div", { class: `param-row${drifted ? " drift" : ""}` }, [
     h("span", { class: "name" }, name),
     h("input", {
       value: current,
-      oninput: (e) => livePreviewSet(usage, name, e.target.value),
+      oninput: (e) => livePreviewSet(key, usage, name, e.target.value),
       onchange: (e) => onCommit(name, e.target.value),
     }),
     h("span", { class: "preferred" },
@@ -69,14 +83,30 @@ export async function elementDetailView(container, { api, params, rerender }) {
   const [detail, usage] = await Promise.all([api.getElement(element.id), api.elementUsage(element.id)]);
   const diffByParam = Object.fromEntries((detail.diff || []).map((row) => [row.param, row]));
 
+  // The server broadcasts an "elements" SSE event on every successful
+  // PATCH/approve to /api/elements/* (server/app.py's _delegate), which
+  // main.js turns into a full router.render(). Calling rerender() here too
+  // would tear down and reload every usage iframe twice per commit — the
+  // SSE path is the only re-render trigger; this function only needs to
+  // handle the failure case (the live preview never had a chance to leave
+  // a stale, unsaved value on screen).
   async function commit(name, value) {
-    await api.patchElementParams(element.id, { [name]: value });
-    await rerender();
+    try {
+      await api.patchElementParams(element.id, { [name]: value });
+    } catch (err) {
+      livePreviewSet(element.key, usage, name, element.params[name] || "");
+      alert(`Failed to save ${name}: ${err.message}`);
+      await rerender();
+    }
   }
 
   async function approveAll() {
-    await api.approveElement(element.id, { scope: "element" });
-    await rerender();
+    try {
+      await api.approveElement(element.id, { scope: "element" });
+    } catch (err) {
+      alert(`Failed to approve: ${err.message}`);
+      await rerender();
+    }
   }
 
   const paramNames = Array.from(new Set([...Object.keys(element.params), ...Object.keys(diffByParam)]));
@@ -87,7 +117,7 @@ export async function elementDetailView(container, { api, params, rerender }) {
       h("div", { class: "element-detail" }, [
         h("div", {}, [
           ...paramNames.map((name) =>
-            paramRow(name, element.params[name] || "", diffByParam[name], usage, commit)
+            paramRow(element.key, name, element.params[name] || "", diffByParam[name], usage, commit)
           ),
           h("button", { class: "btn primary", onclick: approveAll, style: { marginTop: "16px" } }, "Approve current values"),
         ]),
