@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 
-REPO="https://raw.githubusercontent.com/Suanlianmang/folio/main"
+REPO="https://raw.githubusercontent.com/Suanlianmang/drift/main"
 DEST="$HOME/.claude/commands"
 
 if command -v curl >/dev/null 2>&1; then
@@ -14,7 +14,7 @@ else
 fi
 
 mkdir -p "$DEST"
-dl "$REPO/folio.md" "$DEST/folio.md"
+dl "$REPO/drift.md" "$DEST/drift.md"
 
-echo "Folio skill installed. Type /folio in Claude Code to start."
-echo "Claude will install the folio CLI automatically on first use."
+echo "drift skill installed. Type /drift in Claude Code to start."
+echo "Claude will install the drift CLI automatically on first use."

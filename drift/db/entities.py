@@ -1,0 +1,329 @@
+"""
+db/entities.py — CRUD for the three entity types: screen, component, flow.
+
+All three share an identical shape (name/description/usage/selected_file/
+rationale/hypothesis/focus/needs_review/status), so this module is generic
+over `entity_type` rather than tripling the same functions three times.
+Every function takes an explicit db_path so tests can pass ":memory:".
+"""
+
+import sqlite3
+
+from drift import clock
+from drift.db import get_db, row_to_dict
+
+ENTITY_TYPES = ("screen", "component", "flow")
+
+TABLE = {"screen": "screens", "component": "components", "flow": "flows"}
+VARIANT_TABLE = {
+    "screen": "screen_variants",
+    "component": "component_variants",
+    "flow": "flow_variants",
+}
+FK_COLUMN = {
+    "screen": "screen_id",
+    "component": "component_id",
+    "flow": "flow_id",
+}
+
+_VALID_STATUSES = {"exploring", "approved", "finalised"}
+_VALID_FIELDS = {
+    "name", "description", "usage", "selected_file", "rationale",
+    "status", "hypothesis", "focus", "needs_review",
+}
+
+
+def _assert_entity_type(entity_type: str) -> None:
+    assert entity_type in ENTITY_TYPES, f"Invalid entity_type: {entity_type!r}"
+
+
+def _assert_positive_id(value: int, label: str) -> None:
+    assert isinstance(value, int), f"{label} must be int: {value!r}"
+    assert value > 0, f"{label} must be positive: {value}"
+
+
+def _fetch_variants(conn: sqlite3.Connection, entity_type: str, entity_id: int) -> list[dict]:
+    table = VARIANT_TABLE[entity_type]
+    fk = FK_COLUMN[entity_type]
+    cursor = conn.execute(
+        f"SELECT * FROM {table} WHERE {fk} = ? ORDER BY created_at, id", (entity_id,)
+    )
+    return [row_to_dict(r) for r in cursor.fetchall()]
+
+
+def _fetch_screen_children(conn: sqlite3.Connection, screen_id: int) -> list[int]:
+    cursor = conn.execute(
+        "SELECT id FROM screens WHERE parent_id = ? ORDER BY created_at, id", (screen_id,)
+    )
+    return [row["id"] for row in cursor.fetchall()]
+
+
+def _fetch_screen_components(conn: sqlite3.Connection, screen_id: int) -> list[dict]:
+    cursor = conn.execute(
+        """
+        SELECT DISTINCT c.id, c.name
+        FROM component_usage cu
+        JOIN components c ON c.id = cu.component_id
+        WHERE cu.screen_id = ?
+        ORDER BY c.name
+        """,
+        (screen_id,),
+    )
+    return [row_to_dict(r) for r in cursor.fetchall()]
+
+
+def _fetch_component_used_in(conn: sqlite3.Connection, component_id: int) -> list[dict]:
+    cursor = conn.execute(
+        """
+        SELECT DISTINCT s.id, s.name
+        FROM component_usage cu
+        JOIN screens s ON s.id = cu.screen_id
+        WHERE cu.component_id = ?
+        ORDER BY s.name
+        """,
+        (component_id,),
+    )
+    return [row_to_dict(r) for r in cursor.fetchall()]
+
+
+def _fetch_flow_screens(conn: sqlite3.Connection, flow_id: int) -> list[dict]:
+    cursor = conn.execute(
+        """
+        SELECT s.id, s.name, s.parent_id, s.selected_file, s.status
+        FROM flow_screens fs
+        JOIN screens s ON s.id = fs.screen_id
+        WHERE fs.flow_id = ?
+        ORDER BY s.name
+        """,
+        (flow_id,),
+    )
+    return [row_to_dict(r) for r in cursor.fetchall()]
+
+
+def _attach_extras(conn: sqlite3.Connection, entity_type: str, entity: dict) -> dict:
+    """Attach type-specific derived fields (variants, children/used_in/screens)."""
+    entity["variants"] = _fetch_variants(conn, entity_type, entity["id"])
+    if entity_type == "screen":
+        entity["children"] = _fetch_screen_children(conn, entity["id"])
+        entity["components"] = _fetch_screen_components(conn, entity["id"])
+    elif entity_type == "component":
+        entity["used_in"] = _fetch_component_used_in(conn, entity["id"])
+    else:
+        entity["screens"] = _fetch_flow_screens(conn, entity["id"])
+    return entity
+
+
+def list_entities(entity_type: str, db_path=None) -> list[dict]:
+    """Return all entities of a type, each with variants and its extra fields."""
+    _assert_entity_type(entity_type)
+    table = TABLE[entity_type]
+
+    conn = get_db(db_path)
+    rows = conn.execute(f"SELECT * FROM {table} ORDER BY created_at, id").fetchall()
+    result = [_attach_extras(conn, entity_type, row_to_dict(r)) for r in rows]
+    conn.close()
+
+    assert isinstance(result, list), "list_entities must return a list"
+    return result
+
+
+def get_entity(entity_type: str, entity_id: int, db_path=None) -> dict | None:
+    """Return a single entity with derived fields, or None if not found."""
+    _assert_entity_type(entity_type)
+    _assert_positive_id(entity_id, "entity_id")
+    table = TABLE[entity_type]
+
+    conn = get_db(db_path)
+    row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (entity_id,)).fetchone()
+    if row is None:
+        conn.close()
+        return None
+
+    entity = _attach_extras(conn, entity_type, row_to_dict(row))
+    conn.close()
+    return entity
+
+
+def get_entity_by_name(entity_type: str, name: str, db_path=None) -> dict | None:
+    """Find an entity by exact name (case-insensitive)."""
+    _assert_entity_type(entity_type)
+    assert name and name.strip(), "name must not be empty"
+    needle = name.strip().lower()
+    for item in list_entities(entity_type, db_path):
+        if item["name"].lower() == needle:
+            return item
+    return None
+
+
+def create_entity(entity_type: str, name: str, description: str | None = None,
+                   usage: str | None = None, db_path=None) -> dict:
+    """Insert a new entity and return it as a dict."""
+    _assert_entity_type(entity_type)
+    assert name and name.strip(), "name must not be empty"
+    table = TABLE[entity_type]
+
+    conn = get_db(db_path)
+    cursor = conn.execute(
+        f"INSERT INTO {table} (name, description, usage) VALUES (?, ?, ?)",
+        (name.strip(), description, usage),
+    )
+    entity_id = cursor.lastrowid
+    assert entity_id is not None, f"INSERT into {table} returned no rowid"
+    conn.commit()
+
+    result = get_entity(entity_type, entity_id, db_path)
+    conn.close()
+
+    assert result is not None, f"Newly created {entity_type} {entity_id} not found"
+    return result
+
+
+def update_entity(entity_type: str, entity_id: int, db_path=None, **fields) -> dict | None:
+    """Update allowed fields on an entity. Returns updated entity or None."""
+    _assert_entity_type(entity_type)
+    _assert_positive_id(entity_id, "entity_id")
+    assert fields, "At least one field required for update"
+
+    unknown = set(fields) - _VALID_FIELDS
+    assert not unknown, f"Unknown {entity_type} fields: {unknown}"
+    if "status" in fields:
+        assert fields["status"] in _VALID_STATUSES, f"Invalid status: {fields['status']!r}"
+
+    table = TABLE[entity_type]
+    assignments = ", ".join(f"{col} = ?" for col in fields)
+    values = list(fields.values()) + [clock.now(), entity_id]
+
+    conn = get_db(db_path)
+    exists = conn.execute(f"SELECT 1 FROM {table} WHERE id = ?", (entity_id,)).fetchone()
+    if exists is None:
+        conn.close()
+        return None
+
+    conn.execute(f"UPDATE {table} SET {assignments}, updated_at = ? WHERE id = ?", values)
+    conn.commit()
+    result = get_entity(entity_type, entity_id, db_path)
+    conn.close()
+    return result
+
+
+def delete_entity(entity_type: str, entity_id: int, db_path=None) -> bool:
+    """Delete an entity and cascade its variants. Returns True if deleted."""
+    _assert_entity_type(entity_type)
+    _assert_positive_id(entity_id, "entity_id")
+    table = TABLE[entity_type]
+
+    conn = get_db(db_path)
+    cursor = conn.execute(f"DELETE FROM {table} WHERE id = ?", (entity_id,))
+    deleted = cursor.rowcount > 0
+    conn.commit()
+    conn.close()
+    return deleted
+
+
+def set_screen_parent(screen_id: int, parent_id: int | None, db_path=None) -> dict | None:
+    """Set or clear the parent of a screen. Returns updated screen or None."""
+    _assert_positive_id(screen_id, "screen_id")
+    assert parent_id is None or isinstance(parent_id, int), f"parent_id must be int or None: {parent_id!r}"
+    assert parent_id != screen_id, "A screen cannot be its own parent"
+
+    conn = get_db(db_path)
+    exists = conn.execute("SELECT 1 FROM screens WHERE id = ?", (screen_id,)).fetchone()
+    if exists is None:
+        conn.close()
+        return None
+
+    conn.execute(
+        "UPDATE screens SET parent_id = ?, updated_at = ? WHERE id = ?",
+        (parent_id, clock.now(), screen_id),
+    )
+    conn.commit()
+    result = get_entity("screen", screen_id, db_path)
+    conn.close()
+    return result
+
+
+def get_screen_tree(db_path=None) -> list[dict]:
+    """Return root screens with nested 'children' built via adjacency list (no recursive SQL)."""
+    conn = get_db(db_path)
+    all_rows = [row_to_dict(r) for r in conn.execute("SELECT * FROM screens ORDER BY created_at, id").fetchall()]
+    conn.close()
+
+    children_by_parent: dict[int | None, list[dict]] = {}
+    for screen in all_rows:
+        children_by_parent.setdefault(screen["parent_id"], []).append(screen)
+
+    # Bounded by number of screens — no recursion, breadth-first via a work queue.
+    roots = children_by_parent.get(None, [])
+    queue = list(roots)
+    steps = 0
+    max_steps = len(all_rows) + 1
+    while queue and steps < max_steps:
+        node = queue.pop(0)
+        node["children"] = children_by_parent.get(node["id"], [])
+        queue.extend(node["children"])
+        steps += 1
+    assert steps <= max_steps, "screen tree traversal exceeded entity count — cycle?"
+
+    return roots
+
+
+def link_component_screen(component_id: int, screen_id: int, db_path=None) -> bool:
+    """Manually link a component to a screen. INSERT OR IGNORE — always True."""
+    _assert_positive_id(component_id, "component_id")
+    _assert_positive_id(screen_id, "screen_id")
+
+    conn = get_db(db_path)
+    conn.execute(
+        "INSERT OR IGNORE INTO component_usage (component_id, screen_id, origin, file) "
+        "VALUES (?, ?, 'manual', NULL)",
+        (component_id, screen_id),
+    )
+    conn.commit()
+    conn.close()
+    return True
+
+
+def unlink_component_screen(component_id: int, screen_id: int, db_path=None) -> bool:
+    """Remove manual links between a component and a screen. Returns True if any removed."""
+    _assert_positive_id(component_id, "component_id")
+    _assert_positive_id(screen_id, "screen_id")
+
+    conn = get_db(db_path)
+    cursor = conn.execute(
+        "DELETE FROM component_usage WHERE component_id = ? AND screen_id = ? AND origin = 'manual'",
+        (component_id, screen_id),
+    )
+    deleted = cursor.rowcount > 0
+    conn.commit()
+    conn.close()
+    return deleted
+
+
+def link_flow_screen(flow_id: int, screen_id: int, db_path=None) -> bool:
+    """Link a screen to a flow. INSERT OR IGNORE — always True."""
+    _assert_positive_id(flow_id, "flow_id")
+    _assert_positive_id(screen_id, "screen_id")
+
+    conn = get_db(db_path)
+    conn.execute(
+        "INSERT OR IGNORE INTO flow_screens (flow_id, screen_id) VALUES (?, ?)",
+        (flow_id, screen_id),
+    )
+    conn.commit()
+    conn.close()
+    return True
+
+
+def unlink_flow_screen(flow_id: int, screen_id: int, db_path=None) -> bool:
+    """Unlink a screen from a flow. Returns True if a row was deleted."""
+    _assert_positive_id(flow_id, "flow_id")
+    _assert_positive_id(screen_id, "screen_id")
+
+    conn = get_db(db_path)
+    cursor = conn.execute(
+        "DELETE FROM flow_screens WHERE flow_id = ? AND screen_id = ?", (flow_id, screen_id)
+    )
+    deleted = cursor.rowcount > 0
+    conn.commit()
+    conn.close()
+    return deleted

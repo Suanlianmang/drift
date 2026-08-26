@@ -8,24 +8,21 @@ if ! command -v python3 >/dev/null 2>&1; then
 fi
 
 # Create target directories.
-mkdir -p "$HOME/.folio/lib"
-mkdir -p "$HOME/.folio/bin"
+mkdir -p "$HOME/.drift/lib"
+mkdir -p "$HOME/.drift/bin"
 
-# Copy Python source files and system.md template.
+# Copy the drift package wholesale (recursive — the old flat-copy approach
+# dropped ui/css and ui/js subdirectories; this doesn't).
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-cp "$SCRIPT_DIR"/*.py "$HOME/.folio/lib/"
-cp "$SCRIPT_DIR/system.md" "$HOME/.folio/lib/system.md"
-mkdir -p "$HOME/.folio/lib/ui"
-cp "$SCRIPT_DIR"/ui/*.html "$HOME/.folio/lib/ui/"
-cp "$SCRIPT_DIR"/ui/*.css  "$HOME/.folio/lib/ui/"
-cp "$SCRIPT_DIR"/ui/*.js   "$HOME/.folio/lib/ui/"
+rm -rf "$HOME/.drift/lib/drift"
+cp -R "$SCRIPT_DIR/drift" "$HOME/.drift/lib/drift"
 
-# Write the folio wrapper script.
-cat > "$HOME/.folio/bin/folio" <<'EOF'
+# Write the drift wrapper script.
+cat > "$HOME/.drift/bin/drift" <<'EOF'
 #!/bin/sh
-exec python3 "$HOME/.folio/lib/cli.py" "$@"
+PYTHONPATH="$HOME/.drift/lib:$PYTHONPATH" exec python3 -m drift.cli "$@"
 EOF
-chmod +x "$HOME/.folio/bin/folio"
+chmod +x "$HOME/.drift/bin/drift"
 
 # Detect shell rc file.
 RC_FILE=""
@@ -46,9 +43,9 @@ case "$SHELL" in
 esac
 
 # Append PATH export only if not already present.
-if ! grep -q '\.folio/bin' "$RC_FILE" 2>/dev/null; then
-    printf '\nexport PATH="$HOME/.folio/bin:$PATH"\n' >> "$RC_FILE"
+if ! grep -q '\.drift/bin' "$RC_FILE" 2>/dev/null; then
+    printf '\nexport PATH="$HOME/.drift/bin:$PATH"\n' >> "$RC_FILE"
 fi
 
 RC_NAME="$(basename "$RC_FILE")"
-echo "folio installed. Restart your shell or run: source ~/$RC_NAME"
+echo "drift installed. Restart your shell or run: source ~/$RC_NAME"

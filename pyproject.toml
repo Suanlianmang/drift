@@ -1,13 +1,13 @@
 [project]
-name = "folio"
+name = "drift"
 version = "0.1.0"
 description = "Terminal tool for design exploration tracking"
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.11"
 dependencies = []
 
 [project.scripts]
-folio = "cli:main"
+drift = "drift.cli:cli_main"
 
 [build-system]
 requires = ["hatchling"]

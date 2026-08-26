@@ -1,0 +1,380 @@
+"""
+server/api.py — pure API layer: handle(method, path, query, body) -> (status, headers, body).
+
+No socket dependency — testable by calling handle() directly. server/app.py
+is the only place that touches an actual socket; it decodes/encodes bytes
+and calls this module.
+"""
+
+import json
+import re
+
+from drift.db import elements as elements_db
+from drift.db import entities as entities_db
+from drift.db import variants as variants_db
+from drift.db import deltas as deltas_db
+from drift.db import prefs as prefs_db
+from drift.db import colors as colors_db
+
+Response = tuple[int, dict, bytes]
+
+# ---------------------------------------------------------------------------
+# In-memory measurement token store (P4/P6 bbox handoff).
+# Deliberately not a DB table: it's a short-lived handoff between two Chrome
+# passes in the same `screenshot --element` invocation, never persisted.
+# ---------------------------------------------------------------------------
+
+_measurements: dict[str, dict] = {}
+
+# In-memory elements.css cache, invalidated on any element/param write.
+_elements_css_cache: dict[str, str] = {"css": ""}
+
+
+def invalidate_elements_css() -> None:
+    _elements_css_cache["css"] = ""
+
+
+def _json_response(data, status: int = 200) -> Response:
+    body = json.dumps(data).encode("utf-8")
+    return status, {"Content-Type": "application/json"}, body
+
+
+def _error(message: str, status: int = 400) -> Response:
+    return _json_response({"error": message}, status)
+
+
+def _parse_body(body: bytes) -> dict:
+    if not body:
+        return {}
+    try:
+        return json.loads(body)
+    except (json.JSONDecodeError, ValueError):
+        return {}
+
+
+# ---------------------------------------------------------------------------
+# Route table: (method, compiled_regex, handler)
+# handler(match, query, data, db_path) -> Response
+# ---------------------------------------------------------------------------
+
+_RE_ENTITY_LIST = re.compile(r"^/api/(screens|components|flows)$")
+_RE_ENTITY_ITEM = re.compile(r"^/api/(screens|components|flows)/(\d+)$")
+_RE_SCREEN_PARENT = re.compile(r"^/api/screens/(\d+)/parent$")
+_RE_ENTITY_VARIANTS = re.compile(r"^/api/(screens|components|flows)/(\d+)/variants$")
+_RE_VARIANT_SELECT = re.compile(r"^/api/(screen|component|flow)-variants/(\d+)/select$")
+_RE_VARIANT_ITEM = re.compile(r"^/api/(screen|component|flow)-variants/(\d+)$")
+_RE_COMPONENT_LINK = re.compile(r"^/api/components/(\d+)/link-screen$")
+_RE_FLOW_LINK = re.compile(r"^/api/flows/(\d+)/link-screen$")
+_RE_ENTITY_DELTAS = re.compile(r"^/api/(screens|components|flows)/(\d+)/deltas$")
+
+_RE_ELEMENTS = re.compile(r"^/api/elements$")
+_RE_ELEMENT_ITEM = re.compile(r"^/api/elements/(\d+)$")
+_RE_ELEMENT_PARAMS = re.compile(r"^/api/elements/(\d+)/params$")
+_RE_ELEMENT_APPROVE = re.compile(r"^/api/elements/(\d+)/approve$")
+_RE_ELEMENT_FORK = re.compile(r"^/api/elements/(\d+)/fork$")
+_RE_ELEMENT_USAGE = re.compile(r"^/api/elements/(\d+)/usage$")
+
+_RE_MEASURE = re.compile(r"^/api/measure/([a-zA-Z0-9]+)$")
+_RE_COLOR_COMBOS = re.compile(r"^/api/colors/combos$")
+
+_SINGULAR = {"screens": "screen", "components": "component", "flows": "flow"}
+
+
+def handle(method: str, path: str, query: dict, body: bytes, db_path=None) -> Response:
+    """Dispatch one request. Pure aside from the DB and the in-memory measure
+    store — no socket, no global HTTP state."""
+    assert method in {"GET", "POST", "PUT", "PATCH", "DELETE"}, f"Unsupported method: {method!r}"
+    assert path.startswith("/"), f"path must start with '/': {path!r}"
+
+    data = _parse_body(body) if method in {"POST", "PUT", "PATCH"} else {}
+
+    if method == "GET" and path == "/api/status":
+        return _json_response({"status": "ok"})
+
+    match = _RE_ENTITY_LIST.match(path)
+    if match:
+        entity_type = _SINGULAR[match.group(1)]
+        if method == "GET":
+            return _json_response(entities_db.list_entities(entity_type, db_path))
+        if method == "POST":
+            return _create_entity(entity_type, data, db_path)
+
+    match = _RE_ENTITY_ITEM.match(path)
+    if match:
+        entity_type = _SINGULAR[match.group(1)]
+        entity_id = int(match.group(2))
+        if method == "GET":
+            entity = entities_db.get_entity(entity_type, entity_id, db_path)
+            return _json_response(entity) if entity else _error(f"{entity_type} {entity_id} not found", 404)
+        if method == "PUT":
+            return _update_entity(entity_type, entity_id, data, db_path)
+        if method == "DELETE":
+            deleted = entities_db.delete_entity(entity_type, entity_id, db_path)
+            return _json_response({"deleted": True}) if deleted else _error("not found", 404)
+
+    match = _RE_SCREEN_PARENT.match(path)
+    if match and method == "PUT":
+        return _set_screen_parent(int(match.group(1)), data, db_path)
+
+    match = _RE_ENTITY_VARIANTS.match(path)
+    if match:
+        entity_type = _SINGULAR[match.group(1)]
+        entity_id = int(match.group(2))
+        if method == "POST":
+            return _create_variant(entity_type, entity_id, data, db_path)
+
+    match = _RE_VARIANT_SELECT.match(path)
+    if match and method == "PUT":
+        entity = variants_db.select_variant(match.group(1), int(match.group(2)), db_path)
+        return _json_response(entity) if entity else _error("variant not found", 404)
+
+    match = _RE_VARIANT_ITEM.match(path)
+    if match:
+        entity_type = match.group(1)
+        variant_id = int(match.group(2))
+        if method == "PUT":
+            return _update_variant(entity_type, variant_id, data, db_path)
+        if method == "DELETE":
+            deleted = variants_db.delete_variant(entity_type, variant_id, db_path)
+            return _json_response({"deleted": True}) if deleted else _error("not found", 404)
+
+    match = _RE_COMPONENT_LINK.match(path)
+    if match:
+        return _link_unlink(method, "component", int(match.group(1)), data, db_path)
+
+    match = _RE_FLOW_LINK.match(path)
+    if match:
+        return _link_unlink(method, "flow", int(match.group(1)), data, db_path)
+
+    match = _RE_ENTITY_DELTAS.match(path)
+    if match:
+        entity_type = _SINGULAR[match.group(1)]
+        entity_id = int(match.group(2))
+        if method == "GET":
+            return _json_response(deltas_db.list_deltas(entity_type, entity_id, db_path=db_path))
+        if method == "POST":
+            return _add_delta(entity_type, entity_id, data, db_path)
+
+    if _RE_ELEMENTS.match(path):
+        if method == "GET":
+            return _json_response(elements_db.list_elements(db_path))
+        if method == "POST":
+            return _create_element(data, db_path)
+
+    match = _RE_ELEMENT_ITEM.match(path)
+    if match:
+        element_id = int(match.group(1))
+        if method == "GET":
+            element = elements_db.get_element_by_id(element_id, db_path)
+            return _json_response(element) if element else _error("element not found", 404)
+        if method == "DELETE":
+            deleted = elements_db.delete_element(element_id, db_path)
+            if deleted:
+                invalidate_elements_css()
+            return _json_response({"deleted": True}) if deleted else _error("not found", 404)
+
+    match = _RE_ELEMENT_PARAMS.match(path)
+    if match and method == "PATCH":
+        return _patch_element_params(int(match.group(1)), data, db_path)
+
+    match = _RE_ELEMENT_APPROVE.match(path)
+    if match and method == "POST":
+        return _approve_element(int(match.group(1)), data, db_path)
+
+    match = _RE_ELEMENT_FORK.match(path)
+    if match and method == "POST":
+        return _fork_element(int(match.group(1)), data, db_path)
+
+    match = _RE_ELEMENT_USAGE.match(path)
+    if match and method == "GET":
+        return _json_response(elements_db.list_usage(int(match.group(1)), db_path))
+
+    match = _RE_MEASURE.match(path)
+    if match:
+        token = match.group(1)
+        if method == "POST":
+            _measurements[token] = data
+            return _json_response({"stored": True})
+        if method == "GET":
+            result = _measurements.get(token)
+            return _json_response(result) if result is not None else _error("no measurement yet", 404)
+
+    if _RE_COLOR_COMBOS.match(path) and method == "GET":
+        limit = int(query["limit"][0]) if query.get("limit") else None
+        return _json_response(colors_db.list_combos(db_path, limit=limit))
+
+    return _error("not found", 404)
+
+
+# ---------------------------------------------------------------------------
+# Handlers with non-trivial bodies
+# ---------------------------------------------------------------------------
+
+def _create_entity(entity_type: str, data: dict, db_path) -> Response:
+    name = data.get("name", "")
+    try:
+        entity = entities_db.create_entity(entity_type, name, data.get("description"), data.get("usage"), db_path)
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+
+    first_file = data.get("file")
+    if first_file:
+        try:
+            variant = variants_db.create_variant(entity_type, entity["id"], first_file, label="v1", db_path=db_path)
+            variants_db.select_variant(entity_type, variant["id"], db_path)
+            entity = entities_db.get_entity(entity_type, entity["id"], db_path)
+        except (ValueError, AssertionError) as exc:
+            return _error(str(exc))
+    return _json_response(entity, 201)
+
+
+def _update_entity(entity_type: str, entity_id: int, data: dict, db_path) -> Response:
+    if not data:
+        return _error("No fields provided")
+    try:
+        result = entities_db.update_entity(entity_type, entity_id, db_path, **data)
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    return _json_response(result) if result else _error("not found", 404)
+
+
+def _set_screen_parent(screen_id: int, data: dict, db_path) -> Response:
+    parent_id = data.get("parent_id")
+    if parent_id is not None and (not isinstance(parent_id, int) or parent_id <= 0):
+        return _error("parent_id must be a positive integer or null")
+    try:
+        result = entities_db.set_screen_parent(screen_id, parent_id, db_path)
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    return _json_response(result) if result else _error("not found", 404)
+
+
+def _create_variant(entity_type: str, entity_id: int, data: dict, db_path) -> Response:
+    try:
+        variant = variants_db.create_variant(
+            entity_type, entity_id, data.get("file", ""), data.get("label"),
+            data.get("ui_description"), data.get("notes"), data.get("rationale"), db_path,
+        )
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    return _json_response(variant, 201)
+
+
+_VARIANT_ALLOWED_FIELDS = {"label", "ui_description", "notes", "rationale", "flag", "flag_reason"}
+
+
+def _update_variant(entity_type: str, variant_id: int, data: dict, db_path) -> Response:
+    clean = {k: v for k, v in data.items() if k in _VARIANT_ALLOWED_FIELDS}
+    if not clean:
+        return _error("No allowed fields")
+    try:
+        result = variants_db.update_variant(entity_type, variant_id, db_path, **clean)
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    return _json_response(result) if result else _error("not found", 404)
+
+
+def _link_unlink(method: str, kind: str, entity_id: int, data: dict, db_path) -> Response:
+    screen_id = data.get("screen_id")
+    if not isinstance(screen_id, int) or screen_id <= 0:
+        return _error("screen_id must be a positive integer")
+    link_fn = entities_db.link_component_screen if kind == "component" else entities_db.link_flow_screen
+    unlink_fn = entities_db.unlink_component_screen if kind == "component" else entities_db.unlink_flow_screen
+    try:
+        if method == "POST":
+            link_fn(entity_id, screen_id, db_path)
+            return _json_response({"linked": True})
+        if method == "DELETE":
+            removed = unlink_fn(entity_id, screen_id, db_path)
+            return _json_response({"deleted": removed})
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    return _error("method not supported", 405)
+
+
+def _add_delta(entity_type: str, entity_id: int, data: dict, db_path) -> Response:
+    try:
+        delta = deltas_db.add_delta(
+            entity_type=entity_type, entity_id=entity_id, type=data.get("type", "other"),
+            target=data.get("target"), from_val=data.get("from_val"), to_val=data.get("to_val"),
+            reason=data.get("reason"), variant_id=data.get("variant_id"),
+            outcome_type=data.get("outcome_type"), db_path=db_path,
+        )
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    return _json_response(delta, 201)
+
+
+def _create_element(data: dict, db_path) -> Response:
+    role = data.get("role", "")
+    variant = data.get("variant", "")
+    try:
+        element = elements_db.create_element(role, variant, db_path)
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    invalidate_elements_css()
+    return _json_response(element, 201)
+
+
+def _patch_element_params(element_id: int, data: dict, db_path) -> Response:
+    if not data:
+        return _error("No params provided")
+    try:
+        result = None
+        for name, value in data.items():
+            result = elements_db.set_param(element_id, name, value, source="set", db_path=db_path)
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    invalidate_elements_css()
+    return _json_response(result)
+
+
+def _approve_element(element_id: int, data: dict, db_path) -> Response:
+    element = elements_db.get_element_by_id(element_id, db_path)
+    if element is None:
+        return _error("element not found", 404)
+    scope = data.get("scope", "element")
+    param = data.get("param")
+    try:
+        result = prefs_db.approve_element(element["key"], param, scope, db_path)
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    return _json_response(result)
+
+
+def _fork_element(element_id: int, data: dict, db_path) -> Response:
+    element = elements_db.get_element_by_id(element_id, db_path)
+    if element is None:
+        return _error("element not found", 404)
+    variant = data.get("variant", "")
+    reason = data.get("reason", "")
+    try:
+        resolved = prefs_db.resolve_all(element["key"], element["role"], db_path)
+        resolved_values = {k: v[0] for k, v in resolved.items()}
+        result = elements_db.fork_element(element["key"], variant, reason, resolved_values, db_path)
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    invalidate_elements_css()
+    return _json_response(result, 201)
+
+
+# ---------------------------------------------------------------------------
+# elements.css generation
+# ---------------------------------------------------------------------------
+
+def generate_elements_css(db_path=None, use_cache: bool = True) -> str:
+    """Generate the aggregate stylesheet: one [data-drift="key"] block per element."""
+    if use_cache and _elements_css_cache["css"]:
+        return _elements_css_cache["css"]
+
+    blocks = []
+    for element in elements_db.list_elements(db_path):
+        if not element["params"]:
+            continue
+        declarations = "\n".join(f"  --{name}: {value};" for name, value in sorted(element["params"].items()))
+        blocks.append(f'[data-drift="{element["key"]}"] {{\n{declarations}\n}}')
+
+    css = "\n\n".join(blocks) + ("\n" if blocks else "")
+    if use_cache:
+        _elements_css_cache["css"] = css
+    return css

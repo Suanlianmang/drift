@@ -1,7 +1,7 @@
 # Design System
 
 This document captures design decisions for this project. Edit freely above and below the markers.
-The `<!-- DECISIONS-START -->` / `<!-- DECISIONS-END -->` block is managed by `cli.py sync-system`.
+The `<!-- DECISIONS-START -->` / `<!-- DECISIONS-END -->` block is managed by `drift sync-system`.
 
 ---
 

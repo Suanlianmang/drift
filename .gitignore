@@ -10,8 +10,8 @@ wheels/
 .venv
 .python-version
 
-# Folio per-project data
-.folio/
+# drift per-project data
+.drift/
 design.db
 screenshots/
 

@@ -1,0 +1,25 @@
+{
+  "_note": "Curated color-combination reference, vendored offline (same shape as a Sanzo Wada style dataset: named combos of 2-5 hex colors). Not the original Sanzo Wada plates -- a hand-picked fallback set covering common UI moods.",
+  "combos": [
+    {"name": "Ink & Paper",     "colors": ["#111111", "#f5f3ee", "#8a8a8a"]},
+    {"name": "Terracotta Dusk", "colors": ["#e2725b", "#f4e1d2", "#4a3f35", "#c98a5e"]},
+    {"name": "Sea Glass",       "colors": ["#7fb5b5", "#e8f1f2", "#2f4858", "#a3c9c9"]},
+    {"name": "Ember",           "colors": ["#d1495b", "#edae49", "#2e2e2e", "#f7f4ef"]},
+    {"name": "Moss & Stone",    "colors": ["#5b6f55", "#c9c3ba", "#2b2b28", "#8a9a5b"]},
+    {"name": "Indigo Night",    "colors": ["#1b1f3b", "#3b4a89", "#e7e7ef", "#8892b0"]},
+    {"name": "Citrus Pop",      "colors": ["#ffb703", "#fb8500", "#023047", "#ffffff"]},
+    {"name": "Blush Neutral",   "colors": ["#eac4d5", "#f6f0ed", "#3a3a3a", "#c98895"]},
+    {"name": "Forest Deep",     "colors": ["#1e3d2f", "#3c6255", "#e9ecef", "#a4ac86"]},
+    {"name": "Slate & Amber",   "colors": ["#2f3e46", "#84a98c", "#f0ead2", "#e0a458"]},
+    {"name": "Coral Reef",      "colors": ["#ff6f61", "#6b5b95", "#88b04b", "#f7cac9"]},
+    {"name": "Monochrome Cool", "colors": ["#0d0d0d", "#4d4d4d", "#a6a6a6", "#f2f2f2"]},
+    {"name": "Sand & Sky",      "colors": ["#e6ccb2", "#ddb892", "#7f5539", "#b08968"]},
+    {"name": "Plum Contrast",   "colors": ["#5c374c", "#985277", "#f2cc8f", "#f9f5f2"]},
+    {"name": "Arctic Mint",     "colors": ["#caf0f8", "#90e0ef", "#023e8a", "#03045e"]},
+    {"name": "Warm Grey",       "colors": ["#3d405b", "#81b29a", "#f2cc8f", "#f4f1de"]},
+    {"name": "Rust & Cream",    "colors": ["#bc6c25", "#dda15e", "#fefae0", "#606c38"]},
+    {"name": "Deep Teal",       "colors": ["#004643", "#abd1c6", "#f9bc60", "#001e1d"]},
+    {"name": "Berry Fade",      "colors": ["#6a0572", "#ab83a1", "#f7f7ff", "#3a0ca3"]},
+    {"name": "Graphite & Lime", "colors": ["#22223b", "#4a4e69", "#c9cba3", "#e8fccf"]}
+  ]
+}
