@@ -36,13 +36,31 @@ function toggleCompare(item) {
 
 function entityCard(item) {
   const preview = previewFor(item);
-  return h("div", { class: "card", onclick: () => toggleCompare(item) }, [
-    h("div", { class: "card-preview" }, preview ? [preview] : [h("div", { class: "empty-state" }, "no variant")]),
+  // Viewing (open the design) and compare-selection are different actions —
+  // give each its own click target instead of overloading the whole card.
+  const viewHref = item.selected_file ? `/design/${item.selected_file}` : null;
+  const selected = isSelected(item);
+  const canToggleCompare = selected || !!item.selected_file;
+
+  return h("div", { class: "card" }, [
+    h("div", { class: "card-preview" }, [
+      preview || h("div", { class: "empty-state" }, "no variant"),
+      viewHref ? h("a", { class: "card-view-link", href: viewHref, target: "_blank", rel: "noopener" }) : null,
+      h("input", {
+        type: "checkbox",
+        class: "card-compare-toggle",
+        checked: selected,
+        disabled: !canToggleCompare,
+        title: selected ? "Remove from compare" : "Add to compare",
+        onclick: () => toggleCompare(item),
+      }),
+    ]),
     h("div", { class: "card-body" }, [
-      h("div", { class: "card-title" }, item.name),
+      viewHref
+        ? h("a", { class: "card-title", href: viewHref, target: "_blank", rel: "noopener" }, item.name)
+        : h("div", { class: "card-title" }, item.name),
       h("div", { class: "card-meta" }, [
         h("span", { class: `badge status-${item.status}` }, item.status),
-        isSelected(item) ? h("span", { class: "badge" }, " in compare") : null,
       ]),
     ]),
   ]);
