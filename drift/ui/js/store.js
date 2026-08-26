@@ -20,6 +20,4 @@ export function createStore(initial) {
   };
 }
 
-export const store = createStore({
-  compareSelection: [], // array of {variantId, src, label}, max 4
-});
+export const store = createStore({});

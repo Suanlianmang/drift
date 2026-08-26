@@ -1,59 +1,29 @@
 // views/entities.js — generic card-grid view shared by screens/components/flows.
+//
+// Each card offers two distinct actions: view (open the currently selected
+// variant's rendered file directly) and Details (open this entity's own
+// detail page — all its variants, decision log, and a compare section
+// scoped to just this entity, see views/entity-detail.js). There is no
+// cross-entity compare here — comparing different screens' single selected
+// variants against each other was the wrong axis; comparing one entity's
+// own variants belongs on its detail page.
 
 import { h } from "/ui/js/dom.js";
-import { store } from "/ui/js/store.js";
 
 function previewFor(item) {
   if (!item.selected_file) return null;
   return h("iframe", { src: `/design/${item.selected_file}`, tabIndex: -1 });
 }
 
-function isSelected(item) {
-  return store.state.compareSelection.some((s) => s.entityId === item.id && s.entityType === item.__type);
-}
-
-function toggleCompare(item) {
-  const current = store.state.compareSelection;
-  const already = current.find((s) => s.entityId === item.id && s.entityType === item.__type);
-  if (already) {
-    store.set({ compareSelection: current.filter((s) => s !== already) });
-    return;
-  }
-  if (current.length >= 4 || !item.selected_file) return;
-  const variant = (item.variants || []).find((v) => v.file === item.selected_file);
-  store.set({
-    compareSelection: [
-      ...current,
-      {
-        entityId: item.id,
-        entityType: item.__type,
-        variantId: variant ? variant.id : null,
-        label: item.name,
-      },
-    ],
-  });
-}
-
 function entityCard(item) {
   const preview = previewFor(item);
-  // Viewing (open the design) and compare-selection are different actions —
-  // give each its own click target instead of overloading the whole card.
   const viewHref = item.selected_file ? `/design/${item.selected_file}` : null;
-  const selected = isSelected(item);
-  const canToggleCompare = selected || !!item.selected_file;
+  const detailHref = `#/${item.__type}?id=${item.id}`;
 
   return h("div", { class: "card" }, [
     h("div", { class: "card-preview" }, [
       preview || h("div", { class: "empty-state" }, "no variant"),
       viewHref ? h("a", { class: "card-view-link", href: viewHref, target: "_blank", rel: "noopener" }) : null,
-      h("input", {
-        type: "checkbox",
-        class: "card-compare-toggle",
-        checked: selected,
-        disabled: !canToggleCompare,
-        title: selected ? "Remove from compare" : "Add to compare",
-        onclick: () => toggleCompare(item),
-      }),
     ]),
     h("div", { class: "card-body" }, [
       viewHref
@@ -61,6 +31,9 @@ function entityCard(item) {
         : h("div", { class: "card-title" }, item.name),
       h("div", { class: "card-meta" }, [
         h("span", { class: `badge status-${item.status}` }, item.status),
+      ]),
+      h("div", { class: "card-actions" }, [
+        h("a", { class: "btn", href: detailHref }, "Details"),
       ]),
     ]),
   ]);

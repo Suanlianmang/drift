@@ -5,9 +5,9 @@ import { h, mount } from "/ui/js/dom.js";
 import { createRouter } from "/ui/js/router.js";
 import { connectSSE } from "/ui/js/sse.js";
 import { store } from "/ui/js/store.js";
-import { compareBar, compareView } from "/ui/js/views/compare.js";
 import { elementDetailView, elementsListView } from "/ui/js/views/elements.js";
 import { entityListView } from "/ui/js/views/entities.js";
+import { entityDetailView } from "/ui/js/views/entity-detail.js";
 
 // Nav order per design decision: systems (elements, components) before
 // screens, flows last.
@@ -18,13 +18,24 @@ const NAV = [
   { name: "flows", label: "Flows" },
 ];
 
+// Detail routes (singular) map back to the list route (plural) they belong
+// under, so the topbar highlights the right tab — mirrors elements/element.
+const DETAIL_TO_LIST_ROUTE = {
+  element: "elements",
+  component: "components",
+  screen: "screens",
+  flow: "flows",
+};
+
 const VIEWS = {
   elements: elementsListView,
   element: elementDetailView,
   components: entityListView("component", "Components"),
   screens: entityListView("screen", "Screens"),
   flows: entityListView("flow", "Flows"),
-  compare: compareView,
+  component: entityDetailView("component", "Component"),
+  screen: entityDetailView("screen", "Screen"),
+  flow: entityDetailView("flow", "Flow"),
 };
 
 const root = document.getElementById("app");
@@ -40,12 +51,11 @@ function topbar(activeName) {
 
 async function renderRoute(name, view, params) {
   const main = h("div", { class: "main" });
-  const activeTopName = name === "element" ? "elements" : (name === "compare" ? null : name);
+  const activeTopName = DETAIL_TO_LIST_ROUTE[name] || name;
 
   mount(root, h("div", {}, [
     topbar(activeTopName),
     main,
-    compareBar((target) => router.navigate(target)),
   ]));
 
   try {

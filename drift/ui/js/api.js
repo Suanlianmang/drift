@@ -16,6 +16,15 @@ export const api = {
   listComponents: () => request("GET", "/api/components"),
   listFlows: () => request("GET", "/api/flows"),
 
+  // entityType is singular: "screen" | "component" | "flow". The entity
+  // GET already embeds a `variants` array (server/db/entities.py's
+  // _attach_extras) — there is no separate GET for the plural /variants
+  // sub-route, only POST (create), so the entity fetch is the single
+  // source for a detail page's variant list.
+  getEntity: (entityType, id) => request("GET", `/api/${entityType}s/${id}`),
+  entityDeltas: (entityType, id) => request("GET", `/api/${entityType}s/${id}/deltas`),
+  selectVariant: (entityType, variantId) => request("PUT", `/api/${entityType}-variants/${variantId}/select`),
+
   listElements: () => request("GET", "/api/elements"),
   getElement: (id) => request("GET", `/api/elements/${id}`),
   patchElementParams: (id, params) => request("PATCH", `/api/elements/${id}/params`, params),
