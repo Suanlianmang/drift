@@ -8,11 +8,11 @@
 // variants against each other was the wrong axis; comparing one entity's
 // own variants belongs on its detail page.
 
-import { h } from "/ui/js/dom.js";
+import { h, previewIframe } from "/ui/js/dom.js";
 
 function previewFor(item) {
   if (!item.selected_file) return null;
-  return h("iframe", { src: `/design/${item.selected_file}`, tabIndex: -1 });
+  return previewIframe({ src: `/design/${item.selected_file}` });
 }
 
 function entityCard(item) {

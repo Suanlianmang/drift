@@ -34,3 +34,37 @@ export function h(tag, props, children) {
 export function mount(root, node) {
   root.replaceChildren(node);
 }
+
+// Reference viewport width a thumbnail iframe renders its page at before
+// being scaled down to fit its container. Keep in sync with
+// components.css's `.card-preview iframe` width/height rule.
+const PREVIEW_REFERENCE_WIDTH = 480;
+
+// Mounts an iframe that always renders its src at PREVIEW_REFERENCE_WIDTH,
+// then shrinks the whole thing with a CSS transform (driven by the
+// `--preview-scale` custom property, see .card-preview iframe) to fit
+// whatever width its container actually ends up at. This shows the entire
+// page in a thumbnail, instead of native-scale content getting cropped by
+// the container's overflow:hidden. Caller must place the returned element
+// inside a positioned container (`.card-preview` already is) whose width
+// should drive the scale.
+export function previewIframe(props) {
+  const iframe = h("iframe", { ...props, tabIndex: -1 });
+
+  function scaleToFit() {
+    const container = iframe.parentElement;
+    if (!container) return;
+    const width = container.getBoundingClientRect().width;
+    if (width <= 0) return;
+    iframe.style.setProperty("--preview-scale", width / PREVIEW_REFERENCE_WIDTH);
+  }
+
+  iframe.addEventListener("load", scaleToFit);
+  // Mount is synchronous but layout of the container (grid column width)
+  // only settles after the browser's next paint — scale once more on the
+  // next frame so the size is right even before the iframe's own load
+  // event fires.
+  requestAnimationFrame(scaleToFit);
+
+  return iframe;
+}

@@ -6,7 +6,7 @@
 // variants (not just the selected one) with a view link and a per-variant
 // select action, and a decision log (this entity's deltas, newest first).
 
-import { h } from "/ui/js/dom.js";
+import { h, previewIframe } from "/ui/js/dom.js";
 
 function entityHeader(entity) {
   const notes = [
@@ -30,7 +30,7 @@ function variantCard(entityType, entity, variant, actions) {
 
   return h("div", { class: "card" }, [
     h("div", { class: "card-preview" }, [
-      h("iframe", { src: viewHref, tabIndex: -1 }),
+      previewIframe({ src: viewHref }),
       h("a", { class: "card-view-link", href: viewHref, target: "_blank", rel: "noopener" }),
     ]),
     h("div", { class: "card-body" }, [

@@ -41,20 +41,30 @@ const VIEWS = {
 const root = document.getElementById("app");
 let router;
 
-function topbar(activeName) {
+// Detail routes are one level deep — the flat 4-item nav doesn't tell you
+// where you came from, so it's replaced with a single back link to the
+// list route instead of staying present redundantly alongside it.
+function topbar(name) {
+  const listRoute = DETAIL_TO_LIST_ROUTE[name];
+  if (listRoute) {
+    const listItem = NAV.find((item) => item.name === listRoute);
+    return h("div", { class: "topbar topbar-detail" }, [
+      h("a", { class: "back-link", href: `#/${listRoute}` }, `← Back to ${listItem.label}`),
+    ]);
+  }
+
   return h("div", { class: "topbar" }, [
     h("nav", { class: "nav" }, NAV.map((item) =>
-      h("a", { href: `#/${item.name}`, class: item.name === activeName ? "active" : "" }, item.label)
+      h("a", { href: `#/${item.name}`, class: item.name === name ? "active" : "" }, item.label)
     )),
   ]);
 }
 
 async function renderRoute(name, view, params) {
   const main = h("div", { class: "main" });
-  const activeTopName = DETAIL_TO_LIST_ROUTE[name] || name;
 
   mount(root, h("div", {}, [
-    topbar(activeTopName),
+    topbar(name),
     main,
   ]));
 

@@ -4,7 +4,7 @@
 // iframe's custom property live via contentDocument (zero network cost),
 // and only committing (blur / Enter) sends one PATCH to the server.
 
-import { h } from "/ui/js/dom.js";
+import { h, previewIframe } from "/ui/js/dom.js";
 
 function elementRow(el, onOpen) {
   const paramStr = Object.entries(el.params).map(([k, v]) => `${k}=${v}`).join("  ") || "(no params)";
@@ -127,7 +127,7 @@ export async function elementDetailView(container, { api, params, rerender }) {
             ? h("div", { class: "usage-grid" }, usage.map((u) =>
                 h("div", { class: "card" }, [
                   h("div", { class: "card-preview" }, [
-                    h("iframe", { src: `/design/${u.file}`, "data-usage-key": u.file, tabIndex: -1 }),
+                    previewIframe({ src: `/design/${u.file}`, "data-usage-key": u.file }),
                   ]),
                   h("div", { class: "card-body" }, [h("div", { class: "card-meta" }, `${u.host_type} #${u.host_id}  ${u.file}`)]),
                 ])
