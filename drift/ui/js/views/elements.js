@@ -39,7 +39,16 @@ function usageIframes(host) {
   );
 }
 
-function livePreviewSet(key, usage, name, value) {
+function elementSwatch(element) {
+  const swatch = h("div", { class: "element-swatch" }, element.key);
+  for (const [name, value] of Object.entries(element.params)) {
+    swatch.style.setProperty(`--${name}`, value);
+  }
+  return swatch;
+}
+
+function livePreviewSet(key, usage, swatchEl, name, value) {
+  swatchEl.style.setProperty(`--${name}`, value);
   // The generated stylesheet scopes params as [data-drift="key"] { --name: value; }.
   // A property set directly on the matching element beats one inherited from
   // <html>, so the preview must target that element, not documentElement —
@@ -57,13 +66,13 @@ function livePreviewSet(key, usage, name, value) {
   }
 }
 
-function paramRow(key, name, current, diffRow, usage, onCommit) {
+function paramRow(key, name, current, diffRow, usage, swatchEl, onCommit) {
   const drifted = diffRow && diffRow.drifted;
   return h("div", { class: `param-row${drifted ? " drift" : ""}` }, [
     h("span", { class: "name" }, name),
     h("input", {
       value: current,
-      oninput: (e) => livePreviewSet(key, usage, name, e.target.value),
+      oninput: (e) => livePreviewSet(key, usage, swatchEl, name, e.target.value),
       onchange: (e) => onCommit(name, e.target.value),
     }),
     h("span", { class: "preferred" },
@@ -94,7 +103,7 @@ export async function elementDetailView(container, { api, params, rerender }) {
     try {
       await api.patchElementParams(element.id, { [name]: value });
     } catch (err) {
-      livePreviewSet(element.key, usage, name, element.params[name] || "");
+      livePreviewSet(element.key, usage, swatch, name, element.params[name] || "");
       alert(`Failed to save ${name}: ${err.message}`);
       await rerender();
     }
@@ -110,14 +119,16 @@ export async function elementDetailView(container, { api, params, rerender }) {
   }
 
   const paramNames = Array.from(new Set([...Object.keys(element.params), ...Object.keys(diffByParam)]));
+  const swatch = elementSwatch(element);
 
   container.appendChild(
     h("div", {}, [
       h("div", { class: "section-title" }, element.key),
       h("div", { class: "element-detail" }, [
-        h("div", {}, [
+        h("div", { class: "element-params" }, [
+          swatch,
           ...paramNames.map((name) =>
-            paramRow(element.key, name, element.params[name] || "", diffByParam[name], usage, commit)
+            paramRow(element.key, name, element.params[name] || "", diffByParam[name], usage, swatch, commit)
           ),
           h("button", { class: "btn primary", onclick: approveAll, style: { marginTop: "16px" } }, "Approve current values"),
         ]),

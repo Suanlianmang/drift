@@ -131,15 +131,41 @@ a.card-title:hover {
 }
 
 .param-row .name { flex: 0 0 120px; font-size: var(--font-size-sm); color: var(--color-text-muted); }
-.param-row input { flex: 1; }
+.param-row input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
 .param-row .preferred { flex: 0 0 auto; font-size: var(--font-size-sm); color: var(--color-text-muted); }
 .param-row.drift .preferred { color: var(--color-warn); }
 
+.element-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-3) var(--space-5);
+  margin-bottom: var(--space-4);
+  background: var(--bg, var(--color-surface));
+  color: var(--fg, var(--text, var(--color-text)));
+  border: 1px solid var(--border, var(--color-border));
+  border-radius: var(--radius, var(--radius-sm));
+  box-shadow: var(--shadow, none);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
 .element-detail {
-  display: grid;
-  grid-template-columns: 320px 1fr;
+  display: flex;
+  flex-direction: column;
   gap: var(--space-6);
-  align-items: start;
+}
+
+.element-params {
+  max-width: 480px;
 }
 
 .usage-grid {

@@ -57,13 +57,16 @@ const PREVIEW_MEASURE_HEIGHT = 900;
 // whatever box its container actually ends up at. Height is not blindly
 // assumed: the iframe first loads at PREVIEW_MEASURE_HEIGHT, then once
 // loaded we read the page's real content height (body.scrollHeight) and use
-// that for both the iframe's own height and the height-ratio term of the
-// scale calc. Scale is the smaller of the width-ratio and height-ratio
-// ("contain" fit) so the entire canvas is always visible — never cropped by
-// the container's overflow:hidden — while no longer leaving large unused
-// space for content shorter than PREVIEW_MEASURE_HEIGHT. Caller must place
-// the returned element inside a positioned container (`.card-preview`
-// already is) whose box should drive the scale.
+// that to set the iframe's own height (so its internal layout is correct).
+// Scale is width-only — rect.width / PREVIEW_REFERENCE_WIDTH — so the card
+// is always fully filled horizontally. Content taller than the container's
+// 4:3 box is intentionally cropped at the bottom by `.card-preview`'s
+// overflow:hidden rather than shrunk to fit; `transform-origin: top left`
+// (in CSS) keeps the top of the page visible. Deliberate tradeoff: chosen
+// over a prior "contain" fit that avoided cropping but left large empty
+// margins for the typical (taller-than-4:3) page. Caller must place the
+// returned element inside a positioned container (`.card-preview` already
+// is) whose box should drive the scale.
 export function previewIframe(props) {
   const iframe = h("iframe", { ...props, tabIndex: -1 });
   iframe.style.height = `${PREVIEW_MEASURE_HEIGHT}px`;
@@ -79,13 +82,8 @@ export function previewIframe(props) {
     const container = iframe.parentElement;
     if (!container) return;
     const rect = container.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const referenceHeight = measuredHeight ?? PREVIEW_MEASURE_HEIGHT;
-    const scale = Math.min(
-      rect.width / PREVIEW_REFERENCE_WIDTH,
-      rect.height / referenceHeight,
-    );
-    iframe.style.setProperty("--preview-scale", scale);
+    if (rect.width <= 0) return;
+    iframe.style.setProperty("--preview-scale", rect.width / PREVIEW_REFERENCE_WIDTH);
   }
 
   function measureContentHeight() {
