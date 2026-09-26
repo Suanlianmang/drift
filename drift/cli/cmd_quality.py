@@ -19,6 +19,7 @@ from drift.analysis.scan import scan_html, shingle, structural_signature
 from drift.db import deltas as deltas_db
 from drift.db import elements as elements_db
 from drift.db import entities as entities_db
+from drift.db import prefs as prefs_db
 from drift.db import quality as quality_db
 
 
@@ -189,13 +190,46 @@ def _cmd_audit(_args: argparse.Namespace) -> dict:
     return {"kind": "lines", "lines": lines, "data": {"pairs": pairs, "rule_candidates": candidates, "created": created}}
 
 
+def _defined_params(keys: set[str]) -> set[str]:
+    """Bare param names ("radius", not "--radius") that drift defines for
+    this file's data-drift keys: each element's own params, unioned with
+    every param resolvable at role or global scope for that key. Keys with
+    no data-drift elements at all define nothing — global prefs never reach
+    a file without at least one data-drift element (generate_elements_css
+    only emits scoped [data-drift="key"] blocks).
+
+    A key outside elements.py's safe charset (`_make_key`) is skipped
+    entirely: run_scan never registers it and elements.css never emits a
+    block for it, so counting its role/global prefs as "defined" here would
+    be a false negative — the param really is unregistered for this file.
+    """
+    names: set[str] = set()
+    for key in keys:
+        role, _, variant = key.partition("/")
+        try:
+            elements_db._make_key(role, variant)
+        except ValueError:
+            continue
+        element = elements_db.get_element_by_key(key)
+        if element is not None:
+            names |= element["params"].keys()
+        names |= prefs_db.resolve_all(key, role).keys()
+    return names
+
+
 def lint_file(name: str) -> list[lint_analysis.LintIssue] | None:
-    """Lint one file in DESIGN_DIR. None if missing/unreadable (OSError, UnicodeDecodeError) — never raises."""
+    """Lint one file in DESIGN_DIR. None if missing/unreadable (OSError, UnicodeDecodeError).
+
+    Beyond that file-read failure, this now also touches the DB (via
+    _defined_params) to resolve params for the unregistered-param check, so
+    a DB error (e.g. sqlite3.OperationalError) can still propagate.
+    """
     try:
         text = (paths.DESIGN_DIR / name).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
-    return lint_analysis.run_all(text, name)
+    keys = {e.key for e in scan_html(text).elements}
+    return lint_analysis.run_all(text, name, _defined_params(keys))
 
 
 def lint_summary(name: str) -> dict | None:

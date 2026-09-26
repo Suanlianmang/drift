@@ -118,6 +118,10 @@ Changing a param on the identity ripples to every screen that uses it — no fin
 
 Never write a `var()` fallback (`var(--radius, 8px)`). A missing param must visibly break in the screenshot, not silently render a hardcoded value. `drift lint` flags every fallback (`var-fallback`). Fix it by setting the value on the element: `drift elements set --key role/variant --param radius --value 8px`. Params are defined only on `[data-drift]` elements and inherit to descendants, so page-level values (body background, base text color) need a tagged ancestor, e.g. `<body data-drift="surface/page">`.
 
+`drift lint` also flags every `var(--x)` no drift source defines for the file (`unregistered-param`, one per name): x must be a param on one of the file's data-drift elements, or a role/global pref. Declaring `--x` in the file's own CSS doesn't count — register it with `drift elements set`. Files with no data-drift element get no drift params at all.
+
+data-drift inside `<script>` is scanned too: markup strings (`innerHTML`, template literals), `setAttribute('data-drift', 'role/variant')`, `el.dataset.drift = 'role/variant'`. Interpolated keys (`${...}`) are ignored — write literal keys, and a `data-drift="..."` written inside a `//` line comment is scanned as if live. After upgrading drift, run `drift scan --force` once so cached files are rescanned.
+
 ```bash
 drift scan                                          # (re)discover data-drift identities in .drift/design/ — runs automatically on server start and after add-variant
 drift elements list
@@ -199,7 +203,7 @@ drift screenshot --variant-id N          # capture a specific variant directly, 
 
 Read the screenshot with the `Read` tool. Never report an iteration as done without seeing the actual output.
 
-`drift log` and `drift screenshot` both end with a `lint:` line for the file. If it isn't `lint: clean`, run `drift lint --file <f>` and fix `var-fallback` / `no-raw-hex` / `local-root-token` issues before reporting the iteration done. If screenshot warns the server isn't running, start `drift serve` and recapture. A `file://` capture has no drift params.
+`drift log` and `drift screenshot` both end with a `lint:` line for the file. If it isn't `lint: clean`, run `drift lint --file <f>` and fix `var-fallback` / `unregistered-param` / `no-raw-hex` / `local-root-token` issues before reporting the iteration done. If screenshot warns the server isn't running, start `drift serve` and recapture. A `file://` capture has no drift params.
 
 ---
 

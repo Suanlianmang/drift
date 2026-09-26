@@ -8,7 +8,7 @@ gathered by the caller and returns LintIssue rows. No file or DB I/O here.
 import re
 from dataclasses import dataclass
 
-from drift.analysis.normalize import find_raw_hex, find_root_custom_properties, find_var_fallbacks
+from drift.analysis.normalize import find_raw_hex, find_root_custom_properties, find_var_fallbacks, find_var_uses
 
 _RE_FONT_WEIGHT = re.compile(r'font-weight\s*:\s*([0-9]{3}|normal|bold)', re.IGNORECASE)
 _RE_BANNED_PHRASES_DEFAULT = ("lorem ipsum", "click here", "todo", "fixme")
@@ -48,12 +48,21 @@ def check_local_root_tokens(text: str, file: str) -> list[LintIssue]:
     return issues
 
 
+def _suggested_value(fallback: str | None) -> str:
+    """The value to suggest registering: the fallback text itself, unless it's
+    empty/absent or is itself another var() call — then "<value>" as a stand-in.
+    """
+    if fallback and not fallback.startswith("var("):
+        return fallback
+    return "<value>"
+
+
 def check_var_fallback(text: str, file: str) -> list[LintIssue]:
     """Flag every var(--x, <fallback>) in CSS (style blocks + style attrs)."""
     issues = []
     for fb in find_var_fallbacks(text):
         display_fallback = fb.fallback if fb.fallback else "(empty)"
-        value_token = "<value>" if (not fb.fallback or fb.fallback.startswith("var(")) else fb.fallback
+        value_token = _suggested_value(fb.fallback)
         message = (
             f"L{fb.line} var({fb.name}, {display_fallback}) — fallback hides a missing drift param. "
             f"Remove the fallback and register the value: `drift elements set --key <role/variant> "
@@ -61,6 +70,35 @@ def check_var_fallback(text: str, file: str) -> list[LintIssue]:
             f"--param {fb.name[2:]} --scope role|global` to share it). Layout values don't belong in var() — hardcode them."
         )
         issues.append(LintIssue("var-fallback", file, message))
+    return issues
+
+
+def check_unregistered_param(text: str, file: str, defined_params: set[str]) -> list[LintIssue]:
+    """Flag every var(--x) used in this file whose bare name `x` isn't defined
+    by any drift source reachable from the file's data-drift elements (their
+    own params, their role's prefs, or global prefs). One issue per distinct
+    name, reported at its first use (by offset).
+    """
+    assert isinstance(defined_params, set), f"defined_params must be a set: {type(defined_params)!r}"
+
+    issues = []
+    seen: set[str] = set()
+    for use in find_var_uses(text):
+        assert use.name.startswith("--"), f"VarUse.name must be a custom-property name: {use.name!r}"
+        bare_name = use.name[2:]
+        if bare_name in seen or bare_name in defined_params:
+            continue
+        seen.add(bare_name)
+        value_token = _suggested_value(use.fallback)
+        message = (
+            f"L{use.line} var(--{bare_name}) — no drift param defines {bare_name!r} for this file's "
+            f"data-drift elements (element params, role or global prefs), so it renders only via a "
+            f"fallback or not at all. Register it on the data-drift element whose subtree uses it: "
+            f"`drift elements set --key <role/variant> --param {bare_name} --value {value_token}` "
+            f"(then `drift elements approve --key <role/variant> --param {bare_name} --scope role|global` "
+            f"to share it). Layout values don't belong in var() — hardcode them."
+        )
+        issues.append(LintIssue("unregistered-param", file, message))
     return issues
 
 
@@ -90,7 +128,7 @@ def check_token_only(text: str, file: str, raw_px_pattern: str = r'\b\d+px\b') -
     return issues
 
 
-def run_all(text: str, file: str) -> list[LintIssue]:
+def run_all(text: str, file: str, defined_params: set[str] | None = None) -> list[LintIssue]:
     """Run every lint check and return the combined issue list.
 
     element-declared and param-hardcoded checks were removed here: run_scan
@@ -98,9 +136,15 @@ def run_all(text: str, file: str) -> list[LintIssue]:
     and adopts inline overrides (replace_scanned_params) before lint ever
     runs, so both checks could structurally only ever fire on a file that
     hasn't been scanned yet — scanning already resolves what they'd flag.
+
+    check_unregistered_param needs DB-resolved param names, so it only runs
+    when the caller supplies defined_params — this function stays pure
+    (no DB access) either way.
     """
     issues: list[LintIssue] = []
     issues += check_var_fallback(text, file)
+    if defined_params is not None:
+        issues += check_unregistered_param(text, file, defined_params)
     issues += check_no_raw_hex(text, file)
     issues += check_weights(text, file)
     issues += check_banned_phrase(text, file)

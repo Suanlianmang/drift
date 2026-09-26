@@ -25,6 +25,12 @@ class VarFallback(NamedTuple):
     line: int        # 1-based line of `start`
 
 
+class VarUse(NamedTuple):
+    name: str               # "--radius"
+    fallback: str | None    # None = no comma; "" = var(--x,)
+    line: int               # 1-based
+
+
 def normalize_value(value: str) -> str:
     """Lowercase + collapse whitespace, for comparing delta to_val strings."""
     assert isinstance(value, str), f"value must be str: {type(value)!r}"
@@ -162,8 +168,15 @@ def _preceded_by_identifier_char(text: str, index: int) -> bool:
     return previous_char.isalnum() or previous_char in "-_"
 
 
-def _find_var_fallbacks_in_region(text: str, start: int, end: int, newline_offsets: list[int]) -> list[VarFallback]:
-    results = []
+def _find_var_calls_in_region(
+    text: str, start: int, end: int, newline_offsets: list[int]
+) -> list[tuple[str, str | None, int, int, int]]:
+    """Every var() call in one region, with or without a fallback.
+
+    Returns (name, fallback, start, end, line) tuples — fallback is None when
+    the call has no comma (`var(--x)`), matching VarUse's convention.
+    """
+    results: list[tuple[str, str | None, int, int, int]] = []
     i = start
     while i < end:
         ch = text[i]
@@ -196,6 +209,8 @@ def _find_var_fallbacks_in_region(text: str, start: int, end: int, newline_offse
             continue
 
         if text[pos] == ")":
+            line = bisect.bisect_right(newline_offsets, var_start) + 1
+            results.append((name, None, var_start, pos + 1, line))
             i = pos + 1
             continue
         if text[pos] != ",":
@@ -209,7 +224,7 @@ def _find_var_fallbacks_in_region(text: str, start: int, end: int, newline_offse
             continue
         fallback = text[comma + 1:close].strip()
         line = bisect.bisect_right(newline_offsets, var_start) + 1
-        results.append(VarFallback(name, fallback, var_start, close + 1, line))
+        results.append((name, fallback, var_start, close + 1, line))
         # Continue from comma+1, not close+1, so a nested var(--b, red)
         # inside this fallback is also found.
         i = comma + 1
@@ -221,18 +236,35 @@ def find_var_fallbacks(text: str) -> list[VarFallback]:
     without a comma is never returned. Nested var() inside a fallback is
     scanned too.
     """
-    # Computed once up front (single O(n) pass) so _find_var_fallbacks_in_region
+    # Computed once up front (single O(n) pass) so _find_var_calls_in_region
     # can look up a match's line number with bisect instead of re-counting
     # newlines from the start of the text for every match (was O(n) per match).
     newline_offsets = [i for i, ch in enumerate(text) if ch == "\n"]
 
     results = []
     for start, end in css_regions(text):
-        results.extend(_find_var_fallbacks_in_region(text, start, end, newline_offsets))
+        for name, fallback, call_start, call_end, line in _find_var_calls_in_region(text, start, end, newline_offsets):
+            if fallback is not None:
+                results.append(VarFallback(name, fallback, call_start, call_end, line))
     results.sort(key=lambda f: f.start)
     for f in results:
         assert text[f.start:f.start + 4].lower() == "var(", f"VarFallback.start must point at a var( token: {f!r}"
     return results
+
+
+def find_var_uses(text: str) -> list[VarUse]:
+    """Every var() call in CSS regions, with or without a fallback (nested
+    fallback var() calls included), sorted by position in the text.
+    """
+    newline_offsets = [i for i, ch in enumerate(text) if ch == "\n"]
+
+    calls = []
+    for start, end in css_regions(text):
+        calls.extend(_find_var_calls_in_region(text, start, end, newline_offsets))
+    calls.sort(key=lambda call: call[2])  # sort by start offset
+    for _name, _fallback, call_start, _end, _line in calls:
+        assert text[call_start:call_start + 4].lower() == "var(", f"var() call start must point at a var( token: {call_start!r}"
+    return [VarUse(name, fallback, line) for name, fallback, _start, _end, line in calls]
 
 
 def find_root_custom_properties(text: str) -> list[str]:
