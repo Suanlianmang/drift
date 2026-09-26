@@ -12,6 +12,7 @@ from drift.analysis.lint import (
     check_local_root_tokens,
     check_no_raw_hex,
     check_token_only,
+    check_var_fallback,
     check_weights,
     run_all,
 )
@@ -63,6 +64,73 @@ class CheckLocalRootTokensTests(unittest.TestCase):
         issues = check_local_root_tokens(text, "a.html")
         self.assertIn("--theme-color", issues[0].message)
         self.assertIn("elements approve --scope role|global", issues[0].message)
+
+
+class CheckVarFallbackTests(unittest.TestCase):
+    def test_one_issue_per_fallback_with_check_name_and_file(self):
+        text = "<style>a{color:var(--x, red); margin:var(--y, 4px);}</style>"
+        issues = check_var_fallback(text, "a.html")
+        self.assertEqual(len(issues), 2)
+        self.assertTrue(all(i.check == "var-fallback" for i in issues))
+        self.assertTrue(all(i.file == "a.html" for i in issues))
+
+    def test_message_contains_line_var_name_fallback_and_the_fix_command(self):
+        text = "<style>\na{color:var(--radius, 8px);}\n</style>"
+        issues = check_var_fallback(text, "a.html")
+        self.assertEqual(len(issues), 1)
+        message = issues[0].message
+        # var() is on the second line of the document.
+        self.assertIn("L2", message)
+        self.assertIn("--radius", message)
+        self.assertIn("8px", message)
+        self.assertIn("drift elements set --key", message)
+
+    def test_param_flag_uses_the_var_name_with_the_leading_dashes_stripped(self):
+        text = "<style>a{color:var(--brand-color, red);}</style>"
+        issues = check_var_fallback(text, "a.html")
+        self.assertIn("--param brand-color ", issues[0].message)
+        # The raw "--brand-color" (with dashes) must not appear as the --param value.
+        self.assertNotIn("--param --brand-color", issues[0].message)
+
+    def test_message_includes_the_approve_command_with_key_param_and_scope(self):
+        # Review fix: sharing the value is a separate `elements approve` step
+        # (not just `elements set`) and needs its own --key/--param, since
+        # `set` only writes the value locally.
+        text = "<style>a{color:var(--brand-color, red);}</style>"
+        issues = check_var_fallback(text, "a.html")
+        self.assertIn(
+            "drift elements approve --key <role/variant> --param brand-color --scope role|global",
+            issues[0].message,
+        )
+
+    def test_empty_fallback_reports_empty_placeholder_and_generic_value_token(self):
+        text = "<style>a{color:var(--x,);}</style>"
+        issues = check_var_fallback(text, "a.html")
+        self.assertEqual(len(issues), 1)
+        message = issues[0].message
+        self.assertIn("(empty)", message)
+        self.assertIn("--value <value>", message)
+
+    def test_nested_var_fallback_also_reports_generic_value_token(self):
+        # A fallback that is itself another var() call has no concrete
+        # literal to suggest — the message must fall back to the generic
+        # "<value>" placeholder rather than printing "var(--b)" as the value.
+        text = "<style>a{color:var(--a, var(--b));}</style>"
+        issues = check_var_fallback(text, "a.html")
+        self.assertEqual(len(issues), 1)
+        self.assertIn("--value <value>", issues[0].message)
+
+    def test_concrete_fallback_is_echoed_as_the_suggested_value(self):
+        text = "<style>a{color:var(--radius, 8px);}</style>"
+        issues = check_var_fallback(text, "a.html")
+        self.assertIn("--value 8px", issues[0].message)
+
+    def test_no_var_calls_with_fallback_returns_empty_list(self):
+        text = "<style>a{color:var(--x);}</style>"
+        self.assertEqual(check_var_fallback(text, "a.html"), [])
+
+    def test_no_css_at_all_returns_empty_list(self):
+        self.assertEqual(check_var_fallback("<p>plain text</p>", "a.html"), [])
 
 
 class CheckWeightsTests(unittest.TestCase):
@@ -151,6 +219,22 @@ class RunAllTests(unittest.TestCase):
         self.assertIn("local-root-token", checks_seen)
         self.assertIn("banned-phrase", checks_seen)
         self.assertIn("weights", checks_seen)
+
+    def test_run_all_includes_var_fallback(self):
+        text = '<div style="color:var(--x, red)"></div>'
+        issues = run_all(text, "a.html")
+        self.assertEqual([i.check for i in issues], ["var-fallback"])
+
+    def test_var_fallback_hex_does_not_also_trigger_no_raw_hex(self):
+        # find_raw_hex excludes hex spans that are already inside a flagged
+        # var() fallback, so a document whose only hex is inside a var()
+        # fallback must produce var-fallback but NOT no-raw-hex — otherwise
+        # the same literal would be reported twice under two different checks.
+        text = "<style>a{color:var(--c, #ff0000);}</style>"
+        issues = run_all(text, "a.html")
+        checks_seen = [i.check for i in issues]
+        self.assertEqual(checks_seen.count("var-fallback"), 1)
+        self.assertNotIn("no-raw-hex", checks_seen)
 
     def test_token_only_check_is_intentionally_excluded_from_run_all(self):
         # run_all's own docstring explains why check_token_only isn't wired

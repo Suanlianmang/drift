@@ -7,8 +7,11 @@ directly, no scratch DB fixture needed.
 import unittest
 
 from drift.analysis.normalize import (
+    VarFallback,
+    css_regions,
     find_raw_hex,
     find_root_custom_properties,
+    find_var_fallbacks,
     is_hex_color,
     normalize_target,
     normalize_value,
@@ -60,6 +63,53 @@ class FindRawHexTests(unittest.TestCase):
     def test_two_char_short_hex_not_matched(self):
         # #ab is below the 3-digit minimum in _RE_HEX ({3,8}) — must not match.
         self.assertEqual(find_raw_hex("#ab"), [])
+
+    def test_hex_inside_var_fallback_is_excluded(self):
+        # var-fallback (lint.py's check_var_fallback) already reports this
+        # hex via find_var_fallbacks — no-raw-hex must not double-flag it.
+        text = '<div style="color:var(--x, #fff)"></div>'
+        self.assertEqual(find_raw_hex(text), [])
+
+    def test_hex_outside_var_fallback_in_same_document_is_still_found(self):
+        # The fallback dedupe must be scoped to the fallback span only, not
+        # blanket-suppress every hex once any var() fallback exists.
+        text = '<div style="color:var(--x, #fff); background:#123456"></div>'
+        self.assertEqual(find_raw_hex(text), ["#123456"])
+
+    def test_html_numeric_entity_is_not_matched_as_hex(self):
+        # Regression: _RE_HEX used to match the digits of &#8942; (an HTML
+        # numeric character entity) as a bogus "#8942" hex literal. The
+        # (?<!&) lookbehind fixes this — a real hex color is never preceded
+        # by "&".
+        self.assertEqual(find_raw_hex("<p>&#8942;</p>"), [])
+
+    def test_custom_property_value_that_is_itself_a_var_fallback_is_excluded(self):
+        # Excluded twice over: it's both a custom-property declaration value
+        # (_RE_CUSTOM_PROP_DECL) and inside a var() fallback span — either
+        # exclusion alone would suffice, but both must hold true together.
+        text = "<style>--x: var(--y, #fff);</style>"
+        self.assertEqual(find_raw_hex(text), [])
+
+    def test_overlapping_custom_prop_decl_and_var_fallback_spans_still_exclude_correctly(self):
+        # find_raw_hex merges the custom-prop-decl spans and the var-fallback
+        # spans (_merge_spans) before doing its bisect lookup. This is the
+        # case the merge exists for: the SAME hex literal is covered by both
+        # the "--x: var(--y, #fff);" declaration span and the
+        # "var(--y, #fff)" fallback span — an unmerged/naive bisect over two
+        # overlapping-but-unmerged spans could miss it depending on which
+        # span sorts first. A hex outside both spans must still be found.
+        text = "<style>--x: var(--y, #fff); .a{color:#123456}</style>"
+        self.assertEqual(find_raw_hex(text), ["#123456"])
+
+    def test_adjacent_touching_exclusion_spans_still_exclude_correctly(self):
+        # Two back-to-back custom-property declarations, each wrapping a
+        # var() fallback with its own hex — the declaration spans butt up
+        # against each other (touching, not overlapping). _merge_spans must
+        # treat "touching" as mergeable so a hex sitting exactly at a span
+        # boundary is not miscounted as outside every span. A hex clearly
+        # outside all of them must still be found.
+        text = "<style>--a: var(--b, #111);--c: var(--d, #222);.z{color:#999999}</style>"
+        self.assertEqual(find_raw_hex(text), ["#999999"])
 
 
 class FindRootCustomPropertiesTests(unittest.TestCase):
@@ -124,6 +174,203 @@ class ParseCustomPropertiesTests(unittest.TestCase):
     def test_ignores_non_custom_property_declarations(self):
         result = parse_custom_properties("color: red; --a: 1px;")
         self.assertEqual(result, {"a": "1px"})
+
+
+class CssRegionsTests(unittest.TestCase):
+    def test_multiple_style_blocks_and_style_attrs_all_collected(self):
+        text = '<style>a{color:red}</style><div style="x:y"></div><style>b{color:blue}</style>'
+        regions = css_regions(text)
+        # One region per <style> body plus one per style="..." attribute value.
+        self.assertEqual(len(regions), 3)
+
+    def test_script_tag_contents_are_masked_out(self):
+        # A <script> that builds HTML/CSS-looking text as a JS string (e.g.
+        # `document.write("<style>...</style>")` or a `style="..."` inside a
+        # quoted JS string) must never be mistaken for a real CSS region —
+        # script bodies are masked to spaces before regions are searched for.
+        text = '<script>document.write("<style>body{color:red}</style>");</script><div style="a:b"></div>'
+        regions = css_regions(text)
+        self.assertEqual(len(regions), 1)
+        start, end = regions[0]
+        self.assertEqual(text[start:end], "a:b")
+
+    def test_offsets_index_the_original_text_not_the_masked_copy(self):
+        # Masking replaces <script>/<!-- --> bodies with equal-length runs of
+        # spaces specifically so offsets found in the masked copy still point
+        # at the right substring of the ORIGINAL text.
+        text = '<!-- a comment --><style>hello</style>'
+        regions = css_regions(text)
+        self.assertEqual(len(regions), 1)
+        start, end = regions[0]
+        self.assertEqual(text[start:end], "hello")
+
+    def test_no_css_regions_returns_empty_list(self):
+        self.assertEqual(css_regions("<p>plain text, no style anywhere</p>"), [])
+
+    def test_regions_are_returned_sorted_by_start(self):
+        # style attr appears before the <style> block in source order here —
+        # css_regions must still return them start-ascending.
+        text = '<div style="a:1"></div><style>b{c:2}</style>'
+        regions = css_regions(text)
+        self.assertEqual(regions, sorted(regions))
+
+
+class FindVarFallbacksTests(unittest.TestCase):
+    def test_var_with_fallback_in_style_block_is_found(self):
+        text = "<style>a{color:var(--x, red);}</style>"
+        results = find_var_fallbacks(text)
+        self.assertEqual(len(results), 1)
+        fb = results[0]
+        self.assertIsInstance(fb, VarFallback)
+        self.assertEqual(fb.name, "--x")
+        self.assertEqual(fb.fallback, "red")
+        self.assertEqual(fb.line, 1)
+        # start/end must bracket exactly the "var(...)" call in the ORIGINAL text.
+        self.assertEqual(text[fb.start:fb.end], "var(--x, red)")
+
+    def test_var_without_fallback_is_not_flagged(self):
+        text = "<style>a{color:var(--x);}</style>"
+        self.assertEqual(find_var_fallbacks(text), [])
+
+    def test_whitespace_around_name_and_fallback_is_tolerated(self):
+        text = "<style>a{margin:var( --x , 8px );}</style>"
+        results = find_var_fallbacks(text)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].name, "--x")
+        self.assertEqual(results[0].fallback, "8px")
+
+    def test_uppercase_var_call_is_flagged_case_insensitively(self):
+        text = "<style>a{color:VAR(--x, red);}</style>"
+        results = find_var_fallbacks(text)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].fallback, "red")
+
+    def test_trailing_comma_with_no_fallback_text_yields_empty_string(self):
+        text = "<style>a{color:var(--x,);}</style>"
+        results = find_var_fallbacks(text)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].fallback, "")
+
+    def test_nested_var_fallback_yields_both_outer_and_inner(self):
+        # Outer fallback is the whole nested var() text (not recursed into);
+        # the inner var() is found independently because the scan continues
+        # from comma+1 (not close+1) after emitting the outer result.
+        text = "<style>a{color:var(--a, var(--b, red));}</style>"
+        results = find_var_fallbacks(text)
+        self.assertEqual(len(results), 2)
+        outer, inner = results[0], results[1]
+        self.assertEqual(outer.name, "--a")
+        self.assertEqual(outer.fallback, "var(--b, red)")
+        self.assertEqual(inner.name, "--b")
+        self.assertEqual(inner.fallback, "red")
+
+    def test_nested_var_without_inner_fallback_yields_only_outer(self):
+        text = "<style>a{color:var(--a, var(--b));}</style>"
+        results = find_var_fallbacks(text)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].name, "--a")
+        self.assertEqual(results[0].fallback, "var(--b)")
+
+    def test_parens_inside_fallback_value_are_kept_whole(self):
+        # rgba(...) inside the fallback must not be mistaken for the var()'s
+        # own closing paren — depth-counting must track nested parens.
+        text = "<style>a{box-shadow:var(--s, 0 1px rgba(0,0,0,.1));}</style>"
+        results = find_var_fallbacks(text)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].fallback, "0 1px rgba(0,0,0,.1)")
+
+    def test_var_inside_css_comment_is_not_flagged(self):
+        text = "<style>/* var(--x, red) */</style>"
+        self.assertEqual(find_var_fallbacks(text), [])
+
+    def test_var_inside_css_string_literal_is_not_flagged(self):
+        text = '<style>a::before{content:"var(--x, red)";}</style>'
+        self.assertEqual(find_var_fallbacks(text), [])
+
+    def test_var_inside_script_tag_is_not_flagged(self):
+        text = '<script>var x = "var(--x, red)";</script>'
+        self.assertEqual(find_var_fallbacks(text), [])
+
+    def test_var_inside_html_comment_is_not_flagged(self):
+        text = "<!-- var(--x, red) -->"
+        self.assertEqual(find_var_fallbacks(text), [])
+
+    def test_var_in_plain_body_text_outside_any_css_region_is_not_flagged(self):
+        # find_var_fallbacks only scans css_regions — a var()-shaped string
+        # sitting in ordinary page text is not CSS at all.
+        text = "<p>plain text var(--x, red) more text</p>"
+        self.assertEqual(find_var_fallbacks(text), [])
+
+    def test_var_in_inline_style_attribute_double_quoted(self):
+        text = '<div style="border:1px solid var(--border, #e7e5e4)"></div>'
+        results = find_var_fallbacks(text)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].name, "--border")
+        self.assertEqual(results[0].fallback, "#e7e5e4")
+
+    def test_single_quoted_style_attr_with_double_quoted_content_still_parses(self):
+        # The attr itself is single-quoted so a "Segoe UI" double-quoted
+        # font-family value inside it doesn't terminate the attribute early.
+        text = "<div style='font-family: \"Segoe UI\", var(--x, red)'></div>"
+        results = find_var_fallbacks(text)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].name, "--x")
+        self.assertEqual(results[0].fallback, "red")
+
+    def test_data_style_attribute_is_not_treated_as_a_style_attribute(self):
+        # The (?<![\\w-]) lookbehind in _RE_STYLE_ATTR_REGION must reject
+        # "data-style=" — the "-" immediately before "style" disqualifies it.
+        text = '<div data-style="var(--x, red)"></div>'
+        self.assertEqual(find_var_fallbacks(text), [])
+
+    def test_identifier_ending_in_var_is_not_mistaken_for_a_var_call(self):
+        # "somevar(" contains the substring "var(" but is preceded by an
+        # alnum char ("e") — must not be treated as a var() call.
+        text = "<style>a{color:somevar(--x, red);}</style>"
+        self.assertEqual(find_var_fallbacks(text), [])
+
+    def test_unclosed_var_call_yields_no_result_and_does_not_raise(self):
+        text = '<div style="color:var(--x, red"></div>'
+        results = find_var_fallbacks(text)  # must not raise
+        self.assertEqual(results, [])
+
+    def test_result_span_always_starts_with_var_and_ends_with_close_paren(self):
+        text = "<style>a{color:var(--x, red); margin:var(--y, 4px);}</style>"
+        results = find_var_fallbacks(text)
+        self.assertEqual(len(results), 2)
+        for fb in results:
+            snippet = text[fb.start:fb.end]
+            self.assertTrue(snippet[:4].lower() == "var(")
+            self.assertTrue(snippet.endswith(")"))
+
+    def test_line_number_on_the_very_first_line_is_1(self):
+        # bisect_right over an empty/pre-match newline_offsets list must
+        # still resolve to line 1, not 0 or an off-by-one.
+        text = "<style>var(--x, red)\nsecond line</style>"
+        results = find_var_fallbacks(text)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].line, 1)
+
+    def test_line_number_counts_newlines_correctly_mid_document(self):
+        text = "<style>line1\nline2 var(--x, red)\nline3\n</style>"
+        results = find_var_fallbacks(text)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].line, 2)
+
+    def test_line_number_correct_after_a_trailing_newline_and_a_second_style_block(self):
+        # Exercises the newline_offsets bisect across TWO separate CSS
+        # regions in one document — the offsets table is built once for the
+        # whole text, not reset per region.
+        text = "<style>a{}</style>\n\n<style>\nb{color:var(--z, blue);}\n</style>"
+        results = find_var_fallbacks(text)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].line, 4)
+
+    def test_results_are_sorted_by_start_offset(self):
+        text = '<div style="a:var(--z, 1)"></div><style>b{c:var(--a, 2)}</style>'
+        results = find_var_fallbacks(text)
+        starts = [fb.start for fb in results]
+        self.assertEqual(starts, sorted(starts))
 
 
 if __name__ == "__main__":
