@@ -35,6 +35,7 @@ def build_top_parsers(sub) -> None:
     p_serve.add_argument("--port", type=int, default=7842)
     p_serve.add_argument("--stop", action="store_true")
     p_serve.add_argument("--restart", action="store_true")
+    p_serve.add_argument("--create-db", action="store_true", help="Create the DB schema and .drift/ dirs first if they don't exist yet")
 
     p_av = sub.add_parser("add-variant", help="Add a variant to any item type")
     p_av.add_argument("--type", required=True, choices=_ENTITY_TYPES)
@@ -360,6 +361,9 @@ def _cmd_serve(args: argparse.Namespace) -> dict:
         pid = paths.PID_FILE.read_text().strip()
         text = f"drift server already running (PID {pid}). Use --stop to stop it."
         return {"kind": "message", "text": text, "data": {"already_running": True}}
+
+    if getattr(args, "create_db", False) and not paths.DB_PATH.exists():
+        init_db()
 
     server_module = "drift.server.app"
     port = getattr(args, "port", 7842)

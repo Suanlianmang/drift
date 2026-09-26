@@ -32,13 +32,13 @@ _MEASUREMENTS_MAX = 256  # a long-lived server must not accumulate this unbounde
 # db/elements.py's set_param from CLI processes separate from any running
 # server — an in-process "dirty" flag never sees those writes, so the server
 # would keep serving a stale stylesheet forever. MAX(updated_at) across
-# elements/element_params is cheap to recompute per request and reflects
-# every writer, in-process or not.
+# elements/element_params/param_prefs is cheap to recompute per request and
+# reflects every writer, in-process or not.
 _elements_css_cache: dict[str, str] = {"stamp": "", "css": ""}
 
 
 def _elements_css_stamp(db_path=None) -> str:
-    """Return the latest updated_at across elements/element_params, or ''."""
+    """Return the latest updated_at across elements/element_params/param_prefs, or ''."""
     from drift.db import get_db
 
     conn = get_db(db_path)
@@ -46,7 +46,9 @@ def _elements_css_stamp(db_path=None) -> str:
         "SELECT MAX(stamp) AS stamp FROM ("
         "  SELECT MAX(updated_at) AS stamp FROM elements "
         "  UNION ALL "
-        "  SELECT MAX(updated_at) AS stamp FROM element_params"
+        "  SELECT MAX(updated_at) AS stamp FROM element_params "
+        "  UNION ALL "
+        "  SELECT MAX(updated_at) AS stamp FROM param_prefs"
         ")"
     ).fetchone()
     conn.close()
@@ -391,16 +393,26 @@ def _escape_css_selector(value: str) -> str:
 
 
 def generate_elements_css(db_path=None, use_cache: bool = True) -> str:
-    """Generate the aggregate stylesheet: one [data-drift="key"] block per element."""
+    """Generate the aggregate stylesheet: one [data-drift="key"] block per element.
+
+    Each element's declarations are its live params (element_params) merged
+    over the resolved role/global preference cascade (param_prefs) — live
+    values win on conflict, so approving a value at role/global scope
+    propagates to every element that hasn't explicitly overridden it, with
+    no per-element edit required.
+    """
     stamp = _elements_css_stamp(db_path)
     if use_cache and stamp and stamp == _elements_css_cache["stamp"]:
         return _elements_css_cache["css"]
 
     blocks = []
     for element in elements_db.list_elements(db_path):
-        if not element["params"]:
+        resolved = prefs_db.resolve_all(element["key"], element["role"], db_path)
+        merged = {name: value for name, (value, scope) in resolved.items()}
+        merged.update(element["params"])
+        if not merged:
             continue
-        declarations = "\n".join(f"  --{name}: {value};" for name, value in sorted(element["params"].items()))
+        declarations = "\n".join(f"  --{name}: {value};" for name, value in sorted(merged.items()))
         blocks.append(f'[data-drift="{_escape_css_selector(element["key"])}"] {{\n{declarations}\n}}')
 
     css = "\n\n".join(blocks) + ("\n" if blocks else "")

@@ -25,7 +25,7 @@ The `<!-- DECISIONS-START -->` / `<!-- DECISIONS-END -->` block is managed by `d
 ## Global Rules
 
 <!-- GLOBAL-RULES-START -->
-<!-- Add shared design tokens, constraints, and rules here. -->
+- Any visual property that could recur across screens (color, shadow, border-radius, spacing) must be authored as a `data-drift="role/variant"` element identity and resolved via `drift elements approve --scope role|global` — never hardcoded as a literal, and never declared as a local `:root` custom property inside a variant's own `<style>` block. A full theme swap (e.g. modern → retro) should be achievable by changing element params at global/role scope, not by editing every screen file.
 <!-- GLOBAL-RULES-END -->
 
 ---

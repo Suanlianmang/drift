@@ -6,6 +6,8 @@ _RE_HEX = re.compile(r"#[0-9a-fA-F]{3,8}\b")
 _RE_WHITESPACE = re.compile(r"\s+")
 _RE_CUSTOM_PROP_DECL = re.compile(r"--[\w-]+\s*:\s*[^;]*;?")
 _RE_STYLE_CUSTOM_PROP = re.compile(r'--([\w-]+)\s*:\s*([^;]+);?')
+_RE_ROOT_BLOCK = re.compile(r":root\s*\{([^}]*)\}", re.IGNORECASE | re.DOTALL)
+_RE_CUSTOM_PROP_NAME = re.compile(r"(--[\w-]+)\s*:")
 
 
 def normalize_value(value: str) -> str:
@@ -34,6 +36,21 @@ def find_raw_hex(text: str) -> list[str]:
         m.group(0) for m in _RE_HEX.finditer(text)
         if not any(start <= m.start() < end for start, end in excluded_spans)
     ]
+
+
+def find_root_custom_properties(text: str) -> list[str]:
+    """Return every custom-property name declared inside a `:root { ... }` block.
+
+    A `:root`-scoped custom property declared in a design file's own <style>
+    duplicates what drift's shared element-param system (data-drift +
+    elements.css — server/inline.py's inject_elements_css) is meant to own,
+    so a global/role-scope theme change won't propagate to this file. Flagged
+    by lint.py's check_local_root_tokens.
+    """
+    names = []
+    for block in _RE_ROOT_BLOCK.finditer(text):
+        names.extend(m.group(1) for m in _RE_CUSTOM_PROP_NAME.finditer(block.group(1)))
+    return names
 
 
 def is_hex_color(value: str) -> bool:

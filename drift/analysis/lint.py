@@ -8,7 +8,7 @@ gathered by the caller and returns LintIssue rows. No file or DB I/O here.
 import re
 from dataclasses import dataclass
 
-from drift.analysis.normalize import find_raw_hex
+from drift.analysis.normalize import find_raw_hex, find_root_custom_properties
 
 _RE_STYLE_ATTR = re.compile(r'style=["\']([^"\']*)["\']', re.IGNORECASE)
 _RE_FONT_WEIGHT = re.compile(r'font-weight\s*:\s*([0-9]{3}|normal|bold)', re.IGNORECASE)
@@ -28,6 +28,24 @@ def check_no_raw_hex(text: str, file: str) -> list[LintIssue]:
     issues = []
     for match in find_raw_hex(text):
         issues.append(LintIssue("no-raw-hex", file, f"raw hex color {match!r} — use a token or element param"))
+    return issues
+
+
+def check_local_root_tokens(text: str, file: str) -> list[LintIssue]:
+    """Flag :root-scoped custom properties declared in a file's own <style>.
+
+    These duplicate drift's shared element-param system (data-drift +
+    elements.css) instead of sourcing from it, so a global/role-scope theme
+    change won't propagate to this file without a manual edit.
+    """
+    issues = []
+    for name in find_root_custom_properties(text):
+        issues.append(LintIssue(
+            "local-root-token", file,
+            f"{name!r} declared in this file's own :root — tag the element with "
+            f"data-drift and set it via `elements approve --scope role|global` "
+            f"instead, so theme changes propagate without editing this file",
+        ))
     return issues
 
 
@@ -70,4 +88,5 @@ def run_all(text: str, file: str) -> list[LintIssue]:
     issues += check_no_raw_hex(text, file)
     issues += check_weights(text, file)
     issues += check_banned_phrase(text, file)
+    issues += check_local_root_tokens(text, file)
     return issues
