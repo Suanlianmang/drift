@@ -95,6 +95,7 @@ def run_scan(force: bool = False) -> dict:
         text = path.read_text(encoding="utf-8")
         result = scan_html(text)
         elements_db.clear_usage_for_file(path.name)
+        entities_db.clear_scanned_usage_for_file(path.name)
 
         element_hosts: dict[str, list[tuple[str, int, str]]] = {}
         hosts_for_file = hosts_by_file.get(path.name, [])

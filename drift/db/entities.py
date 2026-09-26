@@ -319,6 +319,21 @@ def link_component_screen(component_id: int, screen_id: int, db_path=None) -> bo
     return True
 
 
+def clear_scanned_usage_for_file(file: str, db_path=None) -> None:
+    """Delete scanned component_usage rows recorded for a given screen file (scan prelude).
+
+    Mirrors elements_db.clear_usage_for_file: the scanner deletes stale
+    scanned rows before re-inserting, so a removed `rel="drift-component"`
+    include doesn't leave a phantom link behind. Manual links (origin
+    'manual') are never touched here.
+    """
+    assert file and file.strip(), "file must not be empty"
+    conn = get_db(db_path)
+    conn.execute("DELETE FROM component_usage WHERE file = ? AND origin = 'scanned'", (file,))
+    conn.commit()
+    conn.close()
+
+
 def unlink_component_screen(component_id: int, screen_id: int, db_path=None) -> bool:
     """Remove manual links between a component and a screen. Returns True if any removed."""
     _assert_positive_id(component_id, "component_id")
