@@ -25,7 +25,8 @@ The `<!-- DECISIONS-START -->` / `<!-- DECISIONS-END -->` block is managed by `d
 ## Global Rules
 
 <!-- GLOBAL-RULES-START -->
-- Any visual property that could recur across screens (color, shadow, border-radius, spacing) must be authored as a `data-drift="role/variant"` element identity and resolved via `drift elements approve --scope role|global` — never hardcoded as a literal, and never declared as a local `:root` custom property inside a variant's own `<style>` block. A full theme swap (e.g. modern → retro) should be achievable by changing element params at global/role scope, not by editing every screen file.
+- Themable values — color, background, border, border-radius, box-shadow, font-size, font-weight — are drift params: consume them as `var(--param)` on (or inside) a `data-drift="role/variant"` element and set them with `drift elements set --key <role/variant> --param <param> --value <value>` / `drift elements approve --key <role/variant> --param <param> --scope role|global`. Never hardcode them as literals, and never declare them as a local `:root` custom property in a variant's own `<style>`. A full theme swap should need only element-param changes, not screen-file edits.
+- No `var()` fallbacks (`var(--radius, 8px)`): a missing param must visibly break in the screenshot so it gets registered in drift. Layout (display, flex/grid, gap, padding, margin, width/height, position) stays in the file as plain values.
 <!-- GLOBAL-RULES-END -->
 
 ---

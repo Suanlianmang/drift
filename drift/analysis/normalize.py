@@ -1,13 +1,28 @@
 """analysis/normalize.py — string normalization shared by lint + rule promotion."""
 
+import bisect
 import re
+from typing import NamedTuple
 
-_RE_HEX = re.compile(r"#[0-9a-fA-F]{3,8}\b")
+_RE_HEX = re.compile(r"(?<!&)#[0-9a-fA-F]{3,8}\b")
 _RE_WHITESPACE = re.compile(r"\s+")
 _RE_CUSTOM_PROP_DECL = re.compile(r"--[\w-]+\s*:\s*[^;]*;?")
 _RE_STYLE_CUSTOM_PROP = re.compile(r'--([\w-]+)\s*:\s*([^;]+);?')
 _RE_ROOT_BLOCK = re.compile(r":root\s*\{([^}]*)\}", re.IGNORECASE | re.DOTALL)
 _RE_CUSTOM_PROP_NAME = re.compile(r"(--[\w-]+)\s*:")
+_RE_SCRIPT_TAG = re.compile(r"<script\b[^>]*>.*?</script>", re.IGNORECASE | re.DOTALL)
+_RE_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_RE_STYLE_BLOCK = re.compile(r"<style\b[^>]*>(.*?)</style>", re.IGNORECASE | re.DOTALL)
+_RE_STYLE_ATTR_REGION = re.compile(r"""(?<![\w-])style\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
+_RE_VAR_NAME = re.compile(r"--[\w-]+")
+
+
+class VarFallback(NamedTuple):
+    name: str        # "--radius"
+    fallback: str    # stripped fallback text, "" for `var(--x,)`
+    start: int       # offset in ORIGINAL text of the "var(" token
+    end: int         # offset just past the matching ")"
+    line: int        # 1-based line of `start`
 
 
 def normalize_value(value: str) -> str:
@@ -22,20 +37,202 @@ def normalize_target(target: str) -> str:
     return normalize_value(target)
 
 
+def _merge_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Merge overlapping/touching (start, end) spans into a sorted, disjoint list.
+
+    Disjointness is what lets find_raw_hex below use one bisect lookup per
+    hex match instead of scanning every span (O((H+S) log S) vs O(H×S)).
+    """
+    if not spans:
+        return []
+    spans = sorted(spans)
+    merged = [spans[0]]
+    for start, end in spans[1:]:
+        last_start, last_end = merged[-1]
+        if start <= last_end:
+            merged[-1] = (last_start, max(last_end, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
 def find_raw_hex(text: str) -> list[str]:
     """Return every raw hex color literal found in a string.
 
     Excludes hex values that appear as the value of a CSS custom-property
     declaration (--name: #hex;) — that's the token *definition* itself
-    (e.g. tokens.css), not a raw-hex violation. Only hex values used
-    directly outside of a token declaration are flagged by the no-raw-hex
-    lint rule (analysis/lint.py's check_no_raw_hex).
+    (e.g. tokens.css), not a raw-hex violation. Also excludes hex values
+    inside a flagged var(--x, #hex) fallback — var-fallback (lint.py's
+    check_var_fallback) already reports it, so no-raw-hex doesn't double up.
+    Only hex values used directly outside of a token declaration or a
+    fallback are flagged by the no-raw-hex lint rule (check_no_raw_hex).
     """
-    excluded_spans = [m.span() for m in _RE_CUSTOM_PROP_DECL.finditer(text)]
-    return [
-        m.group(0) for m in _RE_HEX.finditer(text)
-        if not any(start <= m.start() < end for start, end in excluded_spans)
-    ]
+    excluded_spans = _merge_spans(
+        [m.span() for m in _RE_CUSTOM_PROP_DECL.finditer(text)]
+        + [(f.start, f.end) for f in find_var_fallbacks(text)]
+    )
+    excluded_starts = [start for start, _ in excluded_spans]
+
+    results = []
+    for m in _RE_HEX.finditer(text):
+        pos = m.start()
+        index = bisect.bisect_right(excluded_starts, pos) - 1
+        if index >= 0 and pos < excluded_spans[index][1]:
+            continue
+        results.append(m.group(0))
+    return results
+
+
+def css_regions(text: str) -> list[tuple[int, int]]:
+    """(start, end) spans of CSS in an HTML doc: <style>...</style> bodies and
+    style="..."/'...' attribute values. Offsets are in the original text.
+
+    Known limitation: _RE_STYLE_ATTR_REGION matches any literal `style="..."`
+    text, including inside the page body or a <pre>/<code> block that merely
+    displays markup as text rather than being live CSS. Not fixed — rare in
+    practice (design files aren't documentation pages) and masking every
+    <pre>/<code> block would risk swallowing real style="" attributes too.
+    """
+    masked = _RE_SCRIPT_TAG.sub(lambda m: " " * len(m.group(0)), text)
+    masked = _RE_HTML_COMMENT.sub(lambda m: " " * len(m.group(0)), masked)
+
+    regions = [m.span(1) for m in _RE_STYLE_BLOCK.finditer(masked)]
+    for m in _RE_STYLE_ATTR_REGION.finditer(masked):
+        regions.append(m.span(1) if m.group(1) is not None else m.span(2))
+    regions.sort()
+    for start, end in regions:
+        assert start <= end, f"css region start must not exceed end: {(start, end)!r}"
+    return regions
+
+
+def _skip_quoted_string(text: str, start: int, end: int) -> int:
+    """Return the offset just past the string that opens at `start` (text[start] is the quote char)."""
+    quote = text[start]
+    pos = start + 1
+    while pos < end:
+        if text[pos] == "\\":
+            pos += 2
+            continue
+        if text[pos] == quote:
+            return pos + 1
+        pos += 1
+    return end
+
+
+def _skip_css_comment(text: str, start: int, end: int) -> int:
+    """text[start:start+2] is "/*" — return the offset just past the matching "*/",
+    or `end` if the comment is unterminated within the region."""
+    assert text[start:start + 2] == "/*", f"_skip_css_comment must start at a comment open: {text[start:start + 2]!r}"
+    close = text.find("*/", start + 2, end)
+    return (close + 2) if close != -1 else end
+
+
+def _find_matching_paren_close(text: str, start: int, end: int) -> int | None:
+    """Scan from `start` (depth already 1, i.e. inside one open paren) for the
+    matching `)`, honoring nested parens, comments and quoted strings. None
+    if the region ends before depth returns to 0.
+    """
+    depth = 1
+    pos = start
+    while pos < end:
+        ch = text[pos]
+        if ch == "/" and text[pos:pos + 2] == "/*":
+            pos = _skip_css_comment(text, pos, end)
+            continue
+        if ch in "'\"":
+            pos = _skip_quoted_string(text, pos, end)
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return pos
+        pos += 1
+    return None
+
+
+def _preceded_by_identifier_char(text: str, index: int) -> bool:
+    """True if text[index - 1] could be part of the same identifier as text[index]
+    (alnum, `-`, or `_`) — used to reject "var(" matches inside a longer token
+    like "--myvar(" or "somevar(" rather than a real var() call."""
+    if index == 0:
+        return False
+    previous_char = text[index - 1]
+    return previous_char.isalnum() or previous_char in "-_"
+
+
+def _find_var_fallbacks_in_region(text: str, start: int, end: int, newline_offsets: list[int]) -> list[VarFallback]:
+    results = []
+    i = start
+    while i < end:
+        ch = text[i]
+        if ch == "/" and text[i:i + 2] == "/*":
+            i = _skip_css_comment(text, i, end)
+            continue
+        if ch in "'\"":
+            i = _skip_quoted_string(text, i, end)
+            continue
+
+        is_var_call = text[i:i + 4].lower() == "var(" and not _preceded_by_identifier_char(text, i)
+        if not is_var_call:
+            i += 1
+            continue
+
+        var_start = i
+        pos = i + 4
+        while pos < end and text[pos].isspace():
+            pos += 1
+        name_match = _RE_VAR_NAME.match(text, pos)
+        if not name_match:
+            i += 1
+            continue
+        name = name_match.group(0)
+        pos = name_match.end()
+        while pos < end and text[pos].isspace():
+            pos += 1
+        if pos >= end:
+            i += 1
+            continue
+
+        if text[pos] == ")":
+            i = pos + 1
+            continue
+        if text[pos] != ",":
+            i += 1
+            continue
+
+        comma = pos
+        close = _find_matching_paren_close(text, comma + 1, end)
+        if close is None:
+            i += 1
+            continue
+        fallback = text[comma + 1:close].strip()
+        line = bisect.bisect_right(newline_offsets, var_start) + 1
+        results.append(VarFallback(name, fallback, var_start, close + 1, line))
+        # Continue from comma+1, not close+1, so a nested var(--b, red)
+        # inside this fallback is also found.
+        i = comma + 1
+    return results
+
+
+def find_var_fallbacks(text: str) -> list[VarFallback]:
+    """Every var() carrying a fallback, inside CSS regions only. var(--x)
+    without a comma is never returned. Nested var() inside a fallback is
+    scanned too.
+    """
+    # Computed once up front (single O(n) pass) so _find_var_fallbacks_in_region
+    # can look up a match's line number with bisect instead of re-counting
+    # newlines from the start of the text for every match (was O(n) per match).
+    newline_offsets = [i for i, ch in enumerate(text) if ch == "\n"]
+
+    results = []
+    for start, end in css_regions(text):
+        results.extend(_find_var_fallbacks_in_region(text, start, end, newline_offsets))
+    results.sort(key=lambda f: f.start)
+    for f in results:
+        assert text[f.start:f.start + 4].lower() == "var(", f"VarFallback.start must point at a var( token: {f!r}"
+    return results
 
 
 def find_root_custom_properties(text: str) -> list[str]:

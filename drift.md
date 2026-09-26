@@ -116,6 +116,8 @@ The server auto-injects a generated `/drift/elements.css` into every served desi
 
 Changing a param on the identity ripples to every screen that uses it — no find-and-replace across files.
 
+Never write a `var()` fallback (`var(--radius, 8px)`). A missing param must visibly break in the screenshot, not silently render a hardcoded value. `drift lint` flags every fallback (`var-fallback`). Fix it by setting the value on the element: `drift elements set --key role/variant --param radius --value 8px`. Params are defined only on `[data-drift]` elements and inherit to descendants, so page-level values (body background, base text color) need a tagged ancestor, e.g. `<body data-drift="surface/page">`.
+
 ```bash
 drift scan                                          # (re)discover data-drift identities in .drift/design/ — runs automatically on server start and after add-variant
 drift elements list
@@ -196,6 +198,8 @@ drift screenshot --variant-id N          # capture a specific variant directly, 
 ```
 
 Read the screenshot with the `Read` tool. Never report an iteration as done without seeing the actual output.
+
+`drift log` and `drift screenshot` both end with a `lint:` line for the file. If it isn't `lint: clean`, run `drift lint --file <f>` and fix `var-fallback` / `no-raw-hex` / `local-root-token` issues before reporting the iteration done. If screenshot warns the server isn't running, start `drift serve` and recapture. A `file://` capture has no drift params.
 
 ---
 
@@ -358,7 +362,7 @@ drift elements usage --key role/variant
 drift elements delete --id N
 
 # Quality gates
-drift lint [--file f.html]
+drift lint [--file f.html]          # also auto-summarized by log/screenshot
 drift audit                          # near-duplicate markup + rule-promotion candidates -> suggestions
 drift suggestions list
 drift suggestions dismiss --id N
@@ -406,7 +410,7 @@ Every design pass follows this exact sequence — no shortcuts:
 drift context           → read output fully
 [state constraints]     → which patterns apply, what is being tested
 [write / edit HTML]     → generate FROM context, not from scratch
-drift screenshot        → see actual output
+drift screenshot        → see actual output + lint line; fix lint before done
 drift log --outcome     → record what changed, why, and outcome (accepted/rejected/revised)
 [user gives feedback]
 drift record-outcome    → capture the result (only if using screens change)

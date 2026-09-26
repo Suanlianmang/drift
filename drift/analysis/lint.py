@@ -8,9 +8,8 @@ gathered by the caller and returns LintIssue rows. No file or DB I/O here.
 import re
 from dataclasses import dataclass
 
-from drift.analysis.normalize import find_raw_hex, find_root_custom_properties
+from drift.analysis.normalize import find_raw_hex, find_root_custom_properties, find_var_fallbacks
 
-_RE_STYLE_ATTR = re.compile(r'style=["\']([^"\']*)["\']', re.IGNORECASE)
 _RE_FONT_WEIGHT = re.compile(r'font-weight\s*:\s*([0-9]{3}|normal|bold)', re.IGNORECASE)
 _RE_BANNED_PHRASES_DEFAULT = ("lorem ipsum", "click here", "todo", "fixme")
 
@@ -46,6 +45,22 @@ def check_local_root_tokens(text: str, file: str) -> list[LintIssue]:
             f"data-drift and set it via `elements approve --scope role|global` "
             f"instead, so theme changes propagate without editing this file",
         ))
+    return issues
+
+
+def check_var_fallback(text: str, file: str) -> list[LintIssue]:
+    """Flag every var(--x, <fallback>) in CSS (style blocks + style attrs)."""
+    issues = []
+    for fb in find_var_fallbacks(text):
+        display_fallback = fb.fallback if fb.fallback else "(empty)"
+        value_token = "<value>" if (not fb.fallback or fb.fallback.startswith("var(")) else fb.fallback
+        message = (
+            f"L{fb.line} var({fb.name}, {display_fallback}) — fallback hides a missing drift param. "
+            f"Remove the fallback and register the value: `drift elements set --key <role/variant> "
+            f"--param {fb.name[2:]} --value {value_token}` (then `drift elements approve --key <role/variant> "
+            f"--param {fb.name[2:]} --scope role|global` to share it). Layout values don't belong in var() — hardcode them."
+        )
+        issues.append(LintIssue("var-fallback", file, message))
     return issues
 
 
@@ -85,6 +100,7 @@ def run_all(text: str, file: str) -> list[LintIssue]:
     hasn't been scanned yet — scanning already resolves what they'd flag.
     """
     issues: list[LintIssue] = []
+    issues += check_var_fallback(text, file)
     issues += check_no_raw_hex(text, file)
     issues += check_weights(text, file)
     issues += check_banned_phrase(text, file)

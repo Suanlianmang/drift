@@ -189,25 +189,73 @@ def _cmd_audit(_args: argparse.Namespace) -> dict:
     return {"kind": "lines", "lines": lines, "data": {"pairs": pairs, "rule_candidates": candidates, "created": created}}
 
 
-def _cmd_lint(args: argparse.Namespace) -> dict:
-    files = [paths.DESIGN_DIR / args.file] if getattr(args, "file", None) else sorted(
-        p for p in paths.DESIGN_DIR.iterdir() if p.is_file() and p.suffix.lower() == ".html"
-    ) if paths.DESIGN_DIR.is_dir() else []
+def lint_file(name: str) -> list[lint_analysis.LintIssue] | None:
+    """Lint one file in DESIGN_DIR. None if missing/unreadable (OSError, UnicodeDecodeError) — never raises."""
+    try:
+        text = (paths.DESIGN_DIR / name).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return lint_analysis.run_all(text, name)
 
-    all_issues = []
-    for path in files:
-        if not path.exists():
-            continue
-        text = path.read_text(encoding="utf-8")
-        issues = lint_analysis.run_all(text, path.name)
-        all_issues.extend(issues)
+
+def lint_summary(name: str) -> dict | None:
+    """{"file": name, "total": n, "by_check": {check: count}} or None if the file can't be linted.
+
+    by_check ordered by count desc, then check name asc.
+    """
+    issues = lint_file(name)
+    if issues is None:
+        return None
+    counts: dict[str, int] = {}
+    for issue in issues:
+        counts[issue.check] = counts.get(issue.check, 0) + 1
+    by_check = dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+    return {"file": name, "total": len(issues), "by_check": by_check}
+
+
+def lint_summary_line(summary: dict) -> str:
+    if summary["total"] == 0:
+        return f"lint: clean ({summary['file']})"
+    breakdown = ", ".join(f"{check} ×{count}" for check, count in summary["by_check"].items())
+    return f"lint: {summary['total']} issue(s) in {summary['file']} — {breakdown} → run `drift lint --file {summary['file']}`"
+
+
+def _cmd_lint(args: argparse.Namespace) -> dict:
+    file_arg = getattr(args, "file", None)
+    skipped: list[str] = []
+
+    if file_arg:
+        if not (paths.DESIGN_DIR / file_arg).is_file():
+            text = f"Error: not found or unreadable in .drift/design/: {file_arg}"
+            return {"kind": "error", "text": text, "data": {"error": text}}
+        issues = lint_file(file_arg)
+        if issues is None:
+            text = f"Error: not found or unreadable in .drift/design/: {file_arg}"
+            return {"kind": "error", "text": text, "data": {"error": text}}
+        all_issues = list(issues)
+    else:
+        names = sorted(
+            p.name for p in paths.DESIGN_DIR.iterdir() if p.is_file() and p.suffix.lower() == ".html"
+        ) if paths.DESIGN_DIR.is_dir() else []
+        all_issues = []
+        for name in names:
+            issues = lint_file(name)
+            if issues is None:
+                skipped.append(name)
+                continue
+            all_issues.extend(issues)
 
     lines = [f"=== LINT: {len(all_issues)} issue(s) ==="]
     for issue in all_issues:
         lines.append(f"  [{issue.severity}] {issue.check}  {issue.file}  {issue.message}")
-    if not all_issues:
+    for name in skipped:
+        lines.append(f"  skipped (unreadable): {name}")
+    if not all_issues and not skipped:
         lines.append("  (none)")
-    data = [{"check": i.check, "file": i.file, "message": i.message, "severity": i.severity} for i in all_issues]
+    data = {
+        "issues": [{"check": i.check, "file": i.file, "message": i.message, "severity": i.severity} for i in all_issues],
+        "skipped": skipped,
+    }
     return {"kind": "lines", "lines": lines, "data": data}
 
 

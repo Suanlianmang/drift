@@ -311,9 +311,12 @@ def _cmd_log(args: argparse.Namespace) -> dict:
     if item is None:
         return _not_found(args.type, args.id)
 
-    if args.variant_id is not None and not any(v["id"] == args.variant_id for v in item["variants"]):
-        text = f"Error: variant #{args.variant_id} not found on {args.type} #{args.id}."
-        return {"kind": "error", "text": text, "data": {"error": text}}
+    variant = None
+    if args.variant_id is not None:
+        variant = next((v for v in item["variants"] if v["id"] == args.variant_id), None)
+        if variant is None:
+            text = f"Error: variant #{args.variant_id} not found on {args.type} #{args.id}."
+            return {"kind": "error", "text": text, "data": {"error": text}}
 
     delta = deltas_db.add_delta(
         entity_type=args.type, entity_id=args.id, type="other", reason=args.message,
@@ -322,7 +325,18 @@ def _cmd_log(args: argparse.Namespace) -> dict:
     outcome_suffix = f"  outcome: {args.outcome}" if args.outcome else ""
     variant_suffix = f" variant #{args.variant_id}" if args.variant_id is not None else ""
     text = f"Logged on {args.type} #{args.id}{variant_suffix} (delta #{delta['id']}): {args.message}{outcome_suffix}"
-    return {"kind": "message", "text": text, "data": delta}
+
+    from drift.cli.cmd_quality import lint_summary, lint_summary_line
+
+    lint_target_file = variant["file"] if variant is not None else item.get("selected_file")
+    summary = lint_summary(lint_target_file) if lint_target_file else None
+
+    lines = [text]
+    if lint_target_file is not None and summary is not None:
+        lines.append(lint_summary_line(summary))
+    elif lint_target_file is not None and summary is None:
+        lines.append(f"lint: skipped (file missing or unreadable: {lint_target_file})")
+    return {"kind": "lines", "lines": lines, "data": {**delta, "lint": summary}}
 
 
 def _cmd_serve(args: argparse.Namespace) -> dict:
@@ -622,8 +636,20 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
         # the server's own upload path (_upload_screenshot) stores screenshots.
         variants_db.update_variant_screenshot(entity_type, variant["id"], out.name)
 
-    text = f"Screenshot saved: {out}"
-    return {"kind": "message", "text": text, "data": {"path": str(out)}}
+    from drift.cli.cmd_quality import lint_summary, lint_summary_line
+
+    summary = lint_summary(selected_file)
+    lines = [f"Screenshot saved: {out}"]
+    if port is None:
+        lines.append(
+            "warning: drift server not running — captured via file://, /drift/elements.css NOT injected, "
+            "so drift params are unresolved. Start `drift serve` and recapture."
+        )
+    if summary is not None:
+        lines.append(lint_summary_line(summary))
+    else:
+        lines.append(f"lint: skipped (file missing or unreadable: {selected_file})")
+    return {"kind": "lines", "lines": lines, "data": {"path": str(out), "lint": summary, "elements_css": port is not None}}
 
 
 def _cmd_compare(args: argparse.Namespace) -> dict:
