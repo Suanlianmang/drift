@@ -8,10 +8,12 @@ import unittest
 
 from drift.analysis.normalize import (
     VarFallback,
+    VarUse,
     css_regions,
     find_raw_hex,
     find_root_custom_properties,
     find_var_fallbacks,
+    find_var_uses,
     is_hex_color,
     normalize_target,
     normalize_value,
@@ -371,6 +373,126 @@ class FindVarFallbacksTests(unittest.TestCase):
         results = find_var_fallbacks(text)
         starts = [fb.start for fb in results]
         self.assertEqual(starts, sorted(starts))
+
+
+class FindVarUsesTests(unittest.TestCase):
+    """find_var_uses(text): every var() call in CSS regions, WITH or without
+    a fallback — the superset find_var_fallbacks is filtered from (both now
+    share _find_var_calls_in_region internally).
+    """
+
+    def test_var_without_a_fallback_yields_fallback_none(self):
+        # VarUse's convention: no comma at all -> fallback is None, not "".
+        text = "<style>a{color:var(--fg);}</style>"
+        results = find_var_uses(text)
+        self.assertEqual(len(results), 1)
+        self.assertIsInstance(results[0], VarUse)
+        self.assertEqual(results[0].name, "--fg")
+        self.assertIsNone(results[0].fallback)
+
+    def test_var_with_trailing_comma_and_no_fallback_text_yields_empty_string(self):
+        # Distinguishing None ("no comma at all") from "" ("var(--x,)" — a
+        # comma present but with nothing after it) is the whole point of
+        # VarUse.fallback's documented convention.
+        text = "<style>a{color:var(--fg,);}</style>"
+        results = find_var_uses(text)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].fallback, "")
+
+    def test_var_with_a_real_fallback_yields_that_fallback_text(self):
+        text = "<style>a{color:var(--fg, red);}</style>"
+        results = find_var_uses(text)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].fallback, "red")
+
+    def test_mixed_fallback_and_no_fallback_calls_both_returned(self):
+        # find_var_fallbacks would only return the second of these two —
+        # find_var_uses must return both.
+        text = "<style>a{color:var(--fg); border:var(--y, blue);}</style>"
+        results = find_var_uses(text)
+        self.assertEqual([(u.name, u.fallback) for u in results], [("--fg", None), ("--y", "blue")])
+
+    def test_nested_fallback_var_calls_are_both_returned_in_source_order(self):
+        # Same nested-scan behavior as find_var_fallbacks: the outer call's
+        # fallback text is the whole inner "var(...)" (not recursed into
+        # structurally), and the inner call is found independently because
+        # the underlying scan continues from comma+1.
+        text = "<style>a{color:var(--a, var(--b, red));}</style>"
+        results = find_var_uses(text)
+        self.assertEqual(len(results), 2)
+        outer, inner = results
+        self.assertEqual(outer.name, "--a")
+        self.assertEqual(outer.fallback, "var(--b, red)")
+        self.assertEqual(inner.name, "--b")
+        self.assertEqual(inner.fallback, "red")
+
+    def test_nested_var_without_its_own_fallback_still_returned(self):
+        # The inner var(--b) here has no fallback of its own (None), while
+        # the outer var(--a, var(--b)) does — both forms must appear.
+        text = "<style>a{color:var(--a, var(--b));}</style>"
+        results = find_var_uses(text)
+        self.assertEqual([(u.name, u.fallback) for u in results], [("--a", "var(--b)"), ("--b", None)])
+
+    def test_script_tag_contents_are_ignored_same_as_find_var_fallbacks(self):
+        # find_var_uses scans the same css_regions() as find_var_fallbacks —
+        # a var()-shaped string inside <script> is masked out, not CSS.
+        text = '<script>var x = "var(--x, red)";</script>'
+        self.assertEqual(find_var_uses(text), [])
+
+    def test_var_in_plain_body_text_outside_css_is_ignored(self):
+        text = "<p>plain text var(--x) more text</p>"
+        self.assertEqual(find_var_uses(text), [])
+
+    def test_no_css_regions_at_all_returns_empty_list(self):
+        self.assertEqual(find_var_uses("<p>hello</p>"), [])
+
+    def test_line_numbers_match_find_var_fallbacks_convention(self):
+        text = "<style>\na{color:var(--x);}\nb{color:var(--y, red);}\n</style>"
+        results = find_var_uses(text)
+        self.assertEqual([(u.name, u.line) for u in results], [("--x", 2), ("--y", 3)])
+
+    def test_results_sorted_by_position_across_multiple_regions(self):
+        text = '<div style="a:var(--z, 1)"></div><style>b{c:var(--a)}</style>'
+        results = find_var_uses(text)
+        self.assertEqual([u.name for u in results], ["--z", "--a"])
+
+    def test_uppercase_var_call_is_matched_case_insensitively(self):
+        text = "<style>a{color:VAR(--x, red);}</style>"
+        results = find_var_uses(text)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].name, "--x")
+
+
+class FindVarFallbacksRegressionTests(unittest.TestCase):
+    """Regression guard for the _find_var_fallbacks_in_region ->
+    _find_var_calls_in_region refactor (introduced alongside find_var_uses):
+    find_var_fallbacks must still return exactly the fallback-bearing subset
+    of what find_var_uses finds, in the same order, with identical spans.
+    """
+
+    def test_find_var_fallbacks_is_exactly_the_fallback_bearing_subset_of_find_var_uses(self):
+        text = (
+            "<style>"
+            "a{color:var(--no-fallback); border:var(--with-fallback, red);}"
+            "b{margin:var(--nested, var(--inner, 4px));}"
+            "</style>"
+        )
+        all_uses = find_var_uses(text)
+        fallbacks = find_var_fallbacks(text)
+
+        with_fallback_names = [u.name for u in all_uses if u.fallback is not None]
+        self.assertEqual([fb.name for fb in fallbacks], with_fallback_names)
+        # --no-fallback (fallback=None) must be absent from find_var_fallbacks entirely.
+        self.assertNotIn("--no-fallback", [fb.name for fb in fallbacks])
+
+    def test_find_var_fallbacks_still_excludes_the_var_without_fallback_case(self):
+        # Pinning the exact scenario the refactor could most easily break:
+        # a bare var(--x) sitting right next to a var(--y, z) with a
+        # fallback in the same declaration block.
+        text = "<style>a{color:var(--x); margin:var(--y, 4px);}</style>"
+        fallbacks = find_var_fallbacks(text)
+        self.assertEqual(len(fallbacks), 1)
+        self.assertEqual(fallbacks[0].name, "--y")
 
 
 if __name__ == "__main__":

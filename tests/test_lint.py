@@ -12,6 +12,7 @@ from drift.analysis.lint import (
     check_local_root_tokens,
     check_no_raw_hex,
     check_token_only,
+    check_unregistered_param,
     check_var_fallback,
     check_weights,
     run_all,
@@ -133,6 +134,86 @@ class CheckVarFallbackTests(unittest.TestCase):
         self.assertEqual(check_var_fallback("<p>plain text</p>", "a.html"), [])
 
 
+class CheckUnregisteredParamTests(unittest.TestCase):
+    """check_unregistered_param(text, file, defined_params): flags every
+    var(--x) whose bare name isn't in the caller-supplied defined_params set.
+    Purely a set-membership check over find_var_uses — no DB access here.
+    """
+
+    def test_empty_defined_params_flags_every_var_use(self):
+        # An empty set means "this file's data-drift elements define
+        # nothing" — every var() use must be flagged.
+        text = "<style>a{color:var(--fg); border:var(--y, blue);}</style>"
+        issues = check_unregistered_param(text, "a.html", set())
+        self.assertEqual({i.check for i in issues}, {"unregistered-param"})
+        self.assertEqual(len(issues), 2)
+
+    def test_name_present_in_defined_params_is_not_flagged(self):
+        text = "<style>a{color:var(--fg);}</style>"
+        issues = check_unregistered_param(text, "a.html", {"fg"})
+        self.assertEqual(issues, [])
+
+    def test_only_the_undefined_name_is_flagged_among_several(self):
+        text = "<style>a{color:var(--fg); border:var(--y, blue);}</style>"
+        issues = check_unregistered_param(text, "a.html", {"fg"})
+        self.assertEqual(len(issues), 1)
+        self.assertIn("--y", issues[0].message)
+
+    def test_repeated_use_of_the_same_undefined_name_is_reported_once(self):
+        # Regression target: "one issue per distinct name, at its first use"
+        # — a name used three times must not produce three issues.
+        text = "<style>a{color:var(--fg); margin:var(--fg); padding:var(--fg);}</style>"
+        issues = check_unregistered_param(text, "a.html", set())
+        self.assertEqual(len(issues), 1)
+
+    def test_dedupe_reports_the_first_use_by_line_not_a_later_one(self):
+        text = "<style>\na{color:var(--fg);}\nb{margin:var(--fg, 4px);}\n</style>"
+        issues = check_unregistered_param(text, "a.html", set())
+        self.assertEqual(len(issues), 1)
+        self.assertIn("L2", issues[0].message)
+        self.assertNotIn("L3", issues[0].message)
+
+    def test_no_var_uses_at_all_returns_empty_list(self):
+        self.assertEqual(check_unregistered_param("<p>plain text</p>", "a.html", set()), [])
+
+    def test_suggested_value_uses_the_first_uses_concrete_fallback(self):
+        # The suggested --value comes from the FIRST use's fallback, even
+        # though a later use of the same name has no fallback at all.
+        text = "<style>a{color:var(--fg, red); margin:var(--fg);}</style>"
+        issues = check_unregistered_param(text, "a.html", set())
+        self.assertEqual(len(issues), 1)
+        self.assertIn("--value red", issues[0].message)
+
+    def test_suggested_value_is_placeholder_when_first_use_has_no_fallback(self):
+        text = "<style>a{color:var(--fg);}</style>"
+        issues = check_unregistered_param(text, "a.html", set())
+        self.assertIn("--value <value>", issues[0].message)
+
+    def test_suggested_value_is_placeholder_when_first_use_fallback_is_another_var_call(self):
+        text = "<style>a{color:var(--fg, var(--other));}</style>"
+        issues = check_unregistered_param(text, "a.html", set())
+        self.assertIn("--value <value>", issues[0].message)
+
+    def test_message_uses_the_bare_name_without_leading_dashes_in_param_flag(self):
+        text = "<style>a{color:var(--brand-color);}</style>"
+        issues = check_unregistered_param(text, "a.html", set())
+        self.assertIn("--param brand-color ", issues[0].message)
+        self.assertNotIn("--param --brand-color", issues[0].message)
+
+    def test_message_names_the_check_and_file(self):
+        text = "<style>a{color:var(--fg);}</style>"
+        issues = check_unregistered_param(text, "a.html", set())
+        self.assertEqual(issues[0].check, "unregistered-param")
+        self.assertEqual(issues[0].file, "a.html")
+        self.assertEqual(issues[0].severity, "warn")
+
+    def test_non_set_defined_params_raises(self):
+        # Guards against a caller accidentally passing a list/dict of names
+        # (e.g. from a DB row) instead of a real set.
+        with self.assertRaises(AssertionError):
+            check_unregistered_param("<style>a{color:var(--fg);}</style>", "a.html", ["fg"])
+
+
 class CheckWeightsTests(unittest.TestCase):
     def test_two_distinct_weights_is_within_default_limit(self):
         text = "font-weight: 400; font-weight: bold;"
@@ -248,9 +329,87 @@ class RunAllTests(unittest.TestCase):
         text = "<style>.card { color: var(--fg); }</style><p>Welcome.</p>"
         self.assertEqual(run_all(text, "a.html"), [])
 
+    def test_run_all_defaults_defined_params_to_none_and_skips_unregistered_param(self):
+        # run_all stays pure: with no defined_params argument at all (the
+        # default), unregistered-param must never appear — a document whose
+        # only lint-triggering content is a bare var() use (no fallback, so
+        # no other check fires either) must come back completely clean.
+        text = "<style>a{color:var(--fg);}</style>"
+        self.assertEqual(run_all(text, "a.html"), [])
+
+    def test_run_all_with_none_explicitly_also_skips_unregistered_param(self):
+        text = "<style>a{color:var(--fg);}</style>"
+        self.assertEqual(run_all(text, "a.html", defined_params=None), [])
+
     def test_every_issue_carries_the_file_name_through(self):
         issues = run_all("TODO", "specific-file.html")
         self.assertTrue(all(i.file == "specific-file.html" for i in issues))
+
+
+class RunAllUnregisteredParamWiringTests(unittest.TestCase):
+    """run_all's defined_params plumbing and its documented overlap rules
+    with the other checks (see analysis/lint.py's run_all order comment).
+    """
+
+    def test_defined_params_as_empty_set_fires_unregistered_param(self):
+        # Passing set() (as opposed to leaving defined_params at its None
+        # default) is what actually turns the check ON — an empty set of
+        # defined names still means "run the check, everything is undefined".
+        text = "<style>a{color:var(--fg);}</style>"
+        issues = run_all(text, "a.html", set())
+        self.assertEqual([i.check for i in issues], ["unregistered-param"])
+
+    def test_defined_name_is_not_flagged_by_run_all(self):
+        text = "<style>a{color:var(--fg);}</style>"
+        self.assertEqual(run_all(text, "a.html", {"fg"}), [])
+
+    def test_var_fallback_and_unregistered_param_both_fire_for_the_same_var(self):
+        # Documented overlap: a var() with BOTH a fallback and an undefined
+        # name fires both checks — they're independent signals (fallback =
+        # "hides a missing value", unregistered-param = "no source defines
+        # it at all"), not mutually exclusive.
+        text = "<style>a{color:var(--z, red);}</style>"
+        issues = run_all(text, "a.html", set())
+        self.assertEqual(sorted(i.check for i in issues), ["unregistered-param", "var-fallback"])
+
+    def test_registered_var_with_fallback_fires_only_var_fallback(self):
+        # The inverse of the above: once --z IS in defined_params,
+        # unregistered-param must drop out and leave var-fallback as the
+        # only signal — registering the param doesn't remove the (still
+        # real) fallback-hiding-a-value problem.
+        text = "<style>a{color:var(--z, red);}</style>"
+        issues = run_all(text, "a.html", {"z"})
+        self.assertEqual([i.check for i in issues], ["var-fallback"])
+
+    def test_local_root_token_and_unregistered_param_both_fire(self):
+        # Documented overlap: a :root-scoped custom property that is ALSO
+        # used via var() with an unregistered name fires both
+        # local-root-token (declaring it locally at :root is itself wrong)
+        # and unregistered-param (no drift source defines it either).
+        text = "<style>:root{--x:1;} a{color:var(--x);}</style>"
+        issues = run_all(text, "a.html", set())
+        self.assertEqual(sorted(i.check for i in issues), ["local-root-token", "unregistered-param"])
+
+    def test_run_all_check_order_places_unregistered_param_right_after_var_fallback(self):
+        # Pins the documented check order (var-fallback, unregistered-param,
+        # no-raw-hex, weights, banned-phrase, local-root-token) for a
+        # document that triggers all six at once.
+        text = (
+            '<style>:root{--local:#ff0000;}</style>'
+            '<div style="color:var(--z, #111111)">TODO</div>'
+            "<style>font-weight:100;font-weight:200;font-weight:300;</style>"
+        )
+        issues = run_all(text, "a.html", set())
+        # Only the first occurrence of each check name, in the order it
+        # first appears, must match the documented sequence.
+        seen_order = []
+        for issue in issues:
+            if issue.check not in seen_order:
+                seen_order.append(issue.check)
+        self.assertEqual(
+            seen_order,
+            ["var-fallback", "unregistered-param", "weights", "banned-phrase", "local-root-token"],
+        )
 
 
 if __name__ == "__main__":

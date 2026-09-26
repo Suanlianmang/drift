@@ -24,10 +24,13 @@ from unittest.mock import patch
 
 from drift import paths
 from drift.cli import main
-from drift.cli.cmd_quality import _cmd_lint, lint_file, lint_summary, lint_summary_line
+from drift.cli.cmd_quality import _cmd_lint, _defined_params, lint_file, lint_summary, lint_summary_line
 from drift.cli.cmd_top import _cmd_log, _cmd_screenshot
+from drift.db import elements as elements_db
 from drift.db import entities as entities_db
+from drift.db import prefs as prefs_db
 from drift.db import variants as variants_db
+from drift.db.prefs import GLOBAL_SCOPE_KEY
 
 from tests.testutil import DriftDBTestCase
 
@@ -41,19 +44,48 @@ def _write_design_file(name: str, content: str) -> None:
 # lint_summary's by_check ordering — count desc, then name asc — is
 # actually exercised: "banned-phrase" sorts before "no-raw-hex"), 1x
 # var-fallback.
+#
+# The leading data-drift div exists only so this file has a scanned element
+# identity ("mixed/one") for the new unregistered-param check to resolve
+# against — see _register_mixed_issues_html_param below. Without it, this
+# fixture's var(--y, blue) would ALSO trip unregistered-param (no data-drift
+# element => no defined params at all) and silently inflate every count this
+# fixture was written to pin.
 _MIXED_ISSUES_HTML = (
+    '<div data-drift="mixed/one"></div>'
     '<div style="color:#111111">Lorem ipsum dolor</div>'
     '<div style="color:#222222">TODO fix this</div>'
     '<div style="border:var(--y, blue)"></div>'
 )
 
-_CLEAN_HTML = "<style>.card { color: var(--fg); }</style><p>Welcome.</p>"
+# Same reasoning as above: a data-drift element ("clean/one") plus a
+# registered --fg param is what makes this file ACTUALLY clean (0 issues)
+# under unregistered-param, not just under the older checks.
+_CLEAN_HTML = '<div data-drift="clean/one"></div><style>.card { color: var(--fg); }</style><p>Welcome.</p>'
+
+
+def _register_mixed_issues_html_param() -> None:
+    """Register mixed/one's --y param so _MIXED_ISSUES_HTML's var(--y, blue)
+    fires var-fallback only (as it always did), not also unregistered-param.
+    Read real helpers: get_or_create_element + set_param (drift/db/elements.py).
+    """
+    element = elements_db.get_or_create_element("mixed", "one", origin="manual")
+    elements_db.set_param(element["id"], "y", "blue")
+
+
+def _register_clean_html_param() -> None:
+    """Register clean/one's --fg param so _CLEAN_HTML is genuinely lint-clean
+    (0 issues) under unregistered-param, matching what "clean" is meant to mean.
+    """
+    element = elements_db.get_or_create_element("clean", "one", origin="manual")
+    elements_db.set_param(element["id"], "fg", "#111111")
 
 
 class LintFileTests(DriftDBTestCase):
     """lint_file(name): reads from DESIGN_DIR, returns issues or None."""
 
     def test_reads_and_lints_an_existing_file(self):
+        _register_mixed_issues_html_param()
         _write_design_file("a.html", _MIXED_ISSUES_HTML)
         issues = lint_file("a.html")
         self.assertIsNotNone(issues)
@@ -66,6 +98,7 @@ class LintFileTests(DriftDBTestCase):
     def test_clean_file_returns_empty_list_not_none(self):
         # An empty issue list and "file couldn't be read" are different
         # outcomes — callers (lint_summary) must be able to tell them apart.
+        _register_clean_html_param()
         _write_design_file("clean.html", _CLEAN_HTML)
         self.assertEqual(lint_file("clean.html"), [])
 
@@ -75,6 +108,7 @@ class LintSummaryTests(DriftDBTestCase):
         self.assertIsNone(lint_summary("nope.html"))
 
     def test_summary_shape_for_a_file_with_issues(self):
+        _register_mixed_issues_html_param()
         _write_design_file("a.html", _MIXED_ISSUES_HTML)
         summary = lint_summary("a.html")
         self.assertEqual(summary["file"], "a.html")
@@ -85,11 +119,13 @@ class LintSummaryTests(DriftDBTestCase):
         # banned-phrase and no-raw-hex tie at count=2 — alphabetical order
         # ("banned-phrase" < "no-raw-hex") must break the tie, and the
         # count=1 var-fallback must sort last regardless of name.
+        _register_mixed_issues_html_param()
         _write_design_file("a.html", _MIXED_ISSUES_HTML)
         summary = lint_summary("a.html")
         self.assertEqual(list(summary["by_check"].keys()), ["banned-phrase", "no-raw-hex", "var-fallback"])
 
     def test_clean_file_summary_has_zero_total_and_empty_by_check(self):
+        _register_clean_html_param()
         _write_design_file("clean.html", _CLEAN_HTML)
         summary = lint_summary("clean.html")
         self.assertEqual(summary, {"file": "clean.html", "total": 0, "by_check": {}})
@@ -123,6 +159,7 @@ class CmdLintTests(DriftDBTestCase):
         self.assertIn("missing.html", result["data"]["error"])
 
     def test_existing_file_via_dash_dash_file_returns_its_issues(self):
+        _register_mixed_issues_html_param()
         _write_design_file("a.html", _MIXED_ISSUES_HTML)
         result = _cmd_lint(argparse.Namespace(file="a.html"))
         self.assertEqual(result["kind"], "lines")
@@ -132,6 +169,8 @@ class CmdLintTests(DriftDBTestCase):
         self.assertEqual(result["data"]["skipped"], [])
 
     def test_no_file_arg_lints_every_html_file_in_design_dir(self):
+        _register_mixed_issues_html_param()
+        _register_clean_html_param()
         _write_design_file("a.html", _MIXED_ISSUES_HTML)
         _write_design_file("b.html", _CLEAN_HTML)
         result = _cmd_lint(argparse.Namespace(file=None))
@@ -168,6 +207,7 @@ class CmdLintTests(DriftDBTestCase):
         self.assertIn("bad-encoding.html", result["data"]["error"])
 
     def test_whole_dir_mode_skips_unreadable_file_but_still_lints_the_rest(self):
+        _register_mixed_issues_html_param()
         _write_design_file("good.html", _MIXED_ISSUES_HTML)
         (paths.DESIGN_DIR / "bad-encoding.html").write_bytes(b"\xff\xfe\x00\x01garbage")
         result = _cmd_lint(argparse.Namespace(file=None))
@@ -176,6 +216,103 @@ class CmdLintTests(DriftDBTestCase):
         files_with_issues = {issue["file"] for issue in result["data"]["issues"]}
         self.assertEqual(files_with_issues, {"good.html"})
         self.assertIn("  skipped (unreadable): bad-encoding.html", result["lines"])
+
+
+class DefinedParamsAndLintIntegrationTests(DriftDBTestCase):
+    """cmd_quality._defined_params + lint_file's DB wiring for
+    unregistered-param: real element/pref rows in a scratch DB, real
+    scan_html over real markup — this is the layer test_lint.py's pure
+    check_unregistered_param tests can't reach (they take defined_params
+    as a plain set, never touch the DB).
+    """
+
+    def test_element_param_defines_the_var_so_it_is_not_flagged(self):
+        _write_design_file("a.html", '<div data-drift="card/one"></div><style>a{color:var(--fg);}</style>')
+        element = elements_db.get_or_create_element("card", "one")
+        elements_db.set_param(element["id"], "fg", "#111111")
+
+        issues = lint_file("a.html")
+        self.assertNotIn("unregistered-param", {i.check for i in issues})
+
+    def test_role_level_pref_defines_the_var(self):
+        _write_design_file("a.html", '<div data-drift="button/primary"></div><style>a{color:var(--fg);}</style>')
+        prefs_db.upsert_pref("role", "button", "fg", "#111111")
+
+        issues = lint_file("a.html")
+        self.assertNotIn("unregistered-param", {i.check for i in issues})
+
+    def test_global_pref_defines_the_var_when_a_data_drift_element_is_present(self):
+        # generate_elements_css only ever emits a scoped [data-drift="key"]
+        # block, so a global pref only actually reaches a page that has at
+        # least one data-drift element on it — this is that reachable case.
+        _write_design_file("a.html", '<div data-drift="card/one"></div><style>a{border-radius:var(--radius);}</style>')
+        prefs_db.upsert_pref("global", GLOBAL_SCOPE_KEY, "radius", "8px")
+
+        issues = lint_file("a.html")
+        self.assertNotIn("unregistered-param", {i.check for i in issues})
+
+    def test_global_pref_does_not_reach_a_file_with_no_data_drift_element_at_all(self):
+        # The mirror image of the test above: same global pref, but this
+        # file has NO data-drift element anywhere, so per _defined_params's
+        # documented rule ("global prefs never reach a file without at
+        # least one data-drift element") the var must still be flagged.
+        _write_design_file("a.html", "<style>a{border-radius:var(--radius);}</style>")
+        prefs_db.upsert_pref("global", GLOBAL_SCOPE_KEY, "radius", "8px")
+
+        issues = lint_file("a.html")
+        self.assertIn("unregistered-param", {i.check for i in issues})
+
+    def test_script_derived_key_makes_its_element_params_defined(self):
+        # scan_html finds data-drift keys inside <script> too (STEP 2 of
+        # this feature) — lint_file's keys = {e.key for e in scan_html...}
+        # must include script-derived occurrences, not just markup ones.
+        _write_design_file(
+            "a.html",
+            '<script>el.setAttribute("data-drift", "surface/card");</script>'
+            '<style>a{background:var(--bg);}</style>',
+        )
+        element = elements_db.get_or_create_element("surface", "card")
+        elements_db.set_param(element["id"], "bg", "#ffffff")
+
+        issues = lint_file("a.html")
+        self.assertNotIn("unregistered-param", {i.check for i in issues})
+
+    def test_role_pref_defines_the_var_even_with_no_element_row_at_all(self):
+        # resolve_all(element_key, role) queries param_prefs directly and
+        # never requires an `elements` table row to exist for that key —
+        # get_or_create_element/create_element is never called here.
+        _write_design_file("a.html", '<div data-drift="button/ghost"></div><style>a{color:var(--fg);}</style>')
+        self.assertIsNone(elements_db.get_element_by_key("button/ghost"))
+        prefs_db.upsert_pref("role", "button", "fg", "#111111")
+
+        issues = lint_file("a.html")
+        self.assertNotIn("unregistered-param", {i.check for i in issues})
+
+    def test_lint_summary_by_check_includes_unregistered_param(self):
+        _write_design_file("a.html", "<style>a{color:var(--fg);}</style>")
+        summary = lint_summary("a.html")
+        self.assertIn("unregistered-param", summary["by_check"])
+        self.assertEqual(summary["by_check"]["unregistered-param"], 1)
+
+    def test_invalid_charset_key_gets_no_credit_for_its_global_pref(self):
+        # "Surface/Page" (uppercase) is a data-drift-shaped attribute value
+        # that scan_html happily returns (it doesn't charset-validate), but
+        # it fails elements_db._make_key's safe-charset check — the same
+        # gate run_scan itself uses to decide what's a real, registerable
+        # identity. _defined_params must skip it entirely rather than
+        # crediting this file with global prefs it can never actually reach
+        # (run_scan would never register this element, and
+        # generate_elements_css would never emit a block for it either).
+        _write_design_file(
+            "a.html", '<div data-drift="Surface/Page"></div><style>a{border-radius:var(--radius);}</style>'
+        )
+        prefs_db.upsert_pref("global", GLOBAL_SCOPE_KEY, "radius", "8px")
+
+        issues = lint_file("a.html")
+        self.assertIn("unregistered-param", {i.check for i in issues})
+
+    def test_defined_params_of_empty_key_set_is_an_empty_set(self):
+        self.assertEqual(_defined_params(set()), set())
 
 
 class CliMainLintTests(DriftDBTestCase):
@@ -204,6 +341,7 @@ class CliMainLintTests(DriftDBTestCase):
         self.assertIn("error", payload)
 
     def test_lint_existing_clean_file_exits_zero(self):
+        _register_clean_html_param()
         _write_design_file("clean.html", _CLEAN_HTML)
         out = io.StringIO()
         code = main(["lint", "--file", "clean.html"], out)
@@ -222,6 +360,7 @@ class CmdLogLintKeyTests(DriftDBTestCase):
         return entities_db.get_entity("screen", screen["id"])
 
     def test_log_result_has_lint_key_and_is_json_serializable(self):
+        _register_mixed_issues_html_param()
         item = self._make_screen_with_file("a.html", _MIXED_ISSUES_HTML)
         args = argparse.Namespace(type="screen", id=item["id"], variant_id=None, outcome=None, message="tried a thing")
         result = _cmd_log(args)
@@ -230,6 +369,7 @@ class CmdLogLintKeyTests(DriftDBTestCase):
         json.dumps(result["data"])  # must not raise — this is what --json prints verbatim
 
     def test_log_lines_include_a_lint_line_when_file_has_issues(self):
+        _register_mixed_issues_html_param()
         item = self._make_screen_with_file("a.html", _MIXED_ISSUES_HTML)
         args = argparse.Namespace(type="screen", id=item["id"], variant_id=None, outcome=None, message="note")
         result = _cmd_log(args)
@@ -240,6 +380,7 @@ class CmdLogLintKeyTests(DriftDBTestCase):
     def test_log_uses_the_specified_variant_file_not_selected_file_when_variant_id_given(self):
         # An entity can have a selected_file that differs from the variant
         # being logged against — the lint must follow --variant-id's file.
+        _register_mixed_issues_html_param()
         _write_design_file("selected.html", _CLEAN_HTML)
         _write_design_file("other-variant.html", _MIXED_ISSUES_HTML)
         screen = entities_db.create_entity("screen", "Multi Variant Screen")
@@ -301,6 +442,7 @@ class CmdScreenshotLintKeyTests(DriftDBTestCase):
         return subprocess.CompletedProcess([], returncode=0, stdout="", stderr="")
 
     def test_screenshot_result_has_lint_and_elements_css_keys_no_server_running(self):
+        _register_mixed_issues_html_param()
         item = self._make_screen_with_file("a.html", _MIXED_ISSUES_HTML)
         args = argparse.Namespace(type="screen", id=item["id"], variant_id=None, width=1280, height=800,
                                    js=None, classes=[], element=None)
@@ -316,6 +458,7 @@ class CmdScreenshotLintKeyTests(DriftDBTestCase):
         json.dumps(result["data"])
 
     def test_screenshot_elements_css_true_when_server_is_running(self):
+        _register_clean_html_param()
         item = self._make_screen_with_file("clean.html", _CLEAN_HTML)
         args = argparse.Namespace(type="screen", id=item["id"], variant_id=None, width=1280, height=800,
                                    js=None, classes=[], element=None)

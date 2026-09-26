@@ -19,7 +19,9 @@ import unittest
 
 from drift import paths
 from drift.cli.cmd_quality import run_scan
+from drift.db import elements as elements_db
 from drift.db import entities as entities_db
+from drift.db import variants as variants_db
 
 from tests.testutil import DriftDBTestCase
 
@@ -208,6 +210,58 @@ class RunScanBoundaryTests(DriftDBTestCase):
         summary = run_scan()
         self.assertEqual(summary["scanned"], 1)
         self.assertEqual(summary["elements_seen"], 1)
+
+
+class RunScanScriptDerivedElementUsageTests(DriftDBTestCase):
+    """run_scan's element_usage bookkeeping must treat a script-derived
+    data-drift occurrence exactly like a markup one: run_scan iterates
+    scan_html(text).elements without distinguishing occurrence.in_script at
+    all, so a screen whose ONLY element identity is applied via
+    setAttribute (no data-drift attribute anywhere in the markup itself)
+    must still get a real element_usage row after scanning — this is the
+    STEP 2 x STEP-3-adjacent integration point the plan's "Done criteria"
+    calls out for todo-columns.html.
+    """
+
+    def test_script_only_setattribute_element_gets_an_element_usage_row(self):
+        screen = entities_db.create_entity("screen", "Home")
+        variants_db.create_variant("screen", screen["id"], "screen.html", label="v1")
+        _write_design_file(
+            "screen.html",
+            '<html><body><script>'
+            'document.getElementById("card").setAttribute("data-drift", "surface/card");'
+            '</script></body></html>',
+        )
+
+        summary = run_scan()
+        self.assertEqual(summary["scanned"], 1)
+        self.assertEqual(summary["elements_seen"], 1)
+
+        element = elements_db.get_element_by_key("surface/card")
+        self.assertIsNotNone(element)
+        usage = elements_db.list_usage(element["id"])
+        self.assertEqual(
+            [(u["host_type"], u["host_id"], u["file"]) for u in usage],
+            [("screen", screen["id"], "screen.html")],
+        )
+
+    def test_rescanning_after_removing_the_script_clears_the_usage_row(self):
+        # Mirrors the markup-based stale-link tests above: element_usage is
+        # cleared and rebuilt per file on every scan, so removing the
+        # setAttribute call and rescanning must leave no stale usage row
+        # behind for that element.
+        screen = entities_db.create_entity("screen", "Home")
+        variants_db.create_variant("screen", screen["id"], "screen.html", label="v1")
+        _write_design_file(
+            "screen.html", '<script>el.setAttribute("data-drift", "surface/card");</script>'
+        )
+        run_scan()
+        element = elements_db.get_element_by_key("surface/card")
+        self.assertEqual(len(elements_db.list_usage(element["id"])), 1)
+
+        _write_design_file("screen.html", "<html><body>no script anymore</body></html>")
+        run_scan(force=True)
+        self.assertEqual(elements_db.list_usage(element["id"]), [])
 
 
 if __name__ == "__main__":
