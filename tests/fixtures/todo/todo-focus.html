@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Todo — Single Focus</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 640px;
+    background: var(--bg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .progress {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 20px;
+    letter-spacing: 0.02em;
+  }
+  .stage {
+    width: 100%;
+    max-width: 420px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .nav-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid var(--nav-border);
+    background: var(--nav-bg);
+    color: var(--muted);
+    font-size: 16px;
+    cursor: pointer;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .nav-btn:disabled { opacity: 0.25; cursor: default; }
+  .card {
+    flex: 1;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 40px 32px;
+    text-align: center;
+    min-height: 200px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .label {
+    font-size: 19px;
+    font-weight: 600;
+    line-height: 1.4;
+    margin-bottom: 28px;
+  }
+  .complete-btn {
+    border: none;
+    background: var(--bg);
+    color: var(--fg);
+    border-radius: var(--radius);
+    padding: 12px 28px;
+    font-size: 14px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .card.done .label { color: var(--muted); text-decoration: line-through; }
+  .card.done .complete-btn {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .footer {
+    margin-top: 28px;
+    display: flex;
+    gap: 20px;
+  }
+  .footer button {
+    background: none;
+    border: none;
+    color: var(--muted);
+    font-size: 13px;
+    font-family: inherit;
+    cursor: pointer;
+    padding: 4px;
+  }
+  .add-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(28,25,23,0.4);
+    display: none;
+    align-items: center;
+    justify-content: center;
+  }
+  .add-overlay.open { display: flex; }
+  .add-box {
+    background: var(--modal-bg);
+    border-radius: var(--modal-radius);
+    padding: 24px;
+    width: 100%;
+    max-width: 360px;
+  }
+  .add-box input {
+    width: 100%;
+    border: 1px solid var(--modal-border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 14px;
+    font-family: inherit;
+    margin-bottom: 12px;
+  }
+  .add-box input:focus { outline: none; border-color: var(--muted); }
+  .add-box .row { display: flex; gap: 8px; justify-content: flex-end; }
+  .add-box button {
+    border: none;
+    border-radius: 7px;
+    padding: 8px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .add-box .cancel { background: none; color: var(--muted); }
+  .add-box .save { background: var(--modal-accent); color: white; }
+</style>
+</head>
+<body data-drift="surface/page">
+  <div class="progress" id="progress"></div>
+  <div class="stage">
+    <button class="nav-btn" id="prevBtn" data-drift="button/nav">&#8249;</button>
+    <div class="card" id="card" data-drift="surface/card">
+      <div class="label" id="label"></div>
+      <button class="complete-btn" id="completeBtn" data-drift="button/primary"></button>
+    </div>
+    <button class="nav-btn" id="nextBtn" data-drift="button/nav">&#8250;</button>
+  </div>
+  <div class="footer">
+    <button id="addTaskBtn">+ Add task</button>
+    <button id="skipBtn">Skip for now</button>
+  </div>
+
+  <div class="add-overlay" id="overlay">
+    <div class="add-box" data-drift="modal/default">
+      <input id="newTaskInput" type="text" placeholder="What needs doing?">
+      <div class="row">
+        <button class="cancel" id="cancelAdd">Cancel</button>
+        <button class="save" id="saveAdd">Add</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const tasks = [
+    { id: 1, label: 'Reply to client email', done: false },
+    { id: 2, label: 'Sketch onboarding flow', done: false },
+    { id: 3, label: 'Book flight for offsite', done: false },
+    { id: 4, label: 'Review pull request', done: true },
+  ];
+  let index = 0;
+
+  const progress = document.getElementById('progress');
+  const card = document.getElementById('card');
+  const label = document.getElementById('label');
+  const completeBtn = document.getElementById('completeBtn');
+  const prevBtn = document.getElementById('prevBtn');
+  const nextBtn = document.getElementById('nextBtn');
+  const skipBtn = document.getElementById('skipBtn');
+  const addTaskBtn = document.getElementById('addTaskBtn');
+  const overlay = document.getElementById('overlay');
+  const newTaskInput = document.getElementById('newTaskInput');
+  const cancelAdd = document.getElementById('cancelAdd');
+  const saveAdd = document.getElementById('saveAdd');
+
+  function render() {
+    const t = tasks[index];
+    progress.textContent = `${index + 1} of ${tasks.length}`;
+    label.textContent = t.label;
+    card.classList.toggle('done', t.done);
+    completeBtn.textContent = t.done ? 'Reopen' : 'Mark complete';
+    prevBtn.disabled = index === 0;
+    nextBtn.disabled = index === tasks.length - 1;
+  }
+
+  completeBtn.addEventListener('click', () => {
+    tasks[index].done = !tasks[index].done;
+    render();
+  });
+  prevBtn.addEventListener('click', () => { if (index > 0) { index--; render(); } });
+  nextBtn.addEventListener('click', () => { if (index < tasks.length - 1) { index++; render(); } });
+  skipBtn.addEventListener('click', () => { if (index < tasks.length - 1) { index++; render(); } else { index = 0; render(); } });
+
+  addTaskBtn.addEventListener('click', () => { overlay.classList.add('open'); newTaskInput.focus(); });
+  cancelAdd.addEventListener('click', () => { overlay.classList.remove('open'); newTaskInput.value=''; });
+  saveAdd.addEventListener('click', () => {
+    const val = newTaskInput.value.trim();
+    if (!val) return;
+    tasks.push({ id: Date.now(), label: val, done: false });
+    newTaskInput.value = '';
+    overlay.classList.remove('open');
+    index = tasks.length - 1;
+    render();
+  });
+  newTaskInput.addEventListener('keydown', e => { if (e.key === 'Enter') saveAdd.click(); });
+
+  render();
+</script>
+</body>
+</html>
