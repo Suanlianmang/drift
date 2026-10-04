@@ -21,6 +21,15 @@ UNKNOWN_PARENT = -1  # script-fragment root: a real parent exists but is unknowa
 
 _VOID_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"})
 
+
+def _pushes_onto_stack(tag: str, self_closing: bool) -> bool:
+    """One open tag becomes a parent for following siblings only if it is
+    neither a void element (<input>, <br>, ...) nor explicitly self-closed
+    (<div />). Shared by the markup parser and the script-fragment tokenizer
+    so both apply the same rule.
+    """
+    return tag not in _VOID_TAGS and not self_closing
+
 _RE_SCRIPT_TAG_TOKEN = re.compile(
     r"""<(/?)([a-zA-Z][a-zA-Z0-9-]*)((?:\s+[^\s"'<>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>=`]+))?)*)\s*(/?)>"""
 )
@@ -180,7 +189,7 @@ class _MarkupParser(HTMLParser):
             parent=parent, drift_key=_compute_drift_key(attr_map.get("data-drift")),
             origin="markup", style_span=style_span,
         ))
-        if tag not in _VOID_TAGS and not self_closing:
+        if _pushes_onto_stack(tag, self_closing):
             self._stack.append(index)
 
 
@@ -224,9 +233,8 @@ def _parse_script_fragment(script_text: str, nodes: list[Node]) -> None:
             parent=parent, drift_key=_compute_drift_key(attr_map.get("data-drift")),
             origin="script", style_span=None,
         ))
-        if tag not in _VOID_TAGS and bool(self_closing):
-            continue
-        stack.append(index)
+        if _pushes_onto_stack(tag, bool(self_closing)):
+            stack.append(index)
 
 
 def parse_dom(text: str) -> Dom:
