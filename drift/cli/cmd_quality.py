@@ -8,6 +8,7 @@ and DB writes; analysis/scan.py stays a pure str -> ScanResult function.
 
 import argparse
 import hashlib
+from typing import Iterable
 
 from drift import paths
 from drift.analysis import contrast as contrast_analysis
@@ -190,30 +191,51 @@ def _cmd_audit(_args: argparse.Namespace) -> dict:
     return {"kind": "lines", "lines": lines, "data": {"pairs": pairs, "rule_candidates": candidates, "created": created}}
 
 
-def _defined_params(keys: set[str]) -> set[str]:
-    """Bare param names ("radius", not "--radius") that drift defines for
-    this file's data-drift keys: each element's own params, unioned with
-    every param resolvable at role or global scope for that key. Keys with
-    no data-drift elements at all define nothing — global prefs never reach
-    a file without at least one data-drift element (generate_elements_css
-    only emits scoped [data-drift="key"] blocks).
+_PREF_SOURCE_BY_SCOPE = {"element": "element-pref", "role": "role-pref", "global": "global-pref"}
+
+
+def params_by_key(keys: Iterable[str]) -> dict[str, dict[str, tuple[str, str]]]:
+    """Per data-drift key: every bare param name resolvable for it, mapped to
+    (value, source). Mirrors generate_elements_css's merge order (server/
+    api.py) — live element params (source "param") win over the resolved
+    role/global preference cascade — so var_scope.resolve's answer matches
+    what elements.css would actually emit for this key.
+
+    Keys with no data-drift elements at all define nothing — global prefs
+    never reach a file without at least one data-drift element
+    (generate_elements_css only emits scoped [data-drift="key"] blocks).
 
     A key outside elements.py's safe charset (`_make_key`) is skipped
     entirely: run_scan never registers it and elements.css never emits a
     block for it, so counting its role/global prefs as "defined" here would
     be a false negative — the param really is unregistered for this file.
     """
-    names: set[str] = set()
+    result: dict[str, dict[str, tuple[str, str]]] = {}
     for key in keys:
         role, _, variant = key.partition("/")
         try:
             elements_db._make_key(role, variant)
         except ValueError:
             continue
+        entry: dict[str, tuple[str, str]] = {
+            name: (value, _PREF_SOURCE_BY_SCOPE[scope]) for name, (value, scope) in prefs_db.resolve_all(key, role).items()
+        }
         element = elements_db.get_element_by_key(key)
         if element is not None:
-            names |= element["params"].keys()
-        names |= prefs_db.resolve_all(key, role).keys()
+            entry.update({name: (value, "param") for name, value in element["params"].items()})
+        result[key] = entry
+    return result
+
+
+def _defined_params(keys: set[str]) -> set[str]:
+    """Bare param names ("radius", not "--radius") that drift defines for
+    this file's data-drift keys — the union of params_by_key(keys)'s
+    per-key param maps. See params_by_key's docstring for the exact merge
+    order and the safe-charset skip rule.
+    """
+    names: set[str] = set()
+    for entry in params_by_key(keys).values():
+        names |= entry.keys()
     return names
 
 
@@ -221,15 +243,18 @@ def lint_file(name: str) -> list[lint_analysis.LintIssue] | None:
     """Lint one file in DESIGN_DIR. None if missing/unreadable (OSError, UnicodeDecodeError).
 
     Beyond that file-read failure, this now also touches the DB (via
-    _defined_params) to resolve params for the unregistered-param check, so
-    a DB error (e.g. sqlite3.OperationalError) can still propagate.
+    params_by_key) to resolve params for the unregistered-param and
+    var-fallback checks, so a DB error (e.g. sqlite3.OperationalError) can
+    still propagate.
     """
     try:
         text = (paths.DESIGN_DIR / name).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
     keys = {e.key for e in scan_html(text).elements}
-    return lint_analysis.run_all(text, name, _defined_params(keys))
+    keyed_params = params_by_key(keys)
+    defined_params = {param_name for entry in keyed_params.values() for param_name in entry}
+    return lint_analysis.run_all(text, name, defined_params, keyed_params)
 
 
 def lint_summary(name: str) -> dict | None:
@@ -286,6 +311,8 @@ def _cmd_lint(args: argparse.Namespace) -> dict:
         lines.append(f"  skipped (unreadable): {name}")
     if not all_issues and not skipped:
         lines.append("  (none)")
+    if any(issue.check in ("var-fallback", "unregistered-param") for issue in all_issues):
+        lines.append("  tip: `drift elements resolve --file <f> --unresolved` shows which data-drift key each var() resolves against")
     data = {
         "issues": [{"check": i.check, "file": i.file, "message": i.message, "severity": i.severity} for i in all_issues],
         "skipped": skipped,

@@ -120,6 +120,8 @@ Never write a `var()` fallback (`var(--radius, 8px)`). A missing param must visi
 
 `drift lint` also flags every `var(--x)` no drift source defines for the file (`unregistered-param`, one per name): x must be a param on one of the file's data-drift elements, or a role/global pref. Declaring `--x` in the file's own CSS doesn't count — register it with `drift elements set`. Files with no data-drift element get no drift params at all.
 
+Lint names the data-drift key that governs each flagged var() when it can work it out: it matches the rule's selector against the file's markup, including markup strings in `<script>`. If no element governs the var, lint tells you to tag the element first. If it can't map the selector, it lists the file's keys. To see what every var() actually resolves to: `drift elements resolve --file f.html [--line N] [--var x] [--unresolved]`. Supported selectors: tag, `*`, `.class`, `#id`, `[attr]`/`[attr=v]`, compounds, descendant/`>`, `:root`. Other pseudos are ignored; `:not/:has/:is/:where`, `+`/`~` and nesting are not mapped. Classes that only JS adds (`.done`, `.open`) are ignored when matching. Elements created with `createElement` + `className` can't be mapped.
+
 data-drift inside `<script>` is scanned too: markup strings (`innerHTML`, template literals), `setAttribute('data-drift', 'role/variant')`, `el.dataset.drift = 'role/variant'`. Interpolated keys (`${...}`) are ignored — write literal keys, and a `data-drift="..."` written inside a `//` line comment is scanned as if live. After upgrading drift, run `drift scan --force` once so cached files are rescanned.
 
 ```bash
@@ -130,6 +132,7 @@ drift elements set --key button/primary --param radius --value 8px
 drift elements approve --key button/primary --param radius --scope element|role|global
 drift elements fork --from button/primary --variant danger --reason "destructive action needs its own color"
 drift elements usage --key button/primary
+drift elements resolve --file f.html                # governing data-drift key + resolved value for every var() in the file
 ```
 
 **Approving is deliberate.** `set` changes the live value; it does not become a "preferred default" until `approve`. Preferred values resolve element → role → global — `elements show` flags when an element's current value has drifted from its resolved preference.
@@ -363,6 +366,7 @@ drift elements set --key role/variant --param P --value V
 drift elements approve --key role/variant [--param P] [--scope element|role|global]
 drift elements fork --from role/variant --variant V --reason "..."
 drift elements usage --key role/variant
+drift elements resolve --file f.html [--line N] [--var x] [--unresolved]
 drift elements delete --id N
 
 # Quality gates

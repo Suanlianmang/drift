@@ -15,6 +15,9 @@ _RE_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _RE_STYLE_BLOCK = re.compile(r"<style\b[^>]*>(.*?)</style>", re.IGNORECASE | re.DOTALL)
 _RE_STYLE_ATTR_REGION = re.compile(r"""(?<![\w-])style\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
 _RE_VAR_NAME = re.compile(r"--[\w-]+")
+_RE_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+_RE_AT_KEYWORD = re.compile(r"@([a-zA-Z-]+)")
+_TRANSPARENT_AT_RULES = frozenset({"media", "supports", "container", "layer"})
 
 
 class VarFallback(NamedTuple):
@@ -29,6 +32,20 @@ class VarUse(NamedTuple):
     name: str               # "--radius"
     fallback: str | None    # None = no comma; "" = var(--x,)
     line: int               # 1-based
+
+
+class VarCall(NamedTuple):
+    name: str               # "--radius"
+    fallback: str | None    # None = no comma; "" = var(--x,)
+    start: int              # offset in ORIGINAL text of the "var(" token
+    end: int                # offset just past the matching ")"
+    line: int               # 1-based line of `start`
+
+
+class RuleBlock(NamedTuple):
+    prelude: str | None     # whitespace-collapsed, comments-stripped selector text; None = non-style block
+    start: int              # body start (just after "{")
+    end: int                # body end (at the matching "}", or region end if unterminated)
 
 
 def normalize_value(value: str) -> str:
@@ -231,31 +248,15 @@ def _find_var_calls_in_region(
     return results
 
 
-def find_var_fallbacks(text: str) -> list[VarFallback]:
-    """Every var() carrying a fallback, inside CSS regions only. var(--x)
-    without a comma is never returned. Nested var() inside a fallback is
-    scanned too.
+def find_var_calls(text: str) -> list[VarCall]:
+    """Every var() call in CSS regions (style blocks + style attrs), with or
+    without a fallback (nested fallback var() calls included), sorted by
+    position in the text. Shared basis for find_var_uses and
+    find_var_fallbacks below — both are just filters/projections over this.
     """
     # Computed once up front (single O(n) pass) so _find_var_calls_in_region
     # can look up a match's line number with bisect instead of re-counting
     # newlines from the start of the text for every match (was O(n) per match).
-    newline_offsets = [i for i, ch in enumerate(text) if ch == "\n"]
-
-    results = []
-    for start, end in css_regions(text):
-        for name, fallback, call_start, call_end, line in _find_var_calls_in_region(text, start, end, newline_offsets):
-            if fallback is not None:
-                results.append(VarFallback(name, fallback, call_start, call_end, line))
-    results.sort(key=lambda f: f.start)
-    for f in results:
-        assert text[f.start:f.start + 4].lower() == "var(", f"VarFallback.start must point at a var( token: {f!r}"
-    return results
-
-
-def find_var_uses(text: str) -> list[VarUse]:
-    """Every var() call in CSS regions, with or without a fallback (nested
-    fallback var() calls included), sorted by position in the text.
-    """
     newline_offsets = [i for i, ch in enumerate(text) if ch == "\n"]
 
     calls = []
@@ -264,7 +265,25 @@ def find_var_uses(text: str) -> list[VarUse]:
     calls.sort(key=lambda call: call[2])  # sort by start offset
     for _name, _fallback, call_start, _end, _line in calls:
         assert text[call_start:call_start + 4].lower() == "var(", f"var() call start must point at a var( token: {call_start!r}"
-    return [VarUse(name, fallback, line) for name, fallback, _start, _end, line in calls]
+    return [VarCall(name, fallback, start, end, line) for name, fallback, start, end, line in calls]
+
+
+def find_var_fallbacks(text: str) -> list[VarFallback]:
+    """Every var() carrying a fallback, inside CSS regions only. var(--x)
+    without a comma is never returned. Nested var() inside a fallback is
+    scanned too.
+    """
+    return [
+        VarFallback(call.name, call.fallback, call.start, call.end, call.line)
+        for call in find_var_calls(text) if call.fallback is not None
+    ]
+
+
+def find_var_uses(text: str) -> list[VarUse]:
+    """Every var() call in CSS regions, with or without a fallback (nested
+    fallback var() calls included), sorted by position in the text.
+    """
+    return [VarUse(call.name, call.fallback, call.line) for call in find_var_calls(text)]
 
 
 def find_root_custom_properties(text: str) -> list[str]:
@@ -296,3 +315,183 @@ def parse_custom_properties(style: str) -> dict[str, str]:
     it's parsing, not orchestration.
     """
     return {m.group(1): m.group(2).strip() for m in _RE_STYLE_CUSTOM_PROP.finditer(style)}
+
+
+def _style_block_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) spans of every <style>...</style> BODY, masking scripts
+    and HTML comments first (same masking css_regions uses) so a "<style>"
+    string sitting inside either one isn't mistaken for a real block.
+    """
+    masked = _RE_SCRIPT_TAG.sub(lambda m: " " * len(m.group(0)), text)
+    masked = _RE_HTML_COMMENT.sub(lambda m: " " * len(m.group(0)), masked)
+    return [m.span(1) for m in _RE_STYLE_BLOCK.finditer(masked)]
+
+
+def _find_matching_brace_close(text: str, start: int, end: int) -> int | None:
+    """Scan from `start` (depth already 1, i.e. inside one open brace) for the
+    matching `}`, honoring nested braces, comments and quoted strings. None
+    if the region ends before depth returns to 0 (unterminated block)."""
+    depth = 1
+    pos = start
+    while pos < end:
+        ch = text[pos]
+        if ch == "/" and text[pos:pos + 2] == "/*":
+            pos = _skip_css_comment(text, pos, end)
+            continue
+        if ch in "'\"":
+            pos = _skip_quoted_string(text, pos, end)
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return pos
+        pos += 1
+    return None
+
+
+def _skip_insignificant(text: str, pos: int, end: int) -> int:
+    """Advance past whitespace and comments (what sits between CSS items)."""
+    while pos < end:
+        if text[pos].isspace():
+            pos += 1
+            continue
+        if text[pos] == "/" and text[pos:pos + 2] == "/*":
+            pos = _skip_css_comment(text, pos, end)
+            continue
+        break
+    return pos
+
+
+def _find_block_open_or_statement_end(text: str, start: int, end: int) -> tuple[str, int] | None:
+    """From `start`, find whichever comes first: an item's own "{" (it has a
+    body) or a bare ";" (an at-rule statement with no body, e.g. @import).
+    Skips comments, quoted strings, and the interior of any "(...)" (a
+    selector/at-rule prelude can carry either without them ending the item).
+    None if neither is found before `end` (malformed trailing text)."""
+    pos = start
+    while pos < end:
+        ch = text[pos]
+        if ch == "/" and text[pos:pos + 2] == "/*":
+            pos = _skip_css_comment(text, pos, end)
+            continue
+        if ch in "'\"":
+            pos = _skip_quoted_string(text, pos, end)
+            continue
+        if ch == "(":
+            close = _find_matching_paren_close(text, pos + 1, end)
+            pos = (close + 1) if close is not None else end
+            continue
+        if ch == "{":
+            return ("brace", pos)
+        if ch == ";":
+            return ("semicolon", pos)
+        pos += 1
+    return None
+
+
+def _normalize_prelude(text: str) -> str:
+    """Comments stripped, whitespace collapsed — the form RuleBlock.prelude
+    and selectors.parse_selector_list expect."""
+    without_comments = _RE_CSS_COMMENT.sub(" ", text)
+    return _RE_WHITESPACE.sub(" ", without_comments).strip()
+
+
+def _record_nested_opaque_blocks(text: str, start: int, end: int, results: list) -> None:
+    """Record every "{...}" found directly or nested within [start, end) as an
+    opaque (prelude=None) RuleBlock: used both for an at-rule whose children
+    aren't parsed as selectors (@keyframes, @font-face, ...) and for native
+    CSS nesting inside a plain rule's own body (a "{" where only declarations
+    are expected). Iterative (an explicit work list, not recursion): a var()
+    inside a doubly-nested block still needs its own innermost RuleBlock.
+    """
+    work = [(start, end)]
+    max_iterations = (end - start) * 2 + 10
+    iterations = 0
+    while work:
+        span_start, span_end = work.pop()
+        pos = span_start
+        while pos < span_end:
+            iterations += 1
+            assert iterations <= max_iterations, "_record_nested_opaque_blocks exceeded bound"
+            ch = text[pos]
+            if ch == "/" and text[pos:pos + 2] == "/*":
+                pos = _skip_css_comment(text, pos, span_end)
+                continue
+            if ch in "'\"":
+                pos = _skip_quoted_string(text, pos, span_end)
+                continue
+            if ch == "(":
+                close = _find_matching_paren_close(text, pos + 1, span_end)
+                pos = (close + 1) if close is not None else span_end
+                continue
+            if ch == "{":
+                close = _find_matching_brace_close(text, pos + 1, span_end)
+                inner_end = close if close is not None else span_end
+                results.append(RuleBlock(prelude=None, start=pos + 1, end=inner_end))
+                work.append((pos + 1, inner_end))
+                pos = (close + 1) if close is not None else span_end
+                continue
+            pos += 1
+
+
+def css_rule_blocks(text: str) -> list[RuleBlock]:
+    """Every CSS rule/at-rule block inside this document's <style> regions
+    (not style="" attrs — those have no rule to speak of), as a flat list of
+    (prelude, start, end) body spans.
+
+    @media/@supports/@container/@layer are transparent: their children are
+    parsed as further top-level blocks, not folded into one opaque span.
+    Any other at-rule (@keyframes, @font-face, @page, @property, ...) becomes
+    one RuleBlock(prelude=None) covering its whole body; its children are not
+    parsed as selectors. A "{" nested inside a plain rule's own body (native
+    CSS nesting) likewise becomes an inner RuleBlock(prelude=None) — a var()
+    in that inner block resolves against no selector, i.e. "unsupported".
+    """
+    results: list[RuleBlock] = []
+    pending_ranges = list(_style_block_spans(text))
+    max_ranges = len(pending_ranges) + text.count("{") + 10
+    processed = 0
+
+    while pending_ranges:
+        processed += 1
+        assert processed <= max_ranges, "css_rule_blocks exceeded pending-range bound — malformed <style> content?"
+        range_start, range_end = pending_ranges.pop()
+
+        pos = range_start
+        iterations = 0
+        max_iterations = (range_end - range_start) + 10
+        while pos < range_end:
+            iterations += 1
+            assert iterations <= max_iterations, "css_rule_blocks item loop exceeded bound"
+            pos = _skip_insignificant(text, pos, range_end)
+            if pos >= range_end:
+                break
+
+            item_start = pos
+            found = _find_block_open_or_statement_end(text, pos, range_end)
+            if found is None:
+                break  # trailing text with no block/terminator — nothing more to record
+            kind, marker_pos = found
+            if kind == "semicolon":
+                pos = marker_pos + 1
+                continue
+
+            prelude_text = text[item_start:marker_pos]
+            close = _find_matching_brace_close(text, marker_pos + 1, range_end)
+            body_end = close if close is not None else range_end
+
+            at_match = _RE_AT_KEYWORD.match(prelude_text.strip())
+            if at_match and at_match.group(1).lower() in _TRANSPARENT_AT_RULES:
+                pending_ranges.append((marker_pos + 1, body_end))
+            elif at_match:
+                results.append(RuleBlock(prelude=None, start=marker_pos + 1, end=body_end))
+            else:
+                results.append(RuleBlock(prelude=_normalize_prelude(prelude_text), start=marker_pos + 1, end=body_end))
+                _record_nested_opaque_blocks(text, marker_pos + 1, body_end, results)
+
+            pos = (close + 1) if close is not None else range_end
+
+    results.sort(key=lambda block: block.start)
+    return results
