@@ -23,6 +23,14 @@ VALID_STATUSES = {"exploring", "approved", "finalised"}
 # attribute value injecting CSS into the stylesheet served to every page.
 _RE_KEY_PART = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
+# DELETE ... RETURNING needs SQLite >= 3.35 (Python's bundled sqlite3 varies
+# by platform/build) — unset_param uses it to make its read-then-remove one
+# atomic statement instead of a SELECT followed by a separate DELETE, which
+# would otherwise leave a window where another connection could delete the
+# same row in between, after which the (now stale) SELECT result would be
+# reported as "removed" even though nothing was actually deleted.
+_SQLITE_SUPPORTS_RETURNING = tuple(int(part) for part in sqlite3.sqlite_version.split(".")) >= (3, 35, 0)
+
 
 def _make_key(role: str, variant: str) -> str:
     role, variant = role.strip(), variant.strip()
@@ -164,6 +172,63 @@ def set_param(element_id: int, name: str, value: str, source: str = "set", db_pa
     result = get_element_by_id(element_id, db_path)
     assert result is not None, f"Element {element_id} vanished after set_param"
     return result
+
+
+def unset_param(element_id: int, name: str, db_path=None) -> dict | None:
+    """Remove a param's current value from an element (undo of set_param).
+
+    Returns the removed row {"name", "value", "source"}, or None if the
+    element has no such param. Touches elements.updated_at, mirroring
+    set_param's own bookkeeping.
+
+    Does NOT write an element_param_history row: that table's
+    CHECK(source IN ('set','scan','fork')) has no slot for an 'unset'
+    event, and drift has no migration path to widen a CHECK constraint —
+    the removal itself is visible from the param simply being gone from
+    element_params.
+    """
+    assert isinstance(element_id, int) and element_id > 0, f"element_id must be positive int: {element_id!r}"
+    assert name and name.strip(), "name must not be empty"
+    name = name.strip()
+
+    conn = get_db(db_path)
+    exists = conn.execute("SELECT 1 FROM elements WHERE id = ?", (element_id,)).fetchone()
+    if exists is None:
+        conn.close()
+        raise ValueError(f"Element {element_id} not found")
+
+    if _SQLITE_SUPPORTS_RETURNING:
+        # One atomic statement: no window between reading the row and
+        # removing it where a concurrent connection could delete it first.
+        row = conn.execute(
+            "DELETE FROM element_params WHERE element_id = ? AND name = ? "
+            "RETURNING name, value, source",
+            (element_id, name),
+        ).fetchone()
+        if row is None:
+            conn.close()
+            return None
+        removed = row_to_dict(row)
+    else:
+        # RETURNING unsupported on this SQLite build — an explicit
+        # transaction closes the same window: no other connection can see
+        # (and delete) this row between the SELECT and the DELETE below.
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT name, value, source FROM element_params WHERE element_id = ? AND name = ?",
+            (element_id, name),
+        ).fetchone()
+        if row is None:
+            conn.execute("ROLLBACK")
+            conn.close()
+            return None
+        removed = row_to_dict(row)
+        conn.execute("DELETE FROM element_params WHERE element_id = ? AND name = ?", (element_id, name))
+
+    conn.execute("UPDATE elements SET updated_at = ? WHERE id = ?", (clock.now(), element_id))
+    conn.commit()
+    conn.close()
+    return removed
 
 
 def replace_scanned_params(element_id: int, params: dict[str, str], db_path=None) -> None:

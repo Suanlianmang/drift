@@ -9,6 +9,7 @@ cmd_elements.py's `drift elements resolve` (item 2) — both need the same
 answer to "what governs this var(), and does it resolve".
 """
 
+import bisect
 from typing import Iterable, Mapping, NamedTuple
 
 from drift.analysis import dom as dom_analysis
@@ -22,6 +23,8 @@ class Target(NamedTuple):
     chain: tuple[str, ...]     # drift keys ancestor-or-self, nearest first
     complete: bool
     count: int                  # nodes collapsed into this target (same chain + completeness)
+    maybe: bool = False          # True iff this target's match is unverified (see selectors.MatchResult.maybe) —
+                                  # use_status must never call such a target "resolved" or "unresolved" on its own.
 
 
 class VarScope(NamedTuple):
@@ -50,32 +53,44 @@ class Resolution(NamedTuple):
 ParamsByKey = Mapping[str, Mapping[str, tuple[str, str]]]
 
 
-def _innermost_block(rule_blocks: list[RuleBlock], offset: int) -> RuleBlock | None:
+def _innermost_block(sorted_blocks: list[RuleBlock], offset: int) -> RuleBlock | None:
     """The smallest rule block containing `offset` — a var() nested inside a
     native-CSS-nesting inner block must resolve against THAT block, not its
-    (larger) enclosing rule."""
-    best: RuleBlock | None = None
-    for block in rule_blocks:
+    (larger) enclosing rule.
+
+    `sorted_blocks` must already be sorted ascending by `.start`. css_rule_blocks's
+    blocks form a laminar family (properly nested or disjoint, never partially
+    overlapping), so a nested block always starts strictly later than its
+    enclosing block — meaning that among the blocks starting at-or-before
+    `offset`, scanning backward from the largest start, the FIRST one that
+    actually contains `offset` is necessarily the innermost one.
+    """
+    index = bisect.bisect_right(sorted_blocks, offset, key=lambda block: block.start) - 1
+    while index >= 0:
+        block = sorted_blocks[index]
         if block.start <= offset < block.end:
-            if best is None or (block.end - block.start) < (best.end - best.start):
-                best = block
-    return best
+            return block
+        index -= 1
+    return None
 
 
-def _group_targets(node_indices: tuple[int, ...], dom: dom_analysis.Dom) -> tuple[Target, ...]:
-    """Collapse matched nodes sharing the same (chain, complete) into one
-    Target, keeping the first node's describe() and origin, counting the rest."""
-    order: list[tuple[tuple[str, ...], bool]] = []
-    by_key: dict[tuple[tuple[str, ...], bool], dict] = {}
+def _group_targets(node_indices: tuple[int, ...], maybe_nodes: frozenset[int], dom: dom_analysis.Dom) -> tuple[Target, ...]:
+    """Collapse matched nodes sharing the same (chain, complete, maybe) into
+    one Target, keeping the first node's describe() and origin, counting the rest."""
+    order: list[tuple[tuple[str, ...], bool, bool]] = []
+    by_key: dict[tuple[tuple[str, ...], bool, bool], dict] = {}
     for node_index in node_indices:
         chain, complete = dom.chain(node_index)
-        group_key = (chain, complete)
+        group_key = (chain, complete, node_index in maybe_nodes)
         if group_key not in by_key:
             by_key[group_key] = {"element": dom.describe(node_index), "origin": dom.nodes[node_index].origin, "count": 0}
             order.append(group_key)
         by_key[group_key]["count"] += 1
     return tuple(
-        Target(element=by_key[key]["element"], origin=by_key[key]["origin"], chain=key[0], complete=key[1], count=by_key[key]["count"])
+        Target(
+            element=by_key[key]["element"], origin=by_key[key]["origin"], chain=key[0], complete=key[1],
+            count=by_key[key]["count"], maybe=key[2],
+        )
         for key in order
     )
 
@@ -84,6 +99,7 @@ def _analyze_rule(
     call: VarCall, block: RuleBlock, dom: dom_analysis.Dom,
     selector_cache: dict[str, tuple[selectors_analysis.Complex, ...] | None],
     match_cache: dict[str, selectors_analysis.MatchResult],
+    indexes: selectors_analysis.Indexes,
 ) -> VarScope:
     if block.prelude is None:
         return VarScope(call.name, call.fallback, call.line, call.start, "rule", None, "unsupported", ())
@@ -96,13 +112,13 @@ def _analyze_rule(
         return VarScope(call.name, call.fallback, call.line, call.start, "rule", prelude, "unsupported", ())
 
     if prelude not in match_cache:
-        match_cache[prelude] = selectors_analysis.match(selectors, dom)
+        match_cache[prelude] = selectors_analysis.match(selectors, dom, indexes)
     result = match_cache[prelude]
     if not result.nodes:
         return VarScope(call.name, call.fallback, call.line, call.start, "rule", prelude, "no-match", ())
 
-    targets = _group_targets(result.nodes, dom)
-    match_kind = "approximate" if result.approximate else "matched"
+    targets = _group_targets(result.nodes, result.maybe, dom)
+    match_kind = "approximate" if result.maybe else "matched"
     return VarScope(call.name, call.fallback, call.line, call.start, "rule", prelude, match_kind, targets)
 
 
@@ -129,27 +145,61 @@ def _collect_file_keys(dom: dom_analysis.Dom) -> tuple[str, ...]:
     return tuple(keys)
 
 
-def analyze(text: str) -> ScopeReport:
-    """For every var() use in `text`, work out its governing data-drift
-    element(s). Rule uses: match the rule's own selector against the file's
-    DOM. Inline (style="") uses: the element that attribute belongs to.
+def _degraded_report(text: str) -> ScopeReport:
+    """Last-resort fallback when the normal analysis pipeline below raises on
+    some malformed/edge-case input (e.g. a stdlib HTMLParser AssertionError
+    on '<![foo[ ]]>' inside dom.parse_dom). Every var() use degrades to
+    "unsupported" with no targets, so lint falls back to its placeholder
+    messaging instead of a caller seeing a crash. If even finding the var()
+    uses themselves fails, degrade all the way to an empty report.
     """
-    assert isinstance(text, str), f"text must be str: {type(text)!r}"
+    try:
+        sorted_blocks = sorted(css_rule_blocks(text), key=lambda block: block.start)
+        calls = find_var_calls(text)
+    except Exception:
+        return ScopeReport(uses=(), keys=())
 
+    uses = []
+    for call in calls:
+        block = _innermost_block(sorted_blocks, call.start)
+        context, selector = ("rule", block.prelude) if block is not None else ("inline", None)
+        uses.append(VarScope(call.name, call.fallback, call.line, call.start, context, selector, "unsupported", ()))
+    return ScopeReport(uses=tuple(uses), keys=())
+
+
+def _analyze_impl(text: str) -> ScopeReport:
     dom = dom_analysis.parse_dom(text)
-    rule_blocks = css_rule_blocks(text)
+    sorted_blocks = sorted(css_rule_blocks(text), key=lambda block: block.start)
+    indexes = selectors_analysis.build_indexes(dom)
     selector_cache: dict[str, tuple[selectors_analysis.Complex, ...] | None] = {}
     match_cache: dict[str, selectors_analysis.MatchResult] = {}
 
     uses = []
     for call in find_var_calls(text):
-        block = _innermost_block(rule_blocks, call.start)
+        block = _innermost_block(sorted_blocks, call.start)
         if block is not None:
-            uses.append(_analyze_rule(call, block, dom, selector_cache, match_cache))
+            uses.append(_analyze_rule(call, block, dom, selector_cache, match_cache, indexes))
         else:
             uses.append(_analyze_inline(call, dom.node_for_style_offset(call.start), dom))
 
     return ScopeReport(uses=tuple(uses), keys=_collect_file_keys(dom))
+
+
+def analyze(text: str) -> ScopeReport:
+    """For every var() use in `text`, work out its governing data-drift
+    element(s). Rule uses: match the rule's own selector against the file's
+    DOM. Inline (style="") uses: the element that attribute belongs to.
+
+    Never raises: a failure anywhere in the pipeline (most notably dom.py's
+    HTMLParser-based parse_dom, which can hit stdlib bugs on pathological
+    markup) degrades to _degraded_report rather than propagating a crash up
+    through lint/cmd_elements to the CLI.
+    """
+    assert isinstance(text, str), f"text must be str: {type(text)!r}"
+    try:
+        return _analyze_impl(text)
+    except Exception:
+        return _degraded_report(text)
 
 
 def governing_keys(targets: Iterable[Target]) -> tuple[str, ...]:
@@ -179,12 +229,22 @@ def resolve(target: Target, bare_name: str, params: ParamsByKey) -> Resolution |
 def use_status(use: VarScope, params: ParamsByKey) -> str:
     """"resolved" | "unresolved" | "partial" | "unknown" for one var() use,
     across all of its (possibly several, if the selector matched more than
-    one governing chain) targets."""
+    one governing chain) targets.
+
+    A target.maybe=True target (unverified: crossed UNKNOWN_PARENT ancestry,
+    or only matched via a selector loosened to drop a JS-only class) is a
+    superset guess, not a confirmed match — it can never by itself make a
+    use "resolved" or "unresolved"; the best such a use can report is
+    "partial" (something resolved somewhere) or "unknown" (nothing did).
+    """
     if not use.targets:
         return "unknown"
 
     bare_name = use.name[2:]
     resolutions = [resolve(target, bare_name, params) is not None for target in use.targets]
+
+    if any(target.maybe for target in use.targets):
+        return "partial" if any(resolutions) else "unknown"
 
     if all(resolutions):
         return "resolved"

@@ -135,7 +135,7 @@ drift elements usage --key button/primary
 drift elements resolve --file f.html                # governing data-drift key + resolved value for every var() in the file
 ```
 
-**Approving is deliberate.** `set` changes the live value; it does not become a "preferred default" until `approve`. Preferred values resolve element → role → global — `elements show` flags when an element's current value has drifted from its resolved preference.
+**Approving is deliberate.** `set` changes the live value; it does not become a "preferred default" until `approve`. Preferred values resolve element → role → global — `elements show` flags when an element's current value has drifted from its resolved preference. Undo with `elements unset` (live value) / `elements unapprove` (preferred default) — never raw SQL.
 
 **Per-instance override → fork, don't hardcode.** An inline `style="--radius:0"` beats the CSS attribute selector and works, but `drift lint` flags it as a divergence and suggests forking a new identity instead — that keeps the override discoverable and reusable instead of a silent one-off.
 
@@ -201,7 +201,7 @@ Then take a screenshot and read it:
 
 ```bash
 drift screenshot --type screen --id N
-drift screenshot --variant-id N          # capture a specific variant directly, no select/reselect dance
+drift screenshot --variant-id N          # capture a specific variant directly (--type only if N exists in 2+ types)
 ```
 
 Read the screenshot with the `Read` tool. Never report an iteration as done without seeing the actual output.
@@ -363,10 +363,15 @@ drift elements list
 drift elements show --key role/variant
 drift elements add --role R --variant V
 drift elements set --key role/variant --param P --value V
+drift elements unset --key role/variant --param P
 drift elements approve --key role/variant [--param P] [--scope element|role|global]
+drift elements unapprove --param P --scope element|role|global [--key role/variant]
+# --scope role also accepts a bare role for --key (e.g. --key button), not just role/variant
 drift elements fork --from role/variant --variant V --reason "..."
 drift elements usage --key role/variant
 drift elements resolve --file f.html [--line N] [--var x] [--unresolved]
+# --var takes the bare name ("radius"); for the dashed form use --var=--radius
+# (argparse treats a bare "--radius" after --var as another flag, not its value)
 drift elements delete --id N
 
 # Quality gates
@@ -396,9 +401,11 @@ drift add-variant --type screen|component|flow --id N --file "file.html" [--labe
 drift add-variant --type screen|component|flow --id N --from-variant-id N [--label "..."]   # copy an existing variant's file
 # Note: --file accepts absolute paths — drift copies the file into .drift/design/ automatically
 drift screenshot --type screen|component|flow --id N [--width 1280] [--height 800]
-drift screenshot --variant-id N                                                      # capture a specific variant directly
+drift screenshot --variant-id N                                                      # capture a specific variant directly (--type only if N exists in 2+ types)
 drift screenshot --type screen --id N --class ".selector:classname"                  # add class before capture (repeatable)
 drift screenshot --type screen --id N --js "document.querySelector(...).classList.add('expanded')"
+drift screenshot --route elements                  # capture a dashboard page (server must be running)
+drift screenshot --route "#/element?key=button/primary"
 drift sync-system
 drift serve [--port N]
 drift serve --stop
@@ -451,6 +458,19 @@ drift screenshot --type screen --id 1 \
 ```
 
 Both flags can be combined. The HTML file is never touched — classes and JS are injected server-side at capture time only.
+
+### Capturing a dashboard route
+
+`--route` captures a dashboard page instead of a design file — the elements list, an element detail page, anything behind a `#/...` hash route:
+
+```bash
+drift screenshot --route elements                  # capture a dashboard page (server must be running)
+drift screenshot --route "#/element?key=button/primary"
+```
+
+Dashboard captures load `/?capture=1#/<route>`: the `capture` flag turns off the dashboard's SSE live-reload connection. Headless Chrome's `--virtual-time-budget` pauses while any fetch is pending, and SSE never finishes, so without the flag Chrome writes no file and is killed at the timeout. Plain `--screenshot` without the budget fires at the load event, before the view's API fetch lands, so you get an empty page. Design-file captures don't open SSE and aren't affected.
+
+`--route` is project-scoped: the running server remembers which project directory it's serving, and `--route` refuses to run against a server started for a different project (clear error naming both projects), rather than silently capturing someone else's dashboard. `--element`/`--js`/`--class` and `drift compare` get the same check, since they also depend on the live server. Plain `drift screenshot` (no `--route`/`--element`/`--js`/`--class`) is more lenient: a server running for a different project is treated the same as no server at all — it falls back to the `file://` capture path (with the usual "drift params unresolved" warning) instead of erroring, since that path never needed the server's project to match in the first place. A server started before this check existed has no recorded project; `--route`/`--element`/`--js`/`--class`/`compare` ask you to `drift serve --restart` it, and plain `drift screenshot` falls back to `file://` the same as a mismatch.
 
 ---
 

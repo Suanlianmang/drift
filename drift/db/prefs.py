@@ -53,6 +53,79 @@ def upsert_pref(scope: str, scope_key: str, param: str, value: str, db_path=None
     return row_to_dict(row)
 
 
+def scope_key_for(scope: str, element_key: str | None) -> str:
+    """Resolve the scope_key a pref row is stored/looked-up under.
+
+    scope='element' -> element_key itself (a full "role/variant"; both
+    parts required — this IS the identity being scoped to). scope='role'
+    -> the role: either the role part of a "role/variant" element_key, or
+    element_key itself when it's already a bare role ("button", not
+    "button/primary") — `elements unapprove --scope role --key button`
+    is a legitimate, more direct way to say the same thing a caller would
+    otherwise spell as "button/<any variant>". scope='global' -> the
+    fixed GLOBAL_SCOPE_KEY, regardless of element_key.
+
+    Always returns the stripped form (never raw, possibly-padded input) —
+    approve_element compares this against element["key"]/element["role"]
+    from the DB, and that comparison is only meaningful against a
+    normalized value.
+
+    ValueError (not assert) for a missing/malformed element_key — this is
+    reachable from CLI input (`elements unapprove --scope role` with no
+    --key), not just programmer error.
+    """
+    _assert_scope(scope)
+    if scope == "global":
+        return GLOBAL_SCOPE_KEY
+
+    if not element_key or not element_key.strip():
+        raise ValueError(f"element_key must not be empty for scope={scope!r}: {element_key!r}")
+    key = element_key.strip()
+
+    if scope == "element":
+        if "/" not in key:
+            raise ValueError(f"element_key must be 'role/variant' for scope='element': {element_key!r}")
+        role, _, variant = key.partition("/")
+        if not role.strip() or not variant.strip():
+            raise ValueError(f"element_key must be 'role/variant' for scope='element': {element_key!r}")
+        return key
+
+    assert scope == "role", f"unexpected scope after _assert_scope: {scope!r}"
+    role = key.partition("/")[0].strip() if "/" in key else key
+    if not role:
+        raise ValueError(f"role must not be empty for scope='role': {element_key!r}")
+    return role
+
+
+def delete_pref(scope: str, scope_key: str, param: str, db_path=None) -> dict | None:
+    """Remove the exact (scope, scope_key, param) preferred-value row.
+
+    Returns the removed row, or None if no such pref exists. The row's
+    approve_count disappears with it — re-approving starts the count over.
+    """
+    _assert_scope(scope)
+    assert scope_key and scope_key.strip(), "scope_key must not be empty"
+    assert param and param.strip(), "param must not be empty"
+
+    conn = get_db(db_path)
+    row = conn.execute(
+        "SELECT * FROM param_prefs WHERE scope = ? AND scope_key = ? AND param = ?",
+        (scope, scope_key, param),
+    ).fetchone()
+    if row is None:
+        conn.close()
+        return None
+
+    removed = row_to_dict(row)
+    conn.execute(
+        "DELETE FROM param_prefs WHERE scope = ? AND scope_key = ? AND param = ?",
+        (scope, scope_key, param),
+    )
+    conn.commit()
+    conn.close()
+    return removed
+
+
 def approve_element(element_key: str, param: str | None = None, scope: str = "element", db_path=None) -> list[dict]:
     """Promote an element's current param value(s) into param_prefs.
 
@@ -69,11 +142,19 @@ def approve_element(element_key: str, param: str | None = None, scope: str = "el
     names = [param] if param is not None else list(element["params"].keys())
     assert names, f"Element {element_key!r} has no params to approve"
 
-    scope_key = {
-        "element": element_key,
-        "role": element["role"],
-        "global": GLOBAL_SCOPE_KEY,
-    }[scope]
+    scope_key = scope_key_for(scope, element_key)
+    # Paired assertion: scope_key_for derives scope_key from the caller's
+    # raw element_key string; element["key"]/element["role"] came from the
+    # DB row independently (via get_element_by_key above) — both paths
+    # must agree. Comparing against element_key itself here would be
+    # tautological (scope_key_for's element-scope branch returns nothing
+    # but a stripped element_key), so this compares against the DB's own
+    # canonical values instead, which can actually disagree if they ever
+    # diverge.
+    if scope == "role":
+        assert scope_key == element["role"], f"scope_key {scope_key!r} != element role {element['role']!r}"
+    elif scope == "element":
+        assert scope_key == element["key"], f"scope_key {scope_key!r} != element key {element['key']!r}"
 
     results = []
     for name in names:

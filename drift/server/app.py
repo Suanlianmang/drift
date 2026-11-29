@@ -315,16 +315,23 @@ class DriftHandler(BaseHTTPRequestHandler):
 
 
 def _write_server_info(port: int, js_nonce: str) -> None:
-    """Write pid + bound port + js_nonce next to each other.
+    """Write pid + bound port + js_nonce + project root next to each other.
 
     cli/cmd_top.py's _running_server_info() reads this back — the CLI
     process's own environment (DRIFT_PORT) has no relation to what port a
     separately-started server actually bound, so this file is the only
-    source of truth for "what port/nonce does the live server use".
+    source of truth for "what port/nonce/project does the live server use".
+
+    "root" is the resolved project directory this server is serving
+    (paths.DRIFT_DIR's parent, under whatever cwd paths.configure() was
+    called with) — cmd_top.py's _server_project_status compares it
+    against the CLI's own current project so a command run from a
+    different project can't silently act on this one (or vice versa).
     """
     paths.SERVER_INFO_FILE.parent.mkdir(parents=True, exist_ok=True)
     paths.PID_FILE.write_text(str(os.getpid()))
-    paths.SERVER_INFO_FILE.write_text(json.dumps({"pid": os.getpid(), "port": port, "js_nonce": js_nonce}))
+    root = str(paths.DRIFT_DIR.parent.resolve())
+    paths.SERVER_INFO_FILE.write_text(json.dumps({"pid": os.getpid(), "port": port, "js_nonce": js_nonce, "root": root}))
 
 
 def _remove_server_info() -> None:

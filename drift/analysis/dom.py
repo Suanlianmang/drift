@@ -10,6 +10,7 @@ degrading to "unknown ancestry" (UNKNOWN_PARENT) rather than guessing when
 markup is built dynamically in a <script> body.
 """
 
+import bisect
 import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -20,6 +21,29 @@ from drift.analysis.normalize import _RE_STYLE_ATTR_REGION
 UNKNOWN_PARENT = -1  # script-fragment root: a real parent exists but is unknowable statically
 
 _VOID_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"})
+
+_BLOCK_LEVEL_TAGS = frozenset({
+    "address", "article", "aside", "blockquote", "details", "div", "dl", "fieldset",
+    "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6",
+    "header", "hr", "main", "menu", "nav", "ol", "p", "pre", "section", "table", "ul",
+})
+
+# Minimal implicit-end-tag table for the markup parser: opening the key's
+# tag with one of these STILL open on the stack auto-closes it (per HTML5's
+# "optional end tag" rules) rather than nesting the new element inside it.
+_AUTO_CLOSE: dict[str, frozenset[str]] = {
+    "p": _BLOCK_LEVEL_TAGS,
+    "li": frozenset({"li"}),
+    "dt": frozenset({"dt", "dd"}),
+    "dd": frozenset({"dt", "dd"}),
+    "tr": frozenset({"tr"}),
+    "td": frozenset({"td", "th", "tr"}),
+    "th": frozenset({"td", "th", "tr"}),
+    "option": frozenset({"option", "optgroup"}),
+    "thead": frozenset({"thead", "tbody", "tfoot"}),
+    "tbody": frozenset({"thead", "tbody", "tfoot"}),
+    "tfoot": frozenset({"thead", "tbody", "tfoot"}),
+}
 
 
 def _pushes_onto_stack(tag: str, self_closing: bool) -> bool:
@@ -55,12 +79,21 @@ class Dom:
     nodes: tuple[Node, ...]
     script_keys: tuple[str, ...]           # all keys from <script> bodies via scan.find_script_drift_keys, deduped, source order
     known_classes: frozenset[str]          # union of classes over all nodes (markup + script)
+    style_spans: tuple[tuple[int, int, int], ...]  # (start, end, node_index), sorted by start — node_for_style_offset's index
+    markup_keys_uncertain: bool             # True iff some script_key isn't any node's drift_key (see module note below)
 
     def chain(self, i: int) -> tuple[tuple[str, ...], bool]:
         """Drift keys from node i up to the document root, nearest-first.
 
         complete=False iff the walk hit UNKNOWN_PARENT before reaching the
-        real root (a script-built fragment whose outer ancestry is unknowable).
+        real root (a script-built fragment whose outer ancestry is unknowable)
+        — OR markup_keys_uncertain is set: a script_key exists that no node
+        (markup or script-fragment) carries as its drift_key, meaning some JS
+        call (setAttribute/dataset, not an HTML-string literal we can parse
+        into a node — e.g. `document.body.setAttribute('data-drift', ...)`)
+        tags an EXISTING markup node we have no way to identify. Any markup
+        chain that would otherwise look "complete" could silently be missing
+        that key, so it can never be vouched for as complete either.
         """
         assert 0 <= i < len(self.nodes), f"node index out of range: {i!r}"
         keys: list[str] = []
@@ -74,8 +107,9 @@ class Dom:
             if node.drift_key is not None:
                 keys.append(node.drift_key)
             index = node.parent
-        complete = index is None
-        assert complete or index == UNKNOWN_PARENT, "Dom.chain must stop only at document top or UNKNOWN_PARENT"
+        reached_real_root = index is None
+        assert reached_real_root or index == UNKNOWN_PARENT, "Dom.chain must stop only at document top or UNKNOWN_PARENT"
+        complete = reached_real_root and not self.markup_keys_uncertain
         return tuple(keys), complete
 
     def describe(self, i: int) -> str:
@@ -90,24 +124,41 @@ class Dom:
         return "".join(parts)
 
     def node_for_style_offset(self, offset: int) -> int | None:
-        """Index of the markup node whose style="" attribute VALUE span contains offset, or None."""
+        """Index of the markup node whose style="" attribute VALUE span contains
+        offset, or None. style_spans is sorted by start and attribute value
+        spans never overlap, so the only candidate worth checking is the one
+        with the nearest start at or before offset."""
         assert offset >= 0, f"offset must not be negative: {offset!r}"
-        for i, node in enumerate(self.nodes):
-            if node.style_span is not None and node.style_span[0] <= offset < node.style_span[1]:
-                return i
-        return None
+        index = bisect.bisect_right(self.style_spans, offset, key=lambda span: span[0]) - 1
+        if index < 0:
+            return None
+        start, end, node_index = self.style_spans[index]
+        return node_index if start <= offset < end else None
 
 
 def _compute_drift_key(value: str | None) -> str | None:
-    """"role/variant" -> "role/variant" if both halves are non-empty and the raw
-    value carries no "${" (an unresolved template-literal interpolation)."""
+    """"role/variant" -> "role/variant" if both halves are non-empty, the raw
+    value carries no "${" (an unresolved template-literal interpolation), and
+    the raw value has no surrounding/internal whitespace to trim at all.
+
+    A selector like `[data-drift="role/variant"]` matches the RAW attribute
+    text — so a key computed by trimming whitespace that's actually present
+    in the markup (e.g. `data-drift=" c / d "`) would claim a key the
+    selector engine could never match against this element. Reject rather
+    than silently diverge. (scan.py's _occurrence() still strips whitespace
+    for its role/variant halves — those feed get_or_create_element, not a
+    literal attribute-selector match, so that's a different, intentional
+    rule; it's a documented divergence, not a bug shared with this function.)
+    """
     if not value or "/" not in value or "${" in value:
         return None
     role, _, variant = value.partition("/")
-    role, variant = role.strip(), variant.strip()
-    if not role or not variant:
+    role_stripped, variant_stripped = role.strip(), variant.strip()
+    if not role_stripped or not variant_stripped:
         return None
-    return f"{role}/{variant}"
+    if role != role_stripped or variant != variant_stripped:
+        return None
+    return f"{role_stripped}/{variant_stripped}"
 
 
 def _attr_map(attrs: list[tuple[str, str | None]]) -> dict[str, str]:
@@ -172,8 +223,23 @@ class _MarkupParser(HTMLParser):
         assert self.text[start:end] == starttag_text[region[0]:region[1]], "style_span offset math is wrong"
         return (start, end)
 
+    def _auto_close_open_elements(self, tag: str) -> None:
+        """Pop any still-open elements `tag`'s start implicitly closes (e.g.
+        a new <li> closes an open <li>; a new <tr> cascades through both an
+        open <td> and an open <tr>). Bounded by the stack's own depth."""
+        steps = 0
+        max_steps = len(self._stack) + 1
+        while self._stack:
+            steps += 1
+            assert steps <= max_steps, "auto-close loop exceeded stack depth — bug in _AUTO_CLOSE?"
+            open_tag = self.nodes[self._stack[-1]].tag
+            if tag not in _AUTO_CLOSE.get(open_tag, frozenset()):
+                break
+            del self._stack[-1:]
+
     def _add_node(self, tag: str, attrs: list[tuple[str, str | None]], self_closing: bool) -> None:
         tag = tag.lower()
+        self._auto_close_open_elements(tag)
         attr_map = _attr_map(attrs)
         parent = self._stack[-1] if self._stack else None
 
@@ -209,9 +275,12 @@ def _parse_script_attrs(attrs_text: str) -> dict[str, str]:
 
 def _parse_script_fragment(script_text: str, nodes: list[Node]) -> None:
     """Tag-tokenize one <script> body's (unescaped) text, appending script Nodes
-    to `nodes` in place. One running stack for the whole body — see the module
-    docstring's known limitation about unbalanced fragments mis-parenting a
-    later one within the same <script>.
+    to `nodes` in place. One running stack for the whole body: a known
+    limitation is that a prior fragment's unbalanced end tag can leave stale
+    entries on the stack, mis-parenting a LATER fragment built within the
+    SAME <script> body as a child of whatever got left open — accepted
+    rather than resetting the stack per fragment, since there's no reliable
+    boundary between fragments to reset on.
     """
     stack: list[int] = []
     for match in _RE_SCRIPT_TAG_TOKEN.finditer(script_text):
@@ -269,6 +338,22 @@ def parse_dom(text: str) -> Dom:
     for node in nodes:
         known_classes |= node.classes
 
-    dom = Dom(nodes=tuple(nodes), script_keys=tuple(script_keys), known_classes=frozenset(known_classes))
+    style_spans = tuple(sorted(
+        (node.style_span[0], node.style_span[1], i) for i, node in enumerate(nodes) if node.style_span is not None
+    ))
+
+    # A script_key with no matching node.drift_key anywhere came from a JS
+    # call we can't tie to a node (setAttribute/dataset on an element we
+    # didn't build from an HTML-string literal — e.g. an EXISTING markup
+    # node like document.body, or a createElement'd one tagged after the
+    # fact). See Dom.chain's docstring for why this makes every markup
+    # chain's completeness unprovable.
+    node_drift_keys = {node.drift_key for node in nodes if node.drift_key is not None}
+    markup_keys_uncertain = any(key not in node_drift_keys for key in script_keys)
+
+    dom = Dom(
+        nodes=tuple(nodes), script_keys=tuple(script_keys), known_classes=frozenset(known_classes),
+        style_spans=style_spans, markup_keys_uncertain=markup_keys_uncertain,
+    )
     assert isinstance(dom.nodes, tuple), "Dom.nodes must be a tuple"
     return dom

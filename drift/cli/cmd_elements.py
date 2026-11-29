@@ -38,10 +38,19 @@ def build_elements_subparser(sub) -> None:
     p_set.add_argument("--param", required=True)
     p_set.add_argument("--value", required=True)
 
+    p_unset = cmds.add_parser("unset", help="Remove a param's current value from an element")
+    p_unset.add_argument("--key", required=True)
+    p_unset.add_argument("--param", required=True)
+
     p_appr = cmds.add_parser("approve", help="Promote current value(s) into preferred defaults")
     p_appr.add_argument("--key", required=True)
     p_appr.add_argument("--param", default=None, help="Approve one param; omit to approve all current params")
     p_appr.add_argument("--scope", choices=["element", "role", "global"], default="element")
+
+    p_unappr = cmds.add_parser("unapprove", help="Remove a preferred default (undo approve). --key required for element/role scope")
+    p_unappr.add_argument("--param", required=True)
+    p_unappr.add_argument("--scope", choices=["element", "role", "global"], required=True)
+    p_unappr.add_argument("--key", default=None, help="Required for --scope element or --scope role")
 
     p_fork = cmds.add_parser("fork", help="Create a new identity forked from an existing one")
     p_fork.add_argument("--from", dest="from_key", required=True)
@@ -54,7 +63,8 @@ def build_elements_subparser(sub) -> None:
     p_resolve = cmds.add_parser("resolve", help="For each var() in a design file: governing data-drift key(s) and what it resolves to")
     p_resolve.add_argument("--file", required=True, help="File name in .drift/design/")
     p_resolve.add_argument("--line", type=int, default=None, help="Only var() uses on this line")
-    p_resolve.add_argument("--var", default=None, help='Only this param, e.g. "radius" or "--radius"')
+    p_resolve.add_argument("--var", default=None, help='Only this param, e.g. "radius" (for the dashed '
+                            'form use --var=--radius — argparse treats a bare "--radius" as another flag)')
     p_resolve.add_argument("--unresolved", action="store_true", help="Only uses whose status isn't fully resolved")
 
 
@@ -103,6 +113,9 @@ def dispatch_elements(args: argparse.Namespace) -> dict:
         text = f"{args.key}: {args.param} = {args.value}"
         return {"kind": "message", "text": text, "data": result}
 
+    if command == "unset":
+        return _cmd_unset(args)
+
     if command == "approve":
         try:
             result = prefs_db.approve_element(args.key, args.param, args.scope)
@@ -111,6 +124,9 @@ def dispatch_elements(args: argparse.Namespace) -> dict:
         param_desc = args.param or "all current params"
         text = f"Approved {param_desc} on {args.key} at scope={args.scope}"
         return {"kind": "message", "text": text, "data": result}
+
+    if command == "unapprove":
+        return _cmd_unapprove(args)
 
     if command == "fork":
         source = _get_by_key(args.from_key)
@@ -144,6 +160,68 @@ def dispatch_elements(args: argparse.Namespace) -> dict:
 
     text = f"Error: Unknown elements command: {command!r}"
     return {"kind": "error", "text": text, "data": {"error": text}}
+
+
+def _cmd_unset(args: argparse.Namespace) -> dict:
+    element = _get_by_key(args.key)
+    if element is None:
+        text = f"Error: element {args.key!r} not found."
+        return {"kind": "error", "text": text, "data": {"error": text}}
+
+    removed = elements_db.unset_param(element["id"], args.param)
+    if removed is None:
+        current = ", ".join(sorted(element["params"])) or "(none)"
+        text = f"Error: {args.key} has no param {args.param!r} (current: {current})."
+        return {"kind": "error", "text": text, "data": {"error": text}}
+
+    lines = [f"{args.key}: {args.param} unset (was {removed['value']})"]
+    notes = []
+    if removed["source"] == "scan":
+        note = (
+            f'came from an inline style="--{args.param}:…" in a design file '
+            "— the next scan re-adds it; remove it there."
+        )
+        lines.append(f"  note: {note}")
+        notes.append(note)
+
+    resolved = prefs_db.resolve_all(element["key"], element["role"])
+    pref = resolved.get(args.param)
+    if pref is not None:
+        value, scope = pref
+        key_part = f" --key {args.key}" if scope != "global" else ""
+        note = (
+            f"still resolves to {value} via {scope} pref — "
+            f"`drift elements unapprove --param {args.param} --scope {scope}{key_part}`"
+        )
+        lines.append(f"  note: {note}")
+        notes.append(note)
+
+    data = {"key": args.key, "param": args.param, "removed": removed, "notes": notes}
+    return {"kind": "lines", "lines": lines, "data": data}
+
+
+def _cmd_unapprove(args: argparse.Namespace) -> dict:
+    scope = args.scope
+    if scope != "global" and not args.key:
+        text = f"Error: --scope {scope} requires --key."
+        return {"kind": "error", "text": text, "data": {"error": text}}
+    if scope == "global" and args.key:
+        text = "Error: --scope global does not take --key."
+        return {"kind": "error", "text": text, "data": {"error": text}}
+
+    try:
+        scope_key = prefs_db.scope_key_for(scope, args.key)
+    except ValueError as exc:
+        return {"kind": "error", "text": f"Error: {exc}", "data": {"error": str(exc)}}
+
+    removed = prefs_db.delete_pref(scope, scope_key, args.param)
+    if removed is None:
+        suffix = f" on {scope_key}" if scope != "global" else ""
+        text = f"Error: no {scope} pref for {args.param!r}{suffix}."
+        return {"kind": "error", "text": text, "data": {"error": text}}
+
+    text = f"Unapproved {args.param} at scope={scope} ({scope_key}) (was {removed['value']})"
+    return {"kind": "message", "text": text, "data": removed}
 
 
 def _read_design_file(name: str) -> str | None:

@@ -9,6 +9,7 @@ and calls this module.
 import json
 import re
 
+from drift import paths
 from drift.db import elements as elements_db
 from drift.db import entities as entities_db
 from drift.db import variants as variants_db
@@ -31,27 +32,52 @@ _MEASUREMENTS_MAX = 256  # a long-lived server must not accumulate this unbounde
 # flag. drift elements set/approve/fork and the scanner all write params via
 # db/elements.py's set_param from CLI processes separate from any running
 # server — an in-process "dirty" flag never sees those writes, so the server
-# would keep serving a stale stylesheet forever. MAX(updated_at) across
-# elements/element_params/param_prefs is cheap to recompute per request and
-# reflects every writer, in-process or not.
-_elements_css_cache: dict[str, str] = {"stamp": "", "css": ""}
+# would keep serving a stale stylesheet forever.
+#
+# The stamp is a content fingerprint, not MAX(updated_at): a plain max-
+# timestamp missed a DELETE (elements unset/unapprove drop a row without
+# bumping any updated_at the MAX would see) and missed two writes landing in
+# the same wall-clock second (updated_at is second-precision). Counting rows
+# plus concatenating every row's own values catches both — its only failure
+# mode is an unnecessary cache miss (recomputing when nothing changed),
+# never a stale hit.
+#
+# Keyed by resolved db_path, not a single shared {"stamp","css"} pair: one
+# long-lived process (tests, or any future multi-project server) calling
+# generate_elements_css for more than one DB would otherwise have every DB
+# but the last one fight over the same cache slot, each invalidating the
+# other's entry on every call.
+_elements_css_cache: dict[str, dict[str, str]] = {}
+
+
+def _cache_key(db_path) -> str:
+    """Resolve db_path to the exact string db/__init__.get_db() would use
+    as its default, so a caller passing None and a caller passing the
+    literal default path share one cache entry instead of two."""
+    return str(db_path) if db_path is not None else str(paths.DB_PATH)
 
 
 def _elements_css_stamp(db_path=None) -> str:
-    """Return the latest updated_at across elements/element_params/param_prefs, or ''."""
+    """Return a content fingerprint of elements/element_params/param_prefs.
+
+    Empty DB still returns a non-empty string ("0:0||"), so
+    generate_elements_css's `stamp and stamp == cache["stamp"]` truthiness
+    check keeps working.
+    """
     from drift.db import get_db
 
     conn = get_db(db_path)
     row = conn.execute(
-        "SELECT MAX(stamp) AS stamp FROM ("
-        "  SELECT MAX(updated_at) AS stamp FROM elements "
-        "  UNION ALL "
-        "  SELECT MAX(updated_at) AS stamp FROM element_params "
-        "  UNION ALL "
-        "  SELECT MAX(updated_at) AS stamp FROM param_prefs"
-        ")"
+        "SELECT "
+        "  (SELECT COUNT(*) || ':' || IFNULL(MAX(id), 0) FROM elements) || '|' || "
+        "  IFNULL((SELECT group_concat(x, ',') FROM "
+        "    (SELECT id || '=' || name || '=' || value AS x FROM element_params ORDER BY id)), '') || '|' || "
+        "  IFNULL((SELECT group_concat(x, ',') FROM "
+        "    (SELECT id || '=' || value AS x FROM param_prefs ORDER BY id)), '') "
+        "AS stamp"
     ).fetchone()
     conn.close()
+    assert row is not None, "stamp query must always return one row"
     return row["stamp"] or ""
 
 
@@ -401,9 +427,10 @@ def generate_elements_css(db_path=None, use_cache: bool = True) -> str:
     propagates to every element that hasn't explicitly overridden it, with
     no per-element edit required.
     """
+    cache = _elements_css_cache.setdefault(_cache_key(db_path), {"stamp": "", "css": ""})
     stamp = _elements_css_stamp(db_path)
-    if use_cache and stamp and stamp == _elements_css_cache["stamp"]:
-        return _elements_css_cache["css"]
+    if use_cache and stamp and stamp == cache["stamp"]:
+        return cache["css"]
 
     blocks = []
     for element in elements_db.list_elements(db_path):
@@ -417,6 +444,6 @@ def generate_elements_css(db_path=None, use_cache: bool = True) -> str:
 
     css = "\n\n".join(blocks) + ("\n" if blocks else "")
     if use_cache:
-        _elements_css_cache["stamp"] = stamp
-        _elements_css_cache["css"] = css
+        cache["stamp"] = stamp
+        cache["css"] = css
     return css

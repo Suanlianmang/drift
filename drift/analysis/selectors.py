@@ -23,6 +23,11 @@ _RE_COMPOUND_START = re.compile(r"[a-zA-Z*]")
 _BANNED_PSEUDOS = (":not(", ":has(", ":is(", ":where(", ":host", ":slotted(", ":global(")
 _COMBINATOR_STOP_CHARS = " \t\n\r>"
 
+# Elements a real browser never renders as a styleable box — `*` / `body *`
+# matching one of these is noise, not a real governing target, regardless of
+# what compound (even an explicit tag name) the selector asked for.
+_NON_RENDERED_TAGS = frozenset({"head", "meta", "style", "script", "title", "link", "base", "noscript", "template"})
+
 
 class Compound(NamedTuple):
     tag: str | None                                # None = any (also "*")
@@ -38,8 +43,17 @@ class Complex(NamedTuple):
 
 
 class MatchResult(NamedTuple):
-    nodes: tuple[int, ...]
-    approximate: bool                              # True = only "maybe" matches (ancestry crossed UNKNOWN_PARENT)
+    nodes: tuple[int, ...]                         # every matched node, definite AND maybe, sorted
+    maybe: frozenset[int]                          # subset of `nodes` whose match is unverified —
+                                                    # ancestry crossed UNKNOWN_PARENT, or the selector was
+                                                    # loosened to drop a JS-only class. A node found as a
+                                                    # definite match via ANY branch is never in this set,
+                                                    # even if some other branch only reached it as maybe.
+
+    @property
+    def approximate(self) -> bool:
+        """True iff at least one matched node is unverified (see `maybe`)."""
+        return bool(self.maybe)
 
 
 def _find_paren_close(text: str, open_index: int) -> int | None:
@@ -238,22 +252,32 @@ def _strip_dynamic_classes(compound: Compound, known_classes: frozenset[str]) ->
     return compound if kept_classes == compound.classes else compound._replace(classes=kept_classes)
 
 
-def _loosen_for_dynamic_classes(complex_selector: Complex, known_classes: frozenset[str]) -> Complex | None:
+def _loosen_for_dynamic_classes(complex_selector: Complex, known_classes: frozenset[str]) -> tuple[Complex | None, bool]:
     """Apply _strip_dynamic_classes across a whole selector. The subject
     (rightmost compound) becoming empty means the whole selector matches
-    nothing (None). An ancestor compound becoming empty is dropped along
-    with its combinator — collapsing that link to whichever neighbors
+    nothing (None, False). An ancestor compound becoming empty is dropped
+    along with its combinator — collapsing that link to whichever neighbors
     survive, connected by the loosest (descendant) combinator. Superset
     matching (finding more than the "real" browser would) is acceptable;
     under-matching (missing a real target) is not.
+
+    Returns (loosened_complex_or_None, was_loosened) — was_loosened is True
+    iff ANY compound actually lost a class (dropped entirely, or narrowed).
+    A match found through a loosened selector is a SUPERSET guess, not a
+    verified one — callers must treat it the same as crossing UNKNOWN_PARENT
+    ancestry (maybe, never a definite match).
     """
     subject = _strip_dynamic_classes(complex_selector.compounds[-1], known_classes)
     if subject is None:
-        return None
+        return None, False
 
     kept: list[Compound | None] = [
         _strip_dynamic_classes(c, known_classes) for c in complex_selector.compounds[:-1]
     ] + [subject]
+    was_loosened = any(
+        stripped is None or stripped.classes != original.classes
+        for original, stripped in zip(complex_selector.compounds, kept)
+    )
 
     compounds: list[Compound] = []
     combinators: list[str] = []
@@ -268,10 +292,18 @@ def _loosen_for_dynamic_classes(complex_selector: Complex, known_classes: frozen
         loosen_next_link = False
 
     assert compounds, "subject compound must always survive _loosen_for_dynamic_classes"
-    return Complex(compounds=tuple(compounds), combinators=tuple(combinators))
+    return Complex(compounds=tuple(compounds), combinators=tuple(combinators)), was_loosened
 
 
-def _build_indexes(dom: Dom) -> tuple[dict[str, list[int]], dict[str, list[int]], dict[str, list[int]]]:
+Indexes = tuple[dict[str, list[int]], dict[str, list[int]], dict[str, list[int]]]
+
+
+def build_indexes(dom: Dom) -> Indexes:
+    """(by_tag, by_class, by_id) node-index lookups for `dom`. Building this
+    is O(N) — callers matching several selectors against the SAME Dom (e.g.
+    var_scope.analyze, one call per distinct rule prelude in a file) should
+    build it once and pass it to every match() call rather than letting each
+    call rebuild it from scratch."""
     by_tag: dict[str, list[int]] = {}
     by_class: dict[str, list[int]] = {}
     by_id: dict[str, list[int]] = {}
@@ -299,6 +331,8 @@ def _subject_candidates(
 
 def _compound_matches(node_index: int, compound: Compound, dom: Dom) -> bool:
     node = dom.nodes[node_index]
+    if node.tag in _NON_RENDERED_TAGS:
+        return False
     if compound.root and not (node.tag == "html" and node.origin == "markup"):
         return False
     if compound.tag is not None and node.tag != compound.tag:
@@ -346,56 +380,101 @@ def _ancestor_candidates(
     return tuple(candidates), current == UNKNOWN_PARENT
 
 
+def _new_search_frame(
+    anchor: int, position: int, compounds: tuple[Compound, ...], combinators: tuple[str, ...], dom: Dom,
+) -> list:
+    """One memoized-search stack frame for `search(anchor, position)`: can an
+    ancestor of `anchor` satisfy compounds[position], compounds[position-1],
+    ..., compounds[0]? candidates/is_maybe are fixed at creation time (they
+    depend only on anchor+position); next_index and saw_maybe advance as the
+    frame's candidates are tried."""
+    candidates, is_maybe = _ancestor_candidates(anchor, position, compounds, combinators, dom)
+    return [anchor, position, candidates, 0, is_maybe]  # [anchor, position, candidates, next_index, saw_maybe]
+
+
 def _match_from_subject(node_index: int, compounds: tuple[Compound, ...], combinators: tuple[str, ...], dom: Dom):
     """True / False / "maybe" for whether node_index (already known to match
     the subject compound) satisfies the rest of the ancestry chain.
 
-    Iterative backtracking (no recursion): a stack of "try these candidate
-    ancestors for this compound position" frames, mirroring what a recursive
-    descendant-combinator search would do, one candidate at a time.
+    Iterative, memoized backtracking (no recursion): search(anchor, position)
+    — "does some ancestor of `anchor` satisfy compounds[position..0]" — is a
+    pure function of (anchor, position), so each pair is ever computed once.
+    Without this, a selector like "nav div div div div span" over deeply
+    nested markup revisits the same (anchor, position) pair exponentially
+    many times (one path per combination of ancestor choices at each level);
+    with it, work is bounded by the number of distinct (anchor, position)
+    pairs actually reachable, each doing O(nodes) of ancestor-walk work.
     """
     if len(compounds) == 1:
         return True
 
-    saw_unknown = False
-    candidates, is_maybe = _ancestor_candidates(node_index, len(compounds) - 2, compounds, combinators, dom)
-    saw_unknown = saw_unknown or is_maybe
-    stack = [[len(compounds) - 2, candidates, 0]]  # [position, candidates, next_candidate_index]
-    max_frames = (len(dom.nodes) + 1) * len(compounds) + 4
+    memo: dict[tuple[int, int], bool | str] = {}
+    stack = [_new_search_frame(node_index, len(compounds) - 2, compounds, combinators, dom)]
+    max_steps = (len(dom.nodes) + 2) * (len(dom.nodes) + 2) * (len(compounds) + 2) + 16
     steps = 0
 
     while stack:
         steps += 1
-        assert steps <= max_frames, "selector backtracking exceeded bound — cycle in ancestry?"
-        position, candidates, next_index = stack[-1]
+        assert steps <= max_steps, "selector backtracking exceeded bound — cycle in ancestry?"
+        frame = stack[-1]
+        anchor, position, candidates, next_index, saw_maybe = frame
+
         if next_index >= len(candidates):
+            result = "maybe" if saw_maybe else False
+            memo[(anchor, position)] = result
             stack.pop()
+            if not stack:
+                return result
+            parent_frame = stack[-1]
+            if result == "maybe":
+                parent_frame[4] = True
             continue
-        stack[-1][2] += 1
+
+        frame[3] += 1  # advance next_index for this frame
         candidate = candidates[next_index]
         if position == 0:
-            return True
-        next_candidates, is_maybe = _ancestor_candidates(candidate, position - 1, compounds, combinators, dom)
-        saw_unknown = saw_unknown or is_maybe
-        stack.append([position - 1, next_candidates, 0])
+            return True  # existence of a match at the chain's root is enough
 
-    return "maybe" if saw_unknown else False
+        key = (candidate, position - 1)
+        cached = memo.get(key)
+        if cached is None:
+            stack.append(_new_search_frame(candidate, position - 1, compounds, combinators, dom))
+            continue
+        assert cached is not True, "search(anchor, position) is only ever memoized as False or 'maybe'"
+        if cached == "maybe":
+            frame[4] = True
+        # cached is False: this candidate's ancestry doesn't satisfy the
+        # remaining chain either — move on to the frame's next candidate.
+
+    assert False, "unreachable: the initial frame always ends by popping (and returning) above"
 
 
-def match(selectors: tuple[Complex, ...], dom: Dom) -> MatchResult:
+def match(selectors: tuple[Complex, ...], dom: Dom, indexes: Indexes | None = None) -> MatchResult:
+    """Every node any branch of `selectors` matches against `dom`.
+
+    `indexes` is build_indexes(dom) — pass it when matching several selector
+    lists against the same Dom (var_scope.analyze does, one call per
+    distinct rule prelude) so each call doesn't rebuild it from scratch;
+    left as None, match() builds its own (still correct, just slower across
+    repeated calls).
+
+    A node is "maybe" (unverified) if EVERY branch that reached it either
+    crossed UNKNOWN_PARENT ancestry or only matched via a selector loosened
+    to drop a JS-only class (a superset guess, not a verified match) — a
+    definite match from any branch always wins for that node, even if
+    another branch only reached it as maybe.
+    """
     assert isinstance(selectors, tuple), f"selectors must be a tuple: {type(selectors)!r}"
     assert isinstance(dom, Dom), f"dom must be a Dom: {type(dom)!r}"
 
-    by_tag, by_class, by_id = _build_indexes(dom)
+    by_tag, by_class, by_id = indexes if indexes is not None else build_indexes(dom)
     all_nodes = tuple(range(len(dom.nodes)))
 
-    definite: list[int] = []
-    approximate: list[int] = []
-    seen_definite: set[int] = set()
-    seen_approximate: set[int] = set()
+    definite: set[int] = set()
+    maybe: set[int] = set()
 
     for complex_selector in selectors:
-        loosened = _loosen_for_dynamic_classes(complex_selector, dom.known_classes)
+        loosened, was_loosened = _loosen_for_dynamic_classes(complex_selector, dom.known_classes)
         if loosened is None:
             continue
         subject = loosened.compounds[-1]
@@ -403,13 +482,10 @@ def match(selectors: tuple[Complex, ...], dom: Dom) -> MatchResult:
             if not _compound_matches(node_index, subject, dom):
                 continue
             outcome = _match_from_subject(node_index, loosened.compounds, loosened.combinators, dom)
-            if outcome is True and node_index not in seen_definite:
-                seen_definite.add(node_index)
-                definite.append(node_index)
-            elif outcome == "maybe" and node_index not in seen_approximate:
-                seen_approximate.add(node_index)
-                approximate.append(node_index)
+            if outcome is True and not was_loosened:
+                definite.add(node_index)
+            elif outcome is True or outcome == "maybe":
+                maybe.add(node_index)
 
-    if definite:
-        return MatchResult(nodes=tuple(sorted(definite)), approximate=False)
-    return MatchResult(nodes=tuple(sorted(approximate)), approximate=bool(approximate))
+    maybe -= definite
+    return MatchResult(nodes=tuple(sorted(definite | maybe)), maybe=frozenset(maybe))

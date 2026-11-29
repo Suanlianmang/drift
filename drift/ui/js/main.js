@@ -78,4 +78,7 @@ async function renderRoute(name, view, params) {
 router = createRouter({ ...VIEWS, default: "elements" }, renderRoute);
 store.subscribe(() => router.render());
 router.render();
-connectSSE(() => router.render());
+// ?capture=1 (drift screenshot --route): skip SSE. An open EventSource
+// counts as a pending fetch to headless Chrome's virtual clock, which never
+// elapses --virtual-time-budget, so a route capture would never finish.
+if (!new URLSearchParams(location.search).has("capture")) connectSSE(() => router.render());
