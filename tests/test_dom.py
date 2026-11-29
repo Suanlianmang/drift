@@ -78,17 +78,38 @@ class StrayAndUnclosedTagTests(unittest.TestCase):
         div, span = dom.nodes
         self.assertEqual(span.parent, 0)
 
-    def test_unclosed_p_keeps_a_later_p_nested_under_it(self):
-        # HTMLParser does not implement HTML5's implicit-close-on-<p> rule,
-        # so a second <p> opens AS A CHILD of the first, unclosed one.
+    def test_unclosed_p_is_implicitly_closed_by_a_later_p(self):
+        # HTMLParser itself has no optional-end-tag rules; dom.py's
+        # _AUTO_CLOSE table applies HTML5's: a new <p> closes an open <p>,
+        # so the two are SIBLINGS (what a browser builds), not nested.
         dom = parse_dom('<p data-drift="a/b">one<p data-drift="c/d">two</p>tail')
         self.assertEqual(len(dom.nodes), 2)
-        outer, inner = dom.nodes
-        self.assertEqual(inner.parent, 0)
-        # The single </p> present in the markup closes only the nearest (inner) p.
-        chain_inner, complete_inner = dom.chain(1)
-        self.assertEqual(chain_inner, ("c/d", "a/b"))
-        self.assertTrue(complete_inner)
+        first, second = dom.nodes
+        self.assertIsNone(first.parent)
+        self.assertIsNone(second.parent)
+        chain_second, complete_second = dom.chain(1)
+        self.assertEqual(chain_second, ("c/d",))
+        self.assertTrue(complete_second)
+
+    def test_unclosed_p_is_implicitly_closed_by_a_block_element(self):
+        dom = parse_dom('<p id="a">x<div id="b">y</div>')
+        p, div = dom.nodes
+        self.assertIsNone(div.parent)
+
+    def test_unclosed_li_is_implicitly_closed_by_the_next_li(self):
+        dom = parse_dom('<ul id="u"><li id="a">a<li id="b">b</ul><div id="after"></div>')
+        ul, a, b, after = dom.nodes
+        self.assertEqual(a.parent, 0)
+        self.assertEqual(b.parent, 0)
+        self.assertIsNone(after.parent)
+
+    def test_new_tr_closes_both_an_open_td_and_its_tr(self):
+        dom = parse_dom('<table id="t"><tr id="r1"><td id="c1">x<tr id="r2"><td id="c2">y</table>')
+        table, r1, c1, r2, c2 = dom.nodes
+        self.assertEqual(r1.parent, 0)
+        self.assertEqual(c1.parent, 1)
+        self.assertEqual(r2.parent, 0)
+        self.assertEqual(c2.parent, 3)
 
 
 class DriftKeyValidityTests(unittest.TestCase):

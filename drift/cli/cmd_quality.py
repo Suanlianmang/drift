@@ -205,14 +205,10 @@ def params_by_key(keys: Iterable[str]) -> dict[str, dict[str, tuple[str, str]]]:
     never reach a file without at least one data-drift element
     (generate_elements_css only emits scoped [data-drift="key"] blocks).
 
-    A key that DOES appear in this file but has no `elements` row yet (not
-    scanned, or scanned but never registered — e.g. a freshly-typed
-    data-drift that `drift scan` hasn't run against) ALSO defines nothing:
-    generate_elements_css only emits a [data-drift="key"] block for a
-    registered element, so a role/global pref would resolve here on paper
-    but never actually reach this file's rendered CSS — crediting it would
-    be a false "resolved". This exactly mirrors generate_elements_css's own
-    gate, not just the file-has-no-elements-at-all case above.
+    A key with no `elements` row yet still gets its role/global prefs:
+    resolve_all queries param_prefs directly, and drift scan (run on server
+    start and after add-variant) registers every data-drift key it finds, so
+    the row is expected to exist by the time elements.css is served.
 
     A key outside elements.py's safe charset (`_make_key`) is skipped
     entirely: run_scan never registers it and elements.css never emits a
@@ -226,14 +222,12 @@ def params_by_key(keys: Iterable[str]) -> dict[str, dict[str, tuple[str, str]]]:
             elements_db._make_key(role, variant)
         except ValueError:
             continue
-        element = elements_db.get_element_by_key(key)
-        if element is None:
-            result[key] = {}
-            continue
         entry: dict[str, tuple[str, str]] = {
             name: (value, _PREF_SOURCE_BY_SCOPE[scope]) for name, (value, scope) in prefs_db.resolve_all(key, role).items()
         }
-        entry.update({name: (value, "param") for name, value in element["params"].items()})
+        element = elements_db.get_element_by_key(key)
+        if element is not None:
+            entry.update({name: (value, "param") for name, value in element["params"].items()})
         result[key] = entry
     return result
 
@@ -242,7 +236,7 @@ def _defined_params(keys: set[str], keyed_params: dict[str, dict[str, tuple[str,
     """Bare param names ("radius", not "--radius") that drift defines for
     this file's data-drift keys — the union of params_by_key(keys)'s
     per-key param maps. See params_by_key's docstring for the exact merge
-    order and the no-elements-row / safe-charset skip rules.
+    order and the safe-charset skip rule.
 
     `keyed_params` lets a caller that already called params_by_key(keys)
     (lint_file does, for run_all's second argument) pass that result

@@ -91,10 +91,12 @@ def scope_key_for(scope: str, element_key: str | None) -> str:
         return key
 
     assert scope == "role", f"unexpected scope after _assert_scope: {scope!r}"
-    role = key.partition("/")[0].strip() if "/" in key else key
-    if not role:
-        raise ValueError(f"role must not be empty for scope='role': {element_key!r}")
-    return role
+    if "/" not in key:
+        return key  # bare role ("button")
+    role, _, variant = key.partition("/")
+    if not role.strip() or not variant.strip():
+        raise ValueError(f"element_key must be a bare role or 'role/variant' for scope='role': {element_key!r}")
+    return role.strip()
 
 
 def delete_pref(scope: str, scope_key: str, param: str, db_path=None) -> dict | None:

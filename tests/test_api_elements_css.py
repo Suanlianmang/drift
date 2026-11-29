@@ -30,8 +30,13 @@ def _reset_css_cache() -> None:
     behind (same-second timestamps are entirely possible — clock.now() is
     second-precision) would make assertions flaky/order-dependent.
     """
-    api._elements_css_cache["stamp"] = ""
-    api._elements_css_cache["css"] = ""
+    api._elements_css_cache.clear()
+
+
+def _css_cache() -> dict:
+    """The cache entry generate_elements_css uses for the current project DB
+    (the cache is keyed per resolved db_path — see api._cache_key)."""
+    return api._elements_css_cache.setdefault(api._cache_key(None), {"stamp": "", "css": ""})
 
 
 class GenerateElementsCssMergeTests(DriftDBTestCase):
@@ -237,8 +242,8 @@ class EscapeCssSelectorTests(unittest.TestCase):
 
 
 class ElementsCssCacheTests(DriftDBTestCase):
-    """The stamp-based cache: MAX(updated_at) across elements/element_params/
-    param_prefs, recomputed per call. These tests patch drift.clock.now
+    """The stamp-based cache: a content fingerprint of elements/element_params/
+    param_prefs (see api._elements_css_stamp), recomputed per call. These tests patch drift.clock.now
     directly rather than sleeping, so the suite stays fast and deterministic
     regardless of the real clock's second-level resolution.
     """
@@ -252,13 +257,13 @@ class ElementsCssCacheTests(DriftDBTestCase):
         elements_db.set_param(element["id"], "x", "1", source="set")
 
         api.generate_elements_css(use_cache=True)  # populate the cache
-        stamp = api._elements_css_cache["stamp"]
+        stamp = _css_cache()["stamp"]
         self.assertNotEqual(stamp, "", "stamp must be non-empty once a param exists")
 
         # Poke a sentinel into the cache under the *same* stamp. If
         # generate_elements_css actually recomputed instead of trusting the
         # cache, this sentinel would never come back.
-        api._elements_css_cache["css"] = "/* sentinel */"
+        _css_cache()["css"] = "/* sentinel */"
         result = api.generate_elements_css(use_cache=True)
         self.assertEqual(result, "/* sentinel */")
 
@@ -269,20 +274,20 @@ class ElementsCssCacheTests(DriftDBTestCase):
 
         first = api.generate_elements_css(use_cache=True)
         self.assertIn("--x: 1;", first)
-        stamp_after_first = api._elements_css_cache["stamp"]
+        stamp_after_first = _css_cache()["stamp"]
 
-        # Approving writes a new param_prefs row with a later updated_at —
-        # the stamp query's MAX(...) must pick this up even though the
+        # Approving writes a new param_prefs row — the stamp's fingerprint
+        # must pick this up even though the
         # underlying element_params row for "x" didn't itself change.
         with patch("drift.clock.now", return_value="2026-01-01T00:00:05+00:00"):
             prefs_db.approve_element(element["key"], "x", scope="global")
 
         second = api.generate_elements_css(use_cache=True)
-        stamp_after_second = api._elements_css_cache["stamp"]
+        stamp_after_second = _css_cache()["stamp"]
 
         self.assertNotEqual(
             stamp_after_first, stamp_after_second,
-            "approving a pref must change the cache stamp (param_prefs.updated_at advanced)",
+            "approving a pref must change the cache stamp (new param_prefs row)",
         )
         # Content is unchanged (live param still wins), but it must have been
         # a genuine recompute, not a stale cache hit — proven by the stamp
@@ -296,8 +301,8 @@ class ElementsCssCacheTests(DriftDBTestCase):
         # Seed the cache with a stamp that matches the current DB state and
         # an obviously-wrong sentinel css.
         api.generate_elements_css(use_cache=True)
-        api._elements_css_cache["css"] = "/* stale sentinel */"
-        seeded_stamp = api._elements_css_cache["stamp"]
+        _css_cache()["css"] = "/* stale sentinel */"
+        seeded_stamp = _css_cache()["stamp"]
 
         result = api.generate_elements_css(use_cache=False)
         self.assertIn("--x: 1;", result)
@@ -305,8 +310,8 @@ class ElementsCssCacheTests(DriftDBTestCase):
 
         # use_cache=False must not have overwritten the cache dict either —
         # generate_elements_css only writes the cache inside `if use_cache`.
-        self.assertEqual(api._elements_css_cache["css"], "/* stale sentinel */")
-        self.assertEqual(api._elements_css_cache["stamp"], seeded_stamp)
+        self.assertEqual(_css_cache()["css"], "/* stale sentinel */")
+        self.assertEqual(_css_cache()["stamp"], seeded_stamp)
 
 
 if __name__ == "__main__":

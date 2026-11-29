@@ -30,8 +30,13 @@ from tests.testutil import DriftDBTestCase
 
 
 def _reset_css_cache() -> None:
-    api._elements_css_cache["stamp"] = ""
-    api._elements_css_cache["css"] = ""
+    api._elements_css_cache.clear()
+
+
+def _css_cache() -> dict:
+    """The cache entry generate_elements_css uses for the current project DB
+    (the cache is keyed per resolved db_path — see api._cache_key)."""
+    return api._elements_css_cache.setdefault(api._cache_key(None), {"stamp": "", "css": ""})
 
 
 class ElementsCssStampFixTests(DriftDBTestCase):
@@ -108,12 +113,12 @@ class ElementsCssStampFixTests(DriftDBTestCase):
         with patch("drift.clock.now", return_value="2026-01-01T00:00:00+00:00"):
             prefs_db.approve_element(element["key"], "fg", scope="global")
             first_css = api.generate_elements_css(use_cache=True)
-            first_stamp = api._elements_css_cache["stamp"]
+            first_stamp = _css_cache()["stamp"]
 
             prefs_db.delete_pref("global", GLOBAL_SCOPE_KEY, "fg")
             prefs_db.upsert_pref("global", GLOBAL_SCOPE_KEY, "fg", "white")  # same value, new row id
             second_css = api.generate_elements_css(use_cache=True)
-            second_stamp = api._elements_css_cache["stamp"]
+            second_stamp = _css_cache()["stamp"]
 
         # Content is unchanged (live param "white" always wins anyway), but
         # the stamp itself must have moved -- proving a genuine recompute

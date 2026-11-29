@@ -23,8 +23,8 @@ class Target(NamedTuple):
     chain: tuple[str, ...]     # drift keys ancestor-or-self, nearest first
     complete: bool
     count: int                  # nodes collapsed into this target (same chain + completeness)
-    maybe: bool = False          # True iff this target's match is unverified (see selectors.MatchResult.maybe) —
-                                  # use_status must never call such a target "resolved" or "unresolved" on its own.
+    maybe: bool = False          # True iff this target's match is unverified (see selectors.MatchResult.maybe);
+                                  # informational — VarScope.match == "approximate" already says the same.
 
 
 class VarScope(NamedTuple):
@@ -231,20 +231,16 @@ def use_status(use: VarScope, params: ParamsByKey) -> str:
     across all of its (possibly several, if the selector matched more than
     one governing chain) targets.
 
-    A target.maybe=True target (unverified: crossed UNKNOWN_PARENT ancestry,
-    or only matched via a selector loosened to drop a JS-only class) is a
-    superset guess, not a confirmed match — it can never by itself make a
-    use "resolved" or "unresolved"; the best such a use can report is
-    "partial" (something resolved somewhere) or "unknown" (nothing did).
+    An approximate (maybe) target that resolves still counts as resolved —
+    the value it would get is known; only its ancestry is unverified. It
+    can't make a use "unresolved": a maybe target's chain crossed
+    UNKNOWN_PARENT, so complete=False.
     """
     if not use.targets:
         return "unknown"
 
     bare_name = use.name[2:]
     resolutions = [resolve(target, bare_name, params) is not None for target in use.targets]
-
-    if any(target.maybe for target in use.targets):
-        return "partial" if any(resolutions) else "unknown"
 
     if all(resolutions):
         return "resolved"

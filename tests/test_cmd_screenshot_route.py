@@ -4,8 +4,10 @@ tests/test_cmd_screenshot_route.py — coverage for `drift screenshot --route`
 _route_url and _cmd_screenshot_route).
 
 Nothing here touches the real ~/.drift install or a real running server:
-_running_server_port is patched directly (per CLAUDE.md's instruction that
-~/.drift/server.json is global and must never be read/written by tests),
+_running_server_info is patched directly (per CLAUDE.md's instruction that
+~/.drift/server.json is global and must never be read/written by tests) —
+it is the seam _cmd_screenshot_route actually reads (via
+_server_project_status), not _running_server_port,
 and find_chrome/run_chrome are patched so no Chrome process is ever spawned.
 """
 
@@ -19,6 +21,12 @@ from drift.cli import cmd_top
 from drift.cli.cmd_top import _cmd_screenshot, _normalize_route, _route_slug, _route_url
 
 from tests.testutil import DriftDBTestCase
+
+
+def _server_info_for_this_project(port: int = 7842) -> dict:
+    """A live-server snapshot whose "root" matches the current (scratch)
+    project, so _server_project_status classifies it as "ok"."""
+    return {"pid": 1, "port": port, "js_nonce": "n", "root": str(paths.DRIFT_DIR.parent.resolve())}
 
 
 def _args(**overrides) -> argparse.Namespace:
@@ -175,20 +183,39 @@ class ScreenshotRouteCombinationErrorTests(DriftDBTestCase):
         # check must NOT fire — proven by observing a *different* error
         # (server not running) rather than the combination error, since no
         # server is patched as running in this test.
-        with patch.object(cmd_top, "_running_server_port", return_value=None):
+        with patch.object(cmd_top, "_running_server_info", return_value=None):
             result = _cmd_screenshot(_args(route="elements"))
         self.assertNotEqual(result["text"], self.EXPECTED)
 
 
 class ScreenshotRouteServerNotRunningTests(DriftDBTestCase):
     def test_server_not_running_is_an_error(self):
-        with patch.object(cmd_top, "_running_server_port", return_value=None):
+        with patch.object(cmd_top, "_running_server_info", return_value=None):
             result = _cmd_screenshot(_args(route="elements"))
         self.assertEqual(result["kind"], "error")
         self.assertEqual(
             result["text"],
             "Error: --route requires the drift server running (`drift serve`).",
         )
+
+    def test_server_for_another_project_is_an_error_naming_both_projects(self):
+        other = {"pid": 1, "port": 7842, "js_nonce": "n", "root": "/somewhere/else"}
+        with patch.object(cmd_top, "_running_server_info", return_value=other), \
+             patch.object(cmd_top, "run_chrome") as run_chrome:
+            result = _cmd_screenshot(_args(route="elements"))
+        self.assertEqual(result["kind"], "error")
+        self.assertIn("/somewhere/else", result["text"])
+        self.assertIn(str(paths.DRIFT_DIR.parent.resolve()), result["text"])
+        run_chrome.assert_not_called()
+
+    def test_server_info_without_root_asks_for_a_restart(self):
+        legacy = {"pid": 1, "port": 7842, "js_nonce": "n"}  # server.json predating project tracking
+        with patch.object(cmd_top, "_running_server_info", return_value=legacy), \
+             patch.object(cmd_top, "run_chrome") as run_chrome:
+            result = _cmd_screenshot(_args(route="elements"))
+        self.assertEqual(result["kind"], "error")
+        self.assertIn("drift serve --restart", result["text"])
+        run_chrome.assert_not_called()
 
 
 class _FakeChromeRecorder:
@@ -216,7 +243,7 @@ class ScreenshotRouteCaptureTests(DriftDBTestCase):
 
     def setUp(self):
         super().setUp()
-        self._server_patch = patch.object(cmd_top, "_running_server_port", return_value=7842)
+        self._server_patch = patch.object(cmd_top, "_running_server_info", return_value=_server_info_for_this_project())
         self._server_patch.start()
         self.addCleanup(self._server_patch.stop)
         self._find_chrome_patch = patch.object(cmd_top, "find_chrome", return_value="/usr/bin/fake-chrome")

@@ -121,9 +121,17 @@ class ScopeKeyForTests(DriftDBTestCase):
         with self.assertRaises(ValueError):
             prefs_db.scope_key_for("element", "noslash")
 
-    def test_role_scope_with_no_slash_raises(self):
+    def test_role_scope_accepts_a_bare_role_with_no_slash(self):
+        # drift.md: "--scope role also accepts a bare role for --key (e.g.
+        # --key button), not just role/variant".
+        self.assertEqual(prefs_db.scope_key_for("role", "button"), "button")
+
+    def test_role_scope_bare_role_is_stripped(self):
+        self.assertEqual(prefs_db.scope_key_for("role", "  button  "), "button")
+
+    def test_role_scope_with_empty_key_raises(self):
         with self.assertRaises(ValueError):
-            prefs_db.scope_key_for("role", "noslash")
+            prefs_db.scope_key_for("role", "   ")
 
     def test_role_scope_with_missing_role_part_raises(self):
         with self.assertRaises(ValueError):

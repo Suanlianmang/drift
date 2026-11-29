@@ -43,16 +43,16 @@ class Complex(NamedTuple):
 
 
 class MatchResult(NamedTuple):
-    nodes: tuple[int, ...]                         # every matched node, definite AND maybe, sorted
-    maybe: frozenset[int]                          # subset of `nodes` whose match is unverified —
-                                                    # ancestry crossed UNKNOWN_PARENT, or the selector was
-                                                    # loosened to drop a JS-only class. A node found as a
-                                                    # definite match via ANY branch is never in this set,
-                                                    # even if some other branch only reached it as maybe.
+    nodes: tuple[int, ...]                         # matched nodes, sorted: the definite ones if ANY branch
+                                                    # matched definitely, else every "maybe" node
+    maybe: frozenset[int]                          # subset of `nodes` whose match is unverified (ancestry
+                                                    # crossed UNKNOWN_PARENT). Always empty when any branch
+                                                    # produced a definite match — a definite match anywhere
+                                                    # suppresses every maybe in the result.
 
     @property
     def approximate(self) -> bool:
-        """True iff at least one matched node is unverified (see `maybe`)."""
+        """True iff the result holds only unverified ("maybe") matches."""
         return bool(self.maybe)
 
 
@@ -252,32 +252,24 @@ def _strip_dynamic_classes(compound: Compound, known_classes: frozenset[str]) ->
     return compound if kept_classes == compound.classes else compound._replace(classes=kept_classes)
 
 
-def _loosen_for_dynamic_classes(complex_selector: Complex, known_classes: frozenset[str]) -> tuple[Complex | None, bool]:
+def _loosen_for_dynamic_classes(complex_selector: Complex, known_classes: frozenset[str]) -> Complex | None:
     """Apply _strip_dynamic_classes across a whole selector. The subject
     (rightmost compound) becoming empty means the whole selector matches
-    nothing (None, False). An ancestor compound becoming empty is dropped
+    nothing (None). An ancestor compound becoming empty is dropped
     along with its combinator — collapsing that link to whichever neighbors
     survive, connected by the loosest (descendant) combinator. Superset
     matching (finding more than the "real" browser would) is acceptable;
-    under-matching (missing a real target) is not.
-
-    Returns (loosened_complex_or_None, was_loosened) — was_loosened is True
-    iff ANY compound actually lost a class (dropped entirely, or narrowed).
-    A match found through a loosened selector is a SUPERSET guess, not a
-    verified one — callers must treat it the same as crossing UNKNOWN_PARENT
-    ancestry (maybe, never a definite match).
+    under-matching (missing a real target) is not. A match through a
+    loosened selector still counts as definite: drift.md documents JS-only
+    classes as "ignored when matching", not as making the match uncertain.
     """
     subject = _strip_dynamic_classes(complex_selector.compounds[-1], known_classes)
     if subject is None:
-        return None, False
+        return None
 
     kept: list[Compound | None] = [
         _strip_dynamic_classes(c, known_classes) for c in complex_selector.compounds[:-1]
     ] + [subject]
-    was_loosened = any(
-        stripped is None or stripped.classes != original.classes
-        for original, stripped in zip(complex_selector.compounds, kept)
-    )
 
     compounds: list[Compound] = []
     combinators: list[str] = []
@@ -292,7 +284,7 @@ def _loosen_for_dynamic_classes(complex_selector: Complex, known_classes: frozen
         loosen_next_link = False
 
     assert compounds, "subject compound must always survive _loosen_for_dynamic_classes"
-    return Complex(compounds=tuple(compounds), combinators=tuple(combinators)), was_loosened
+    return Complex(compounds=tuple(compounds), combinators=tuple(combinators))
 
 
 Indexes = tuple[dict[str, list[int]], dict[str, list[int]], dict[str, list[int]]]
@@ -458,11 +450,9 @@ def match(selectors: tuple[Complex, ...], dom: Dom, indexes: Indexes | None = No
     left as None, match() builds its own (still correct, just slower across
     repeated calls).
 
-    A node is "maybe" (unverified) if EVERY branch that reached it either
-    crossed UNKNOWN_PARENT ancestry or only matched via a selector loosened
-    to drop a JS-only class (a superset guess, not a verified match) — a
-    definite match from any branch always wins for that node, even if
-    another branch only reached it as maybe.
+    A "maybe" match is one whose ancestry crossed UNKNOWN_PARENT. If ANY
+    branch produced a definite match, the result holds only the definite
+    nodes (maybe=empty); otherwise it holds every maybe node.
     """
     assert isinstance(selectors, tuple), f"selectors must be a tuple: {type(selectors)!r}"
     assert isinstance(dom, Dom), f"dom must be a Dom: {type(dom)!r}"
@@ -474,7 +464,7 @@ def match(selectors: tuple[Complex, ...], dom: Dom, indexes: Indexes | None = No
     maybe: set[int] = set()
 
     for complex_selector in selectors:
-        loosened, was_loosened = _loosen_for_dynamic_classes(complex_selector, dom.known_classes)
+        loosened = _loosen_for_dynamic_classes(complex_selector, dom.known_classes)
         if loosened is None:
             continue
         subject = loosened.compounds[-1]
@@ -482,10 +472,11 @@ def match(selectors: tuple[Complex, ...], dom: Dom, indexes: Indexes | None = No
             if not _compound_matches(node_index, subject, dom):
                 continue
             outcome = _match_from_subject(node_index, loosened.compounds, loosened.combinators, dom)
-            if outcome is True and not was_loosened:
+            if outcome is True:
                 definite.add(node_index)
-            elif outcome is True or outcome == "maybe":
+            elif outcome == "maybe":
                 maybe.add(node_index)
 
-    maybe -= definite
-    return MatchResult(nodes=tuple(sorted(definite | maybe)), maybe=frozenset(maybe))
+    if definite:
+        return MatchResult(nodes=tuple(sorted(definite)), maybe=frozenset())
+    return MatchResult(nodes=tuple(sorted(maybe)), maybe=frozenset(maybe))
