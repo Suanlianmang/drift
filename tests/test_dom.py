@@ -112,6 +112,55 @@ class StrayAndUnclosedTagTests(unittest.TestCase):
         self.assertEqual(c2.parent, 3)
 
 
+class AutoCloseScopeTests(unittest.TestCase):
+    """Implicit end tags search down the open stack (closing inline elements
+    above the match) but stop at scope boundaries."""
+
+    def test_block_start_closes_p_across_open_inline_elements(self):
+        dom = parse_dom('<p id="p"><span id="s">x<div id="d">y</div>')
+        p, span, div = dom.nodes
+        self.assertIsNone(div.parent)
+
+    def test_li_start_closes_li_across_open_inline_elements(self):
+        dom = parse_dom('<ul id="u"><li id="a"><span id="s">a<li id="b">b</ul>')
+        ul, a, span, b = dom.nodes
+        self.assertEqual(a.parent, 0)
+        self.assertEqual(b.parent, 0)
+
+    def test_nested_list_does_not_close_outer_li(self):
+        dom = parse_dom('<ul id="u1"><li id="a">a<ul id="u2"><li id="b">b</ul></ul>')
+        u1, a, u2, b = dom.nodes
+        self.assertEqual(u2.parent, 1)
+        self.assertEqual(b.parent, 2)
+
+    def test_p_inside_button_is_not_closed_by_outer_p(self):
+        dom = parse_dom('<p id="o"><button id="b"><p id="i">x</button>')
+        outer, button, inner = dom.nodes
+        self.assertEqual(button.parent, 0)
+        self.assertEqual(inner.parent, 1)
+
+    def test_div_inside_td_does_not_close_p_outside_table(self):
+        dom = parse_dom('<p id="o"><table id="t"><tr><td id="c"><div id="d">x</div></td></tr></table>')
+        o, t, tr, c, d = dom.nodes
+        self.assertEqual(d.parent, 3)
+
+    def test_td_closes_open_cell_across_inline_elements(self):
+        dom = parse_dom('<table id="t"><tr id="r"><td id="c1"><b id="b">x<td id="c2">y</table>')
+        t, r, c1, b, c2 = dom.nodes
+        self.assertEqual(c2.parent, 1)
+
+    def test_td_does_not_close_cell_of_outer_table(self):
+        dom = parse_dom('<table id="t1"><tr><td id="c1"><table id="t2"><tr><td id="c2">x</table></table>')
+        t1, r1, c1, t2, r2, c2 = dom.nodes
+        self.assertEqual(t2.parent, 2)
+        self.assertEqual(c2.parent, 4)
+
+    def test_tbody_closes_open_cell_row_and_section(self):
+        dom = parse_dom('<table id="t"><tbody id="b1"><tr id="r"><td id="c">x<tbody id="b2">')
+        t, b1, r, c, b2 = dom.nodes
+        self.assertEqual(b2.parent, 0)
+
+
 class DriftKeyValidityTests(unittest.TestCase):
     """drift_key is only set for "role/variant" with BOTH halves non-empty
     and no "${" (an unresolved template-literal interpolation)."""

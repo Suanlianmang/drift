@@ -28,21 +28,34 @@ _BLOCK_LEVEL_TAGS = frozenset({
     "header", "hr", "main", "menu", "nav", "ol", "p", "pre", "section", "table", "ul",
 })
 
-# Minimal implicit-end-tag table for the markup parser: opening the key's
-# tag with one of these STILL open on the stack auto-closes it (per HTML5's
-# "optional end tag" rules) rather than nesting the new element inside it.
-_AUTO_CLOSE: dict[str, frozenset[str]] = {
-    "p": _BLOCK_LEVEL_TAGS,
-    "li": frozenset({"li"}),
-    "dt": frozenset({"dt", "dd"}),
-    "dd": frozenset({"dt", "dd"}),
-    "tr": frozenset({"tr"}),
-    "td": frozenset({"td", "th", "tr"}),
-    "th": frozenset({"td", "th", "tr"}),
-    "option": frozenset({"option", "optgroup"}),
-    "thead": frozenset({"thead", "tbody", "tfoot"}),
-    "tbody": frozenset({"thead", "tbody", "tfoot"}),
-    "tfoot": frozenset({"thead", "tbody", "tfoot"}),
+# Implicit-end-tag rules (HTML5 "optional end tags"), keyed by the START tag
+# being opened. Each value is (closable, boundaries): searching down the open
+# stack from the top, the first element in `closable` is closed along with
+# everything above it (inline elements left open above a <p> die with it, as
+# in a browser); the search gives up on reaching an element in `boundaries`,
+# so a <p> inside a <button> or an <li> inside a nested <ul> is never closed
+# by an outer element's rule. Boundary sets follow the spec's scope
+# definitions, simplified: no full tree builder.
+_SCOPE_BOUNDARIES = frozenset({"html", "table", "td", "th", "caption", "marquee", "object", "applet", "template", "button"})
+_TABLE_BOUNDARIES = frozenset({"table", "template"})
+_SECTION_TAGS = frozenset({"thead", "tbody", "tfoot"})
+# list-item / definition-item scope: stop at lists and at "special" block
+# elements, except address/div/p which the spec explicitly looks through.
+_ITEM_BOUNDARIES = _SCOPE_BOUNDARIES | (_BLOCK_LEVEL_TAGS - {"address", "div", "p"}) | {"ul", "ol", "dl"}
+_CELL_BOUNDARIES = frozenset({"table", "template", "tr", "thead", "tbody", "tfoot"})
+_ROW_BOUNDARIES = frozenset({"table", "template", "thead", "tbody", "tfoot"})
+
+_AUTO_CLOSE: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    **{block_tag: (frozenset({"p"}), _SCOPE_BOUNDARIES) for block_tag in _BLOCK_LEVEL_TAGS},
+    "li": (frozenset({"li"}), _ITEM_BOUNDARIES),
+    "dt": (frozenset({"dt", "dd"}), _ITEM_BOUNDARIES),
+    "dd": (frozenset({"dt", "dd"}), _ITEM_BOUNDARIES),
+    "tr": (frozenset({"tr"}), _ROW_BOUNDARIES),
+    "td": (frozenset({"td", "th"}), _CELL_BOUNDARIES),
+    "th": (frozenset({"td", "th"}), _CELL_BOUNDARIES),
+    "option": (frozenset({"option"}), frozenset({"select", "datalist"})),
+    "optgroup": (frozenset({"option", "optgroup"}), frozenset({"select"})),
+    **{section_tag: (frozenset({"td", "th", "tr"}) | _SECTION_TAGS, _TABLE_BOUNDARIES) for section_tag in _SECTION_TAGS},
 }
 
 
@@ -224,18 +237,30 @@ class _MarkupParser(HTMLParser):
         return (start, end)
 
     def _auto_close_open_elements(self, tag: str) -> None:
-        """Pop any still-open elements `tag`'s start implicitly closes (e.g.
-        a new <li> closes an open <li>; a new <tr> cascades through both an
-        open <td> and an open <tr>). Bounded by the stack's own depth."""
-        steps = 0
-        max_steps = len(self._stack) + 1
-        while self._stack:
-            steps += 1
-            assert steps <= max_steps, "auto-close loop exceeded stack depth — bug in _AUTO_CLOSE?"
-            open_tag = self.nodes[self._stack[-1]].tag
-            if tag not in _AUTO_CLOSE.get(open_tag, frozenset()):
-                break
-            del self._stack[-1:]
+        """Pop the elements `tag`'s start implicitly closes: search down the
+        stack for a closable element, stop at a scope boundary, and cut the
+        stack at the match (closing everything above it too). Repeats so a
+        <tbody> start can cascade through an open <td>, <tr>, and <tbody>.
+        Bounded by the stack's own depth: each pass shrinks the stack."""
+        rule = _AUTO_CLOSE.get(tag)
+        if rule is None:
+            return
+        closable, boundaries = rule
+        for _ in range(len(self._stack) + 1):
+            match_index = self._find_closable_index(closable, boundaries)
+            if match_index is None:
+                return
+            del self._stack[match_index:]
+        assert False, "auto-close loop exceeded stack depth — bug in _AUTO_CLOSE?"
+
+    def _find_closable_index(self, closable: frozenset[str], boundaries: frozenset[str]) -> int | None:
+        for i in range(len(self._stack) - 1, -1, -1):
+            open_tag = self.nodes[self._stack[i]].tag
+            if open_tag in closable:
+                return i
+            if open_tag in boundaries:
+                return None
+        return None
 
     def _add_node(self, tag: str, attrs: list[tuple[str, str | None]], self_closing: bool) -> None:
         tag = tag.lower()

@@ -48,7 +48,18 @@ def _fake_run_chrome_success(url, out, width, height, extra=None, timeout=30):
     return subprocess.CompletedProcess([], returncode=0, stdout="", stderr="")
 
 
-class VariantIdAmbiguityFixture(DriftDBTestCase):
+class _NoRunningServerTestCase(DriftDBTestCase):
+    """Pins _running_server_info to None so no test reads the real
+    ~/.drift/server.json (CLAUDE.md: dev tests must not touch ~/.drift)."""
+
+    def setUp(self):
+        super().setUp()
+        server_patch = patch.object(cmd_top, "_running_server_info", return_value=None)
+        server_patch.start()
+        self.addCleanup(server_patch.stop)
+
+
+class VariantIdAmbiguityFixture(_NoRunningServerTestCase):
     """Builds the id-1-in-both-tables collision plus a second, unambiguous
     screen variant (id 2, since screen_variants' counter keeps advancing)."""
 
@@ -123,7 +134,7 @@ class UniqueVariantIdTests(VariantIdAmbiguityFixture):
         self.assertEqual(result["text"], "Error: component variant #2 not found.")
 
 
-class NotFoundVariantIdTests(DriftDBTestCase):
+class NotFoundVariantIdTests(_NoRunningServerTestCase):
     """No entities/variants exist at all in this fixture — id 999 is not
     found under any type, with or without --type."""
 
