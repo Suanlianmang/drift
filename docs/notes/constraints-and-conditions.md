@@ -258,6 +258,19 @@ Screenshot each target at its width/height (`drift screenshot --width W --height
 `add-condition`, `resolve-condition`, `remove-condition` lines and change `set-status` to
 `... --status exploring|approved|finalised [--condition "..."]... [--force]`.
 
+Rejected (placement): one new top-level `## Constraints and conditions` section holding all of the
+above — drift.md is read as a workflow (Step 1–4, pre-flight, recording, approving); a rule kept
+away from the step it gates is skipped at that step. Each addition sits where the agent acts:
+conditions in **Approving and finalising**, targets in pre-flight rule 1 and next to hypothesis/focus.
+Rejected (placement): CLI Reference lines only — the reference gives syntax, not *when* to record,
+so targets would never get set and conditions would go into the rationale.
+Rejected (placement): a new pre-flight rule 0 for targets — rule 1 ("State constraints",
+drift.md:154) already lists what applies to the iteration; a second list splits it.
+Rejected (wording): soft phrasing ("consider recording conditions") — the agent then falls back to
+the rationale field, where nothing gates finalise; hence the "Never encode … in the rationale" rule.
+Rejected (wording): inline the conditions in the approval example only, without the
+finalise/exploring behaviour — the agent would not know that `set-status finalised` fails or why.
+
 ---
 
 ## 5. API / UI impact (brief)
