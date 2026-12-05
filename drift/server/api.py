@@ -16,6 +16,7 @@ from drift.db import variants as variants_db
 from drift.db import deltas as deltas_db
 from drift.db import prefs as prefs_db
 from drift.db import colors as colors_db
+from drift.db import quality as quality_db
 
 Response = tuple[int, dict, bytes]
 
@@ -277,10 +278,22 @@ def _create_entity(entity_type: str, data: dict, db_path) -> Response:
 
 
 def _update_entity(entity_type: str, entity_id: int, data: dict, db_path) -> Response:
-    if not data:
+    fields = dict(data)
+    force = bool(fields.pop("force", False))
+    if not fields:
         return _error("No fields provided")
+    if fields.get("status") == "finalised" and not force:
+        if entities_db.get_entity(entity_type, entity_id, db_path) is None:
+            return _error("not found", 404)
+        all_done, pending = quality_db.checklist_complete(entity_type, entity_id, db_path)
+        if not all_done:
+            message = (
+                f"{entity_type} #{entity_id} has pending checklist items: "
+                f"{', '.join(pending)}. Pass force to finalise anyway."
+            )
+            return _json_response({"error": message, "pending": pending}, 400)
     try:
-        result = entities_db.update_entity(entity_type, entity_id, db_path, **data)
+        result = entities_db.update_entity(entity_type, entity_id, db_path, **fields)
     except (ValueError, AssertionError) as exc:
         return _error(str(exc))
     return _json_response(result) if result else _error("not found", 404)
