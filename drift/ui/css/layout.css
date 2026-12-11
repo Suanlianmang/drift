@@ -11,14 +11,7 @@
   left: 50%;
   z-index: 5;
   transform: translateX(-50%);
-}
-
-.pill-wrap.light {
-  /* The board is always the light canvas of mock B, whatever the system theme. */
-  --color-surface: #ffffff;
-  --color-text: #1d1d1f;
   --color-text-muted: #555;
-  color-scheme: light;
 }
 
 .pill {
@@ -233,12 +226,6 @@
   margin: 0 auto;
   padding: var(--space-6);
   padding-top: 96px; /* clear the floating pill */
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: var(--space-5);
 }
 
 .section-title {

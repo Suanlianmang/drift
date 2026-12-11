@@ -1,56 +1,87 @@
-// views/entities.js — generic card-grid view shared by screens/components/flows.
-//
-// Each card offers two distinct actions: view (open the currently selected
-// variant's rendered file directly) and Details (open this entity's own
-// detail page — all its variants, decision log, and a compare section
-// scoped to just this entity, see views/entity-detail.js). There is no
-// cross-entity compare here — comparing different screens' single selected
-// variants against each other was the wrong axis; comparing one entity's
-// own variants belongs on its detail page.
+// views/entities.js — #/screens, #/components, #/flows: every entity as a tile on
+// the pan/zoom board. A click opens the entity's board; the overflow menu carries
+// the other actions (board/entity-actions.js).
 
-import { h, previewIframe } from "/ui/js/dom.js";
+import { h } from "/ui/js/dom.js";
+import { createCanvas } from "/ui/js/board/canvas.js";
+import { entityActions } from "/ui/js/board/entity-actions.js";
+import { gridLayout } from "/ui/js/board/layout.js";
+import { openMenu } from "/ui/js/board/menu.js";
+import { createTile, entityThumb } from "/ui/js/board/tiles.js";
 
-function previewFor(item) {
-  if (!item.selected_file) return null;
-  return previewIframe({ src: `/design/${item.selected_file}` });
-}
+const HELP = [
+  ["F", "Fit all tiles"],
+  ["Esc", "Close help, then fit"],
+  ["Click", "Open the board"],
+  ["Drag", "Pan the canvas"],
+  ["Scroll", "Pan"],
+  ["Ctrl/Cmd + scroll", "Zoom at the pointer"],
+];
 
-function entityCard(item) {
-  const preview = previewFor(item);
-  const viewHref = item.selected_file ? `/design/${item.selected_file}` : null;
-  const detailHref = `#/${item.__type}?id=${item.id}`;
+const LIST = { screen: "listScreens", component: "listComponents", flow: "listFlows" };
+const EXAMPLE = {
+  screen: 'drift screens add --name "Home"',
+  component: 'drift components add --name "Button"',
+  flow: 'drift flows add --name "Sign up"',
+};
 
-  return h("div", { class: "card" }, [
-    h("div", { class: "card-preview" }, [
-      preview || h("div", { class: "empty-state" }, "no variant"),
-      viewHref ? h("a", { class: "card-view-link", href: viewHref, target: "_blank", rel: "noopener" }) : null,
-    ]),
-    h("div", { class: "card-body" }, [
-      viewHref
-        ? h("a", { class: "card-title", href: viewHref, target: "_blank", rel: "noopener" }, item.name)
-        : h("div", { class: "card-title" }, item.name),
-      h("div", { class: "card-meta" }, [
-        h("span", { class: `badge status-${item.status}` }, item.status),
-      ]),
-      h("div", { class: "card-actions" }, [
-        h("a", { class: "btn", href: detailHref }, "Details"),
-      ]),
-    ]),
-  ]);
-}
+const metaOf = (e) => `${e.variants.length} variant${e.variants.length === 1 ? "" : "s"}`;
+const fieldsOf = (e) => ({ title: e.name, status: e.status, needsReview: Boolean(e.needs_review), meta: metaOf(e) });
 
 export function entityListView(entityType, label) {
-  return async function render(container, { api }) {
-    const items = await ({ screen: api.listScreens, component: api.listComponents, flow: api.listFlows })[entityType]();
-    items.forEach((item) => { item.__type = entityType; });
+  return async function render(container, { api, keymap, navigate }) {
+    container.classList.add("main-board");
+    const emptyNote = h("div", { class: "board-empty-hint" }, [
+      h("h2", {}, `No ${label.toLowerCase()} yet`),
+      h("p", {}, "Create the first one from the terminal."),
+      h("code", { "data-canvas-ignore": "" }, EXAMPLE[entityType]),
+    ]);
+    const canvas = createCanvas(container, {
+      keymap, help: HELP, emptyNote, focusable: false,
+      onPick: (id) => navigate(entityType, { id: Number(id.split(":")[1]) }),
+    });
+    const tiles = new Map(); // item id -> { tile, file, entity }
+    const fetchList = async () => (await api[LIST[entityType]]()).slice().sort((a, b) => a.id - b.id);
 
-    container.appendChild(
-      h("div", {}, [
-        h("div", { class: "section-title" }, `${label} (${items.length})`),
-        items.length
-          ? h("div", { class: "grid" }, items.map(entityCard))
-          : h("div", { class: "empty-state" }, `No ${label.toLowerCase()} yet.`),
-      ])
-    );
+    function tileFor(e, rect) {
+      const id = `${entityType}:${e.id}`;
+      const old = tiles.get(id);
+      if (old && old.file === e.selected_file) {
+        old.entity = e;
+        old.tile.update(fieldsOf(e));
+        old.tile.rect = () => rect;
+        return old.tile;
+      }
+      const rec = { file: e.selected_file, entity: e };
+      rec.tile = createTile({
+        id, ...fieldsOf(e), thumb: entityThumb(e.selected_file),
+        // Reads rec.entity at click time: data() swaps in the fresh entity.
+        onMore: (anchor) => openMenu({ anchor, keymap, items: entityActions(entityType, rec.entity, { api, navigate, onBoard: false }) }),
+      });
+      rec.tile.rect = () => rect;
+      tiles.set(id, rec);
+      return rec.tile;
+    }
+
+    function show(list) {
+      const rects = gridLayout(list.length);
+      const items = list.map((e, i) => tileFor(e, rects[i]));
+      const ids = new Set(items.map((t) => t.id));
+      for (const id of tiles.keys()) if (!ids.has(id)) tiles.delete(id);
+      canvas.setItems(items);
+    }
+
+    show(await fetchList());
+
+    return {
+      data: async () => show(await fetchList()),
+      design(files) {
+        for (const { tile, file } of tiles.values()) {
+          const frame = tile.el.querySelector("iframe");
+          if (frame && files.includes(file)) frame.src = frame.src;
+        }
+      },
+      dispose: canvas.dispose,
+    };
   };
 }

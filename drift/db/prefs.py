@@ -261,3 +261,15 @@ def diff_current_vs_preferred(element_id: int, db_path=None) -> list[dict]:
             "drifted": current is not None and preferred_value is not None and current != preferred_value,
         })
     return rows
+
+
+def review_state(diff_rows: list[dict]) -> str:
+    """'approved' | 'drifted' | 'proposed' for one element's diff rows."""
+    rows = [r for r in diff_rows if r["current"] is not None]
+    if not rows:
+        return "proposed"
+    if any(r["drifted"] for r in rows):
+        return "drifted"
+    if any(r["preferred"] is None for r in rows):
+        return "proposed"
+    return "approved"

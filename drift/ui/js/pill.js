@@ -14,7 +14,7 @@ const TABS = [
 
 // Detail routes (singular) map to the list route (plural) they sit under.
 const DETAIL_TO_LIST = { element: "elements", component: "components", screen: "screens", flow: "flows" };
-const ENTITY_ROUTES = new Set(["component", "screen", "flow"]);
+const ENTITY_ROUTES = new Set(["element", "component", "screen", "flow"]);
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -38,8 +38,8 @@ const searchIcon = () => icon(["circle", { cx: 7, cy: 7, r: 4.6 }], ["path", { d
 // Every searchable thing of one tab as {label, hash}, in creation order.
 async function loadTab(api, tab) {
   if (tab === "elements") {
-    const items = await api.listElements();
-    return items.map((e) => ({ label: e.key, hash: `#/element?key=${encodeURIComponent(e.key)}` }));
+    const items = (await api.listElements()).slice().sort((a, b) => a.id - b.id);
+    return items.map((e) => ({ id: e.id, key: e.key, label: e.key, hash: `#/element?key=${encodeURIComponent(e.key)}` }));
   }
   const type = tab.slice(0, -1);
   const list = { screen: api.listScreens, component: api.listComponents, flow: api.listFlows }[type];
@@ -107,12 +107,13 @@ export function createPill({ api, keymap, route, params }) {
   let picker = null;
   let disposed = false;
   let siblings = [];
+  const isCurrent = (s) => (params.key ? s.key === params.key : s.id === Number(params.id));
 
   const tabs = TABS.map((t) => h("a", { class: `tab${t.name === listTab ? " on" : ""}`, href: `#/${t.name}`, "aria-current": t.name === listTab ? "page" : null }, t.label));
   const slot = h("span", { class: "pill-step" });
   const findBtn = h("button", { class: "pill-find", type: "button", "aria-label": "Find", "data-tip": "Find  /", onclick: () => openFind() }, searchIcon());
   const dropHost = h("div", { class: "pick-host" });
-  const el = h("div", { class: `pill-wrap${onBoard ? " light" : ""}` }, [
+  const el = h("div", { class: "pill-wrap" }, [
     h("div", { class: "pill" }, [...tabs, slot, h("span", { class: "sep" }), findBtn]),
     dropHost,
   ]);
@@ -147,7 +148,7 @@ export function createPill({ api, keymap, route, params }) {
       onClose: () => { picker = null; nameBtn?.classList.remove("open"); },
       render: (q) => siblings
         .filter((it) => it.label.toLowerCase().includes(q))
-        .map((it) => ({ ...it, current: it.id === Number(params.id) })),
+        .map((it) => ({ ...it, current: isCurrent(it) })),
     });
     picker = open;
     nameBtn?.classList.add("open");
@@ -156,7 +157,7 @@ export function createPill({ api, keymap, route, params }) {
   let nameBtn = null;
 
   function mountStepper() {
-    const at = siblings.findIndex((s) => s.id === Number(params.id));
+    const at = siblings.findIndex(isCurrent);
     if (at < 0) return;
     const step = (d) => `${siblings[(at + d + siblings.length) % siblings.length].hash}`;
     const go = (d) => () => { if (siblings.length > 1) location.hash = step(d); };

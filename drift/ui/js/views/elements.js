@@ -1,151 +1,246 @@
-// views/elements.js — element identity list + detail page.
+// views/elements.js — #/elements (every element as a tile, grouped by kind) and
+// #/element?key= (the element's board: one frame per design file using it, plus
+// the inspector with the editable params).
 //
-// Detail page: current params are editable; typing updates every usage
-// iframe's custom property live via contentDocument (zero network cost),
-// and only committing (blur / Enter) sends one PATCH to the server.
+// Typing a param sets its custom property on every [data-drift] node in every
+// frame (zero network cost); committing (change) sends one PATCH.
 
-import { h, previewIframe } from "/ui/js/dom.js";
+import { h } from "/ui/js/dom.js";
+import { createCanvas } from "/ui/js/board/canvas.js";
+import { elementSample } from "/ui/js/board/element-sample.js";
+import { createFrame } from "/ui/js/board/frame.js";
+import { columnsLayout, rowLayout } from "/ui/js/board/layout.js";
+import { createTile } from "/ui/js/board/tiles.js";
+import { elementKind, KIND_LABEL, KINDS } from "/ui/js/elements-model.js";
 
-function elementRow(el, onOpen) {
-  const paramStr = Object.entries(el.params).map(([k, v]) => `${k}=${v}`).join("  ") || "(no params)";
-  return h("div", { class: "card", onclick: () => onOpen(el.key) }, [
-    h("div", { class: "card-body" }, [
-      h("div", { class: "card-title" }, el.key),
-      h("div", { class: "card-meta" }, [
-        h("span", { class: `badge status-${el.status}` }, el.status),
-        h("span", {}, `  ${paramStr}`),
-      ]),
-    ]),
+const LIST_HELP = [
+  ["F", "Fit all tiles"],
+  ["Esc", "Close help, then fit"],
+  ["Click", "Open the element's board"],
+  ["Drag", "Pan the canvas"],
+  ["Scroll", "Pan"],
+  ["Ctrl/Cmd + scroll", "Zoom at the pointer"],
+];
+
+const DETAIL_HELP = [
+  ["F", "Fit all frames"],
+  ["1", "Actual size (selected frame, or centre)"],
+  ["Esc", "Leave frame, deselect, then fit"],
+  ["Click", "Select a frame"],
+  ["Double-click", "Focus a frame and interact"],
+  ["Drag", "Pan the canvas"],
+  ["Scroll", "Pan"],
+  ["Ctrl/Cmd + scroll", "Zoom at the pointer"],
+];
+
+const TILE = { w: 240, h: 120, colGap: 40, rowGap: 70 };
+const byId = (a, b) => a.id - b.id;
+
+const metaOf = (el) => Object.values(el.params).join(" · ") || "no params";
+const tileFields = (el) => ({ title: el.key, status: el.state, needsReview: false, meta: metaOf(el) });
+const tileData = (el, kind) => ({ kind, state: el.state });
+
+export async function elementsListView(container, { api, keymap, navigate }) {
+  container.classList.add("main-board");
+  const emptyNote = h("div", { class: "board-empty-hint" }, [
+    h("h2", {}, "No elements yet"),
+    h("p", {}, "Tag markup with data-drift=\"role/variant\" or add one from the terminal."),
+    h("code", { "data-canvas-ignore": "" }, "drift elements add --role button --variant primary"),
   ]);
-}
+  const canvas = createCanvas(container, {
+    keymap, help: LIST_HELP, emptyNote, inspector: null, focusable: false,
+    onPick: (id) => navigate("element", { key: id.slice("element:".length) }),
+  });
+  const tiles = new Map(); // item id -> { tile, sig }
 
-export async function elementsListView(container, { api, navigate }) {
-  const items = await api.listElements();
-  container.appendChild(
-    h("div", {}, [
-      h("div", { class: "section-title" }, `Elements (${items.length})`),
-      items.length
-        ? h("div", { class: "grid" }, items.map((el) => elementRow(el, (key) => navigate("element", { key }))))
-        : h("div", { class: "empty-state" }, "No element identities scanned yet. Add data-drift=\"role/variant\" to your markup."),
-    ])
-  );
-}
-
-// Every usage iframe (attribute selector, not JS template literal, so
-// element keys/filenames with quotes can't break out).
-function usageIframes(host) {
-  return Array.from(document.querySelectorAll("iframe[data-usage-key]")).filter(
-    (iframe) => iframe.dataset.usageKey === host.file
-  );
-}
-
-function elementSwatch(element) {
-  const swatch = h("div", { class: "element-swatch" }, element.key);
-  for (const [name, value] of Object.entries(element.params)) {
-    swatch.style.setProperty(`--${name}`, value);
-  }
-  return swatch;
-}
-
-function livePreviewSet(key, usage, swatchEl, name, value) {
-  swatchEl.style.setProperty(`--${name}`, value);
-  // The generated stylesheet scopes params as [data-drift="key"] { --name: value; }.
-  // A property set directly on the matching element beats one inherited from
-  // <html>, so the preview must target that element, not documentElement —
-  // and only that element, not every data-drift identity on the page.
-  for (const host of usage) {
-    for (const iframe of usageIframes(host)) {
-      if (!iframe.contentDocument) continue;
-      try {
-        const targets = iframe.contentDocument.querySelectorAll(`[data-drift="${key}"]`);
-        for (const target of targets) target.style.setProperty(`--${name}`, value);
-      } catch (_err) {
-        // Cross-origin — shouldn't happen (same origin), ignore defensively.
-      }
+  function tileFor(el, kind, rect) {
+    const id = `element:${el.key}`;
+    const sig = JSON.stringify([el.params, kind, el.state]);
+    let rec = tiles.get(id);
+    if (!rec) {
+      const tile = createTile({ id, ...tileFields(el), thumb: elementSample(el, kind), data: tileData(el, kind) });
+      rec = { tile, sig };
+      tiles.set(id, rec);
+    } else if (rec.sig !== sig) {
+      rec.sig = sig;
+      rec.tile.update(tileFields(el));
+      rec.tile.el.querySelector(".tile-shot").replaceChildren(elementSample(el, kind));
+      Object.assign(rec.tile.el.dataset, tileData(el, kind));
     }
+    rec.tile.rect = () => rect;
+    return rec.tile;
   }
+
+  function show(list) {
+    const groups = KINDS.map((kind) => ({
+      kind,
+      list: list.map((el) => ({ el, kind: elementKind(el) })).filter((e) => e.kind === kind)
+        .sort((a, b) => (a.el.key < b.el.key ? -1 : a.el.key > b.el.key ? 1 : 0)),
+    })).filter((g) => g.list.length);
+    const rects = columnsLayout(groups.map((g) => g.list.length), TILE);
+    const items = groups.flatMap((g, c) => g.list.map((e, r) => tileFor(e.el, g.kind, rects[c][r])));
+    const ids = new Set(items.map((t) => t.id));
+    for (const id of [...tiles.keys()]) if (!ids.has(id)) tiles.delete(id);
+    canvas.setItems(items);
+    canvas.overlay(groups.map((g, c) => {
+      const head = h("div", { class: "kind-head" }, KIND_LABEL[g.kind]);
+      head.style.left = `${c * (TILE.w + TILE.colGap)}px`;
+      return head;
+    }));
+  }
+
+  const refresh = async () => show(await api.listElements());
+  await refresh();
+  return { data: refresh, elements: refresh, dispose: canvas.dispose };
 }
 
-function paramRow(key, name, current, diffRow, usage, swatchEl, onCommit) {
-  const drifted = diffRow && diffRow.drifted;
-  return h("div", { class: `param-row${drifted ? " drift" : ""}` }, [
-    h("span", { class: "name" }, name),
-    h("input", {
-      value: current,
-      oninput: (e) => livePreviewSet(key, usage, swatchEl, name, e.target.value),
-      onchange: (e) => onCommit(name, e.target.value),
-    }),
-    h("span", { class: "preferred" },
-      diffRow && diffRow.preferred ? `preferred: ${diffRow.preferred} (${diffRow.scope})` : "no preference set"),
-  ]);
-}
-
-export async function elementDetailView(container, { api, params, rerender }) {
+export async function elementDetailView(container, { api, params, keymap, rerender, win = window }) {
+  container.classList.add("main-board");
   const key = params.key;
-  const items = await api.listElements();
-  const element = items.find((e) => e.key === key);
-  if (!element) {
+  const list = await api.listElements();
+  const found = list.find((e) => e.key === key);
+  if (!found) {
     container.appendChild(h("div", { class: "empty-state" }, `Element "${key}" not found.`));
     return;
   }
+  const id = found.id;
+  const load = async () => {
+    const [element, usage] = await Promise.all([api.getElement(id), api.elementUsage(id)]);
+    return { element, usage };
+  };
+  let { element, usage } = await load();
 
-  const [detail, usage] = await Promise.all([api.getElement(element.id), api.elementUsage(element.id)]);
-  const diffByParam = Object.fromEntries((detail.diff || []).map((row) => [row.param, row]));
+  const frames = new Map(); // file -> frame
+  let order = [];
+  let rects = [];
+  let swatch = null;
 
-  // The server broadcasts an "elements" SSE event on every successful
-  // PATCH/approve to /api/elements/* (server/app.py's _delegate), which
-  // main.js turns into a full router.render(). Calling rerender() here too
-  // would tear down and reload every usage iframe twice per commit — the
-  // SSE path is the only re-render trigger; this function only needs to
-  // handle the failure case (the live preview never had a chance to leave
-  // a stale, unsaved value on screen).
+  function layout() {
+    rects = rowLayout(order.map((f) => f.height));
+    order.forEach((f, i) => { f.rect = () => rects[i]; });
+  }
+
+  function relayout() {
+    layout();
+    for (const f of order) canvas.place(f.id);
+  }
+
+  // Every [data-drift] node of this element in every frame (CSS.escape: keys carry "/").
+  function livePreview(name, value) {
+    swatch.style.setProperty(`--${name}`, value);
+    for (const f of frames.values()) {
+      const d = f.iframe?.contentDocument;
+      if (!d) continue;
+      for (const node of d.querySelectorAll(`[data-drift="${CSS.escape(element.key)}"]`)) node.style.setProperty(`--${name}`, value);
+    }
+  }
+
   async function commit(name, value) {
     try {
-      await api.patchElementParams(element.id, { [name]: value });
+      await api.patchElementParams(id, { [name]: value });
     } catch (err) {
-      livePreviewSet(element.key, usage, swatch, name, element.params[name] || "");
-      alert(`Failed to save ${name}: ${err.message}`);
+      livePreview(name, element.params[name] || "");
+      win.alert(`Failed to save ${name}: ${err.message}`);
       await rerender();
     }
   }
 
-  async function approveAll() {
+  async function approve() {
     try {
-      await api.approveElement(element.id, { scope: "element" });
+      await api.approveElement(id, { scope: "element" });
     } catch (err) {
-      alert(`Failed to approve: ${err.message}`);
+      win.alert(`Failed to approve: ${err.message}`);
       await rerender();
     }
   }
 
-  const paramNames = Array.from(new Set([...Object.keys(element.params), ...Object.keys(diffByParam)]));
-  const swatch = elementSwatch(element);
+  function paramRow(name, diffRow) {
+    const drifted = Boolean(diffRow && diffRow.drifted);
+    const preferred = diffRow && diffRow.preferred != null
+      ? `preferred: ${diffRow.preferred} (${diffRow.scope})${drifted ? " · drifted" : ""}`
+      : "no preferred value yet";
+    return h("div", { class: `param-row${drifted ? " drift" : ""}` }, [
+      h("span", { class: "name" }, name),
+      h("input", {
+        value: element.params[name] ?? "", "data-param": name,
+        oninput: (e) => livePreview(name, e.target.value),
+        onchange: (e) => commit(name, e.target.value),
+      }),
+      h("span", { class: "preferred" }, preferred),
+    ]);
+  }
 
-  container.appendChild(
-    h("div", {}, [
-      h("div", { class: "section-title" }, element.key),
-      h("div", { class: "element-detail" }, [
-        h("div", { class: "element-params" }, [
-          swatch,
-          ...paramNames.map((name) =>
-            paramRow(element.key, name, element.params[name] || "", diffByParam[name], usage, swatch, commit)
-          ),
-          h("button", { class: "btn primary", onclick: approveAll, style: { marginTop: "16px" } }, "Approve current values"),
-        ]),
-        h("div", {}, [
-          h("div", { class: "section-title" }, `Used in (${usage.length})`),
-          usage.length
-            ? h("div", { class: "usage-grid" }, usage.map((u) =>
-                h("div", { class: "card" }, [
-                  h("div", { class: "card-preview" }, [
-                    previewIframe({ src: `/design/${u.file}`, "data-usage-key": u.file }),
-                  ]),
-                  h("div", { class: "card-body" }, [h("div", { class: "card-meta" }, `${u.host_type} #${u.host_id}  ${u.file}`)]),
-                ])
-              ))
-            : h("div", { class: "empty-state" }, "Not referenced anywhere yet."),
-        ]),
+  function inspector() {
+    const kind = elementKind(element);
+    const diff = Object.fromEntries((element.diff || []).map((r) => [r.param, r]));
+    const names = [...new Set([...Object.keys(element.params), ...Object.keys(diff)])];
+    swatch = elementSample(element, kind);
+    const files = new Set(usage.map((u) => u.file)).size;
+    return [h("div", { class: "inspector-section" }, [
+      h("div", { class: "section-title" }, "Element"),
+      h("div", { class: "inspector-name" }, [
+        h("span", { class: "inspector-title" }, element.key),
+        h("span", { class: `st status-${element.state}` }, element.state),
       ]),
-    ])
-  );
+      h("div", { class: "card-meta" }, `Used in ${files} file${files === 1 ? "" : "s"} · edits show on every frame`),
+      swatch,
+      ...names.map((n) => paramRow(n, diff[n])),
+      h("div", { class: "card-actions" }, h("button", { class: "btn primary", "data-action": "approve", onclick: approve }, "Approve current values")),
+    ])];
+  }
+
+  const emptyNote = h("div", { class: "board-empty-hint" }, [
+    h("h2", {}, "Not used in any design file yet."),
+    h("code", { "data-canvas-ignore": "" }, `data-drift="${key}"`),
+  ]);
+  const canvas = createCanvas(container, { keymap, win, help: DETAIL_HELP, emptyNote, inspector });
+
+  const captionOf = (file) => {
+    const hosts = usage.filter((u) => u.file === file).map((u) => `${u.host_type} #${u.host_id}`);
+    return `${file} — ${hosts.join(", ")}`;
+  };
+
+  function sync() {
+    const files = [...new Set(usage.map((u) => u.file))];
+    for (const file of [...frames.keys()]) if (!files.includes(file)) frames.delete(file);
+    order = files.map((file) => {
+      let f = frames.get(file);
+      if (f) {
+        f.cap.textContent = captionOf(file);
+      } else {
+        f = createFrame({ id: `file:${file}`, file, caption: captionOf(file), onMeasured: relayout });
+        f.iframe.dataset.usageKey = file;
+        frames.set(file, f);
+      }
+      return f;
+    });
+    layout();
+    canvas.setItems(order);
+  }
+
+  // setItems refreshes the inspector; keep the focused param input and its caret.
+  function refreshKeepingFocus() {
+    const active = container.ownerDocument.activeElement;
+    const name = active?.dataset?.param;
+    const caret = name ? [active.selectionStart, active.selectionEnd] : null;
+    sync();
+    if (!name) return;
+    const input = container.querySelector(`.param-row input[data-param="${CSS.escape(name)}"]`);
+    if (!input) return;
+    input.focus();
+    try { input.setSelectionRange(...caret); } catch (_err) { /* not a text input */ }
+  }
+
+  sync();
+
+  async function data() {
+    ({ element, usage } = await load());
+    refreshKeepingFocus();
+  }
+
+  return {
+    data, elements: data,
+    design(files) { for (const f of frames.values()) if (files.includes(f.file)) f.reload(); },
+    dispose: canvas.dispose,
+  };
 }

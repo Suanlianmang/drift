@@ -1,0 +1,60 @@
+<!doctype html>
+<html><head><link rel="stylesheet" href="/ui/css/tokens.css"></head><body><div id="app"></div><pre id="result">pending</pre>
+<script type="module">
+// ?mode=tiles|empty|menu|flow. Stubs fetch/prompt/confirm/alert, reports facts; the test asserts.
+const out = document.getElementById("result");
+const mode = new URLSearchParams(location.search).get("mode");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+try {
+  const calls = [];
+  const mk = (id, name, extra = {}) => ({ id, name, status: "exploring", needs_review: 0, hypothesis: "", focus: "", rationale: "",
+    variants: [{ id: id * 10, file: `c${id}.html`, label: "A", is_selected: 1, status: "exploring" }], selected_file: `c${id}.html`, used_in: [], ...extra });
+  const comps = [mk(1, "Alpha", { needs_review: 1 }), mk(2, "Beta", { variants: [], selected_file: null }), mk(3, "Gamma")];
+  const scr = (id, name) => ({ id, name, parent_id: null, selected_file: `s${id}.html`, status: "exploring" });
+  // Link order is C, A, B: array order is the step order (not alphabetical).
+  const flow = mk(7, "Signup", { screens: [scr(3, "Checkout"), scr(1, "Alpha"), scr(2, "Beta")], variants: [], selected_file: null });
+  window.prompt = (m, d) => { calls.push({ prompt: m }); return "Renamed"; };
+  window.confirm = () => true;
+  window.alert = () => {};
+  window.fetch = async (url, opts = {}) => {
+    const method = opts.method || "GET";
+    if (method !== "GET") calls.push({ method, url, body: opts.body ? JSON.parse(opts.body) : null });
+    let body = {};
+    if (/deltas/.test(url)) body = [];
+    else if (/\/api\/flows\/7$/.test(url)) body = flow;
+    else if (/\/api\/flows$/.test(url)) body = [];
+    else if (/\/api\/components$/.test(url)) body = mode === "empty" ? [] : comps;
+    else if (/\/api\/screens$/.test(url)) body = [scr(1, "Alpha"), scr(2, "Beta")];
+    return { ok: true, status: 200, json: async () => body };
+  };
+  location.hash = mode === "flow" ? "#/flow?id=7" : mode === "empty" ? "#/flows" : "#/components";
+  await import("/ui/js/main.js");
+  await sleep(400);
+  const q = (s) => [...document.querySelectorAll(s)];
+  const r = { calls };
+  if (mode === "tiles") {
+    r.ids = q(".board-tile[data-id]").map((t) => t.dataset.id);
+    r.titles = q(".board-tile .tile-cap b").map((e) => e.textContent.trim());
+    r.meta = q(".board-tile .tile-meta").map((e) => e.textContent.trim());
+    r.review = q(".board-tile").map((t) => t.querySelectorAll(".tile-cap .rv").length);
+    r.none = q(".board-tile .tile-none").length;
+    const t = q(".board-tile")[2];
+    for (const type of ["pointerdown", "pointerup", "click"]) t.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: 5, clientY: 5 }));
+    await sleep(300);
+    r.hash = location.hash;
+  } else if (mode === "empty") {
+    r.hint = q(".board-empty-hint code").map((e) => e.textContent);
+    r.tiles = q(".board-tile").length;
+  } else if (mode === "menu") {
+    const open = async () => { q(".board-tile .tile-more")[0].click(); await sleep(100); };
+    const act = async (key) => { q(`.board-menu button[data-action="${key}"]`)[0]?.click(); await sleep(200); };
+    await open(); await act("rename");
+    await open(); await act("delete");
+  } else if (mode === "flow") {
+    r.steps = q(".board-step").map((s) => ({ id: s.dataset.screenId, step: s.dataset.step }));
+    r.nums = q(".step-num").map((e) => e.textContent.trim());
+    r.paths = q("svg.board-conn path.conn").length;
+  }
+  out.textContent = JSON.stringify(r);
+} catch (e) { out.textContent = JSON.stringify({ error: String(e) }); }
+</script></body></html>
