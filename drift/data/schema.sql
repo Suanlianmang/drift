@@ -290,3 +290,42 @@ CREATE TABLE IF NOT EXISTS color_combo_members (
     position     INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (combo_id, color_ref_id)
 );
+
+-- ---------------------------------------------------------------------------
+-- Board positions (g-016): where a variant frame sits on its entity's board.
+-- Keyed (entity_type, variant_id); rows go away with their variant (triggers).
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS board_positions (
+    entity_type TEXT    NOT NULL CHECK (entity_type IN ('screen', 'component')),
+    variant_id  INTEGER NOT NULL CHECK (variant_id > 0),
+    x           REAL    NOT NULL CHECK (x BETWEEN -1e9 AND 1e9),
+    y           REAL    NOT NULL CHECK (y BETWEEN -1e9 AND 1e9),
+    PRIMARY KEY (entity_type, variant_id)
+) WITHOUT ROWID;
+
+CREATE TRIGGER IF NOT EXISTS board_positions_screen_variant_delete
+AFTER DELETE ON screen_variants
+BEGIN
+    DELETE FROM board_positions WHERE entity_type = 'screen' AND variant_id = OLD.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS board_positions_component_variant_delete
+AFTER DELETE ON component_variants
+BEGIN
+    DELETE FROM board_positions WHERE entity_type = 'component' AND variant_id = OLD.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS board_positions_screen_variant_move
+AFTER UPDATE OF screen_id ON screen_variants
+WHEN NEW.screen_id IS NOT OLD.screen_id
+BEGIN
+    DELETE FROM board_positions WHERE entity_type = 'screen' AND variant_id = OLD.id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS board_positions_component_variant_move
+AFTER UPDATE OF component_id ON component_variants
+WHEN NEW.component_id IS NOT OLD.component_id
+BEGIN
+    DELETE FROM board_positions WHERE entity_type = 'component' AND variant_id = OLD.id;
+END;

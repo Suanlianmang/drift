@@ -41,7 +41,7 @@ class EntityDetailBoardLook(unittest.TestCase):
         for label in ("Fit", "100%", "+"):
             self.assertIn(label, r["buttons"])
         self.assertTrue(any(b in ("-", "−", "–") for b in r["buttons"]), r["buttons"])
-        self.assertNotIn("Tidy", r["buttons"])
+        self.assertIn("Tidy", r["buttons"])  # g-016 (t-042): the pill gains Tidy
 
 
 if __name__ == "__main__":
