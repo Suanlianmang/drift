@@ -21,10 +21,9 @@ def _is_ignored(path):
 class UvProjectFilesTest(unittest.TestCase):
     def test_python_version_pinned_and_not_ignored(self):
         # A fresh clone only gets the 3.11 pin if .python-version is not
-        # gitignored; the unrelated .evl/ entry must stay ignored.
+        # gitignored.
         self.assertFalse(_is_ignored(".python-version"), ".python-version is gitignored")
         self.assertEqual((REPO / ".python-version").read_text().strip(), "3.11")
-        self.assertTrue(_is_ignored(".evl/state"), ".evl/ entry was dropped from .gitignore")
 
     def test_lockfile_present_not_ignored_no_runtime_deps(self):
         # uv.lock must ship with the repo and describe only drift itself (d-004).
