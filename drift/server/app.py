@@ -51,7 +51,28 @@ def _json_error(handler: BaseHTTPRequestHandler, message: str, status: int) -> N
     _send(handler, status, {"Content-Type": "application/json"}, json.dumps({"error": message}).encode("utf-8"))
 
 
+def _host_allowed(host: str | None, port: int) -> bool:
+    """True iff host is localhost/127.0.0.1/[::1] with exactly the bound port (DNS-rebinding defence)."""
+    assert isinstance(port, int) and port > 0, "port must be a positive int"
+    if not host:
+        return False
+    name, sep, host_port = host.rpartition(":")
+    if not sep or host_port != str(port):
+        return False
+    return name.lower() in ("localhost", "127.0.0.1", "[::1]")
+
+
 class DriftHandler(BaseHTTPRequestHandler):
+
+    def parse_request(self) -> bool:
+        """Reject any request whose Host is not this server's loopback address, before routing."""
+        if not super().parse_request():
+            return False
+        port = self.server.server_address[1]
+        if not _host_allowed(self.headers.get("Host"), port):
+            _json_error(self, "host not allowed", 403)
+            return False
+        return True
 
     def log_message(self, *_args) -> None:
         pass  # suppress default per-request logging
