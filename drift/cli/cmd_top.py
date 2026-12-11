@@ -490,7 +490,7 @@ def _cmd_add_variant(args: argparse.Namespace) -> dict:
 def _running_server_info() -> dict | None:
     """Return {"pid", "port", "js_nonce", "root"} for a live drift server, else None.
 
-    Reads ~/.drift/server.json, written by server/app.py's serve() — the
+    Reads .drift/server.json, written by server/app.py's serve() — the
     only source of truth for what port/nonce a separately-started server
     actually bound (the CLI's own DRIFT_PORT env var is unrelated to that).
 

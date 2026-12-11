@@ -394,7 +394,7 @@ def _remove_server_info() -> None:
 def serve(host: str, port: int) -> None:
     """Start the drift server. Blocks forever (or until interrupted).
 
-    Writes ~/.drift/server.pid and ~/.drift/server.json on start and removes
+    Writes .drift/server.pid and .drift/server.json on start and removes
     them on exit (normal or signaled) — `drift serve --stop` / `--restart`
     and the CLI's _running_server_info() both depend on server.json existing
     while the server is alive.
