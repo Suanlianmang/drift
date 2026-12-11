@@ -23,6 +23,9 @@ from drift.server import api, sse, static
 
 _UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 
+# Largest request body the server will read (d-012).
+_MAX_BODY_BYTES = 32 * 1024 * 1024
+
 _RE_UI = re.compile(r"^/ui/([\w./\-]+)$")
 _RE_DESIGN = re.compile(r"^/design/(.+)$")
 _RE_SCREENSHOTS = re.compile(r"^/screenshots/(.+)$")
@@ -62,6 +65,21 @@ def _host_allowed(host: str | None, port: int) -> bool:
     return name.lower() in ("localhost", "127.0.0.1", "[::1]")
 
 
+def _content_length_error(raw: str | None) -> tuple[int, str] | None:
+    """Classify a Content-Length header: (status, message) when unusable, None when readable."""
+    if raw is None or raw == "":
+        return None
+    try:
+        length = int(raw.strip())
+    except ValueError:
+        return 400, "invalid Content-Length"
+    if length < 0:
+        return 400, "invalid Content-Length"
+    if length > _MAX_BODY_BYTES:
+        return 413, "request body too large"
+    return None
+
+
 class DriftHandler(BaseHTTPRequestHandler):
 
     def parse_request(self) -> bool:
@@ -81,17 +99,22 @@ class DriftHandler(BaseHTTPRequestHandler):
     # helpers
     # ------------------------------------------------------------------
 
-    def _read_body(self) -> bytes:
-        length = int(self.headers.get("Content-Length", 0))
+    def _read_body(self) -> bytes | None:
+        """Read the request body; None means an error response was already sent."""
+        raw = self.headers.get("Content-Length")
+        err = _content_length_error(raw)
+        if err:
+            _json_error(self, err[1], err[0])
+            return None
+        length = int(raw) if raw else 0
         return self.rfile.read(length) if length > 0 else b""
 
     def _query_dict(self, query_string: str) -> dict:
         return parse_qs(query_string)
 
-    def _parse_multipart_file(self) -> bytes | None:
+    def _parse_multipart_file(self, body: bytes) -> bytes | None:
         from email.parser import BytesParser
         content_type = self.headers.get("Content-Type", "")
-        body = self._read_body()
         raw = f"Content-Type: {content_type}\r\n\r\n".encode() + body
         msg = BytesParser().parsebytes(raw)
         for part in msg.walk():
@@ -213,6 +236,8 @@ class DriftHandler(BaseHTTPRequestHandler):
             _json_error(self, "cross-origin request rejected", 403)
             return
         body = self._read_body()
+        if body is None:
+            return
         status, headers, response_body = api.handle(method, parsed.path, self._query_dict(parsed.query), body)
         _send(self, status, headers, response_body)
         if status < 400 and parsed.path.startswith("/api/elements"):
@@ -321,7 +346,10 @@ class DriftHandler(BaseHTTPRequestHandler):
         if not self._origin_allowed():
             _json_error(self, "cross-origin request rejected", 403)
             return
-        file_bytes = self._parse_multipart_file()
+        body = self._read_body()
+        if body is None:
+            return
+        file_bytes = self._parse_multipart_file(body)
         if file_bytes is None:
             _json_error(self, "No file in request", 400)
             return
