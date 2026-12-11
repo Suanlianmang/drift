@@ -15,7 +15,6 @@ const START_H = 900;
 const MIN_H = 200;
 const DRAG_PX = 4;
 const ZOOM_STEP = 1.25;
-const GRID = 24;
 const HELP = [
   ["F", "Fit all frames"],
   ["1", "Actual size (selected frame, or centre)"],
@@ -42,10 +41,6 @@ function deltaRow(delta) {
 export function createBoard(container, { entityType, entity, deltas, api, keymap, rerender, win = window }) {
   const doc = win.document;
   let variants = entity.variants || [];
-  if (!variants.length) {
-    container.appendChild(h("div", { class: "empty-state" }, "No variants yet."));
-    return { design() {}, elements() {}, data: rerender, dispose() {} };
-  }
 
   const css = win.getComputedStyle(doc.documentElement);
   const zoomMs = parseDurationMs(css.getPropertyValue("--board-zoom-ms"));
@@ -67,9 +62,9 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   const pct = h("span", { class: "zoom-pct" }, "100%");
   const zoomBtn = (label, title, fn) => h("button", { class: "zoom-btn", title, "aria-label": title, onclick: fn }, label);
   const zoomPill = h("div", { class: "board-zoom" }, [
-    zoomBtn("\u2212", "Zoom out", () => stepZoom(1 / 1.25)),
+    zoomBtn("\u2212", "Zoom out", () => stepZoom(1 / ZOOM_STEP)),
     pct,
-    zoomBtn("+", "Zoom in", () => stepZoom(1.25)),
+    zoomBtn("+", "Zoom in", () => stepZoom(ZOOM_STEP)),
     h("span", { class: "zoom-sep" }),
     zoomBtn("Fit", "Fit all frames (F)", () => fit()),
     zoomBtn("100%", "Actual size (1)", () => actualSize()),
@@ -79,7 +74,8 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     ...HELP.map(([key, what]) => h("div", { class: "help-row" }, [h("kbd", {}, key), h("span", {}, what)])),
   ]);
   const helpBtn = h("button", { class: "board-help-btn", title: "Board keys", "aria-label": "Board keys", onclick: () => { help.hidden = !help.hidden; } }, "?");
-  const board = h("div", { class: "board" }, [world, inspector, zoomPill, helpBtn, help]);
+  const emptyNote = h("div", { class: "board-empty" }, "No variants yet.");
+  const board = h("div", { class: "board" }, [world, emptyNote, inspector, zoomPill, helpBtn, help]);
   container.appendChild(board);
 
   // ---- geometry -----------------------------------------------------------
@@ -89,6 +85,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   }
 
   function allRect() {
+    if (!frames.size) return null;
     const rects = [...frames.values()].map(frameRect);
     return {
       x0: Math.min(...rects.map((r) => r.x0)), y0: 0,
@@ -349,10 +346,13 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   board.addEventListener("click", onClick);
   board.addEventListener("dblclick", onDblClick);
 
-  function fit() { if (!focusId) animateTo(fitView(allRect(), viewport())); }
+  function fit() {
+    const all = allRect();
+    if (!focusId && all) animateTo(fitView(all, viewport()));
+  }
 
   function actualSize() {
-    if (focusId) return;
+    if (focusId || !frames.size) return;
     animateTo(centreView(selId ? frameRect(frames.get(selId)) : null, viewport(), 1, view));
   }
 
@@ -370,7 +370,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
       if (focusId) leaveFocus();
       else if (!help.hidden) help.hidden = true;
       else if (selId) setSelected(null);
-      else animateTo(fitView(allRect(), viewport()));
+      else fit();
     },
   }, "board");
 
@@ -408,6 +408,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
       f.cap.textContent = frameLabel(v);
       place(f);
     });
+    emptyNote.hidden = frames.size > 0;
     renderInspector();
   }
 
@@ -420,8 +421,9 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     forwarded = null;
   }
 
+  emptyNote.hidden = frames.size > 0;
   renderInspector();
-  view = fitView(allRect(), viewport());
+  if (frames.size) view = fitView(allRect(), viewport());
   paint();
 
   return { design, data, elements() {}, dispose };

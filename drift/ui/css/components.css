@@ -482,3 +482,16 @@ a.card-title:hover {
   padding: 1px 6px;
   text-align: center;
 }
+
+.board-empty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.board-empty[hidden] {
+  display: none;
+}
