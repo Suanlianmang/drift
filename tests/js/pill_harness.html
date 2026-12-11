@@ -1,0 +1,53 @@
+<!doctype html>
+<html><head><link rel="stylesheet" href="/ui/css/tokens.css"></head><body><div id="app"></div><pre id="result">pending</pre>
+<script type="module">
+// ?mode=list|board|step|find|findtext. Reports facts about the top pill; the test asserts.
+const out = document.getElementById("result");
+const mode = new URLSearchParams(location.search).get("mode");
+const lab = ["Elements", "Components", "Screens", "Flows"];
+try {
+  const mk = (id, name) => ({ id, name, status: "exploring", created_at: `2026-01-0${id}`, hypothesis: "", focus: "", rationale: "",
+    variants: [{ id: id * 10, file: "a.html", label: "A", is_selected: 0, status: "exploring" }], selected_file: null });
+  // Served out of creation order on purpose: ids 1,2,3 = Alpha, Beta, Gamma.
+  const screens = [mk(3, "Gamma"), mk(1, "Alpha"), mk(2, "Beta")];
+  window.fetch = async (url) => {
+    let body = [];
+    const m = /\/api\/screens\/(\d)$/.exec(url);
+    if (m) body = screens.find((s) => s.id === +m[1]);
+    else if (/\/api\/screens$/.test(url)) body = screens;
+    else if (/deltas/.test(url)) body = [];
+    return { ok: true, status: 200, json: async () => body };
+  };
+  location.hash = mode === "list" ? "#/screens" : "#/screen?id=2";
+  await import("/ui/js/main.js");
+  await new Promise((r) => setTimeout(r, 300));
+  const tabEls = (label) => [...document.querySelectorAll("a,button")].filter((e) => e.textContent.trim() === label);
+  const r = { hash: location.hash };
+  const tabs = lab.map((l) => tabEls(l)[0]);
+  r.tabsFound = tabs.map(Boolean);
+  if (tabs.every(Boolean)) {
+    let c = tabs[0].parentElement;
+    while (c && !tabs.every((t) => c.contains(t))) c = c.parentElement;
+    r.tabOrder = [...c.querySelectorAll("a,button")].filter((e) => tabs.includes(e)).map((e) => e.textContent.trim());
+    r.container = c.className;
+    r.oldNav = document.querySelectorAll(".topbar, .back-link, .topbar-detail").length;
+  }
+  r.text = document.body.innerText.slice(0, 2000);
+  const find = (re) => [...document.querySelectorAll("button,a")].find((b) =>
+    re.test((b.getAttribute("aria-label") || "") + " " + (b.title || "")));
+  if (mode === "step") {
+    const click = async (re) => { const b = find(re); if (!b) return null; b.click(); await new Promise((r) => setTimeout(r, 200)); const h = location.hash; location.hash = "#/screen?id=2"; await new Promise((r) => setTimeout(r, 200)); return h; };
+    r.next = await click(/next/i);
+    r.prev = await click(/prev/i);
+  }
+  const fire = (target) => target.dispatchEvent(new KeyboardEvent("keydown", { key: "/", code: "Slash", bubbles: true, cancelable: true }));
+  const findOpen = () => document.querySelectorAll('[role=dialog], input[type=search], input[placeholder*=ind i]').length;
+  if (mode === "find") { fire(document.body); await new Promise((r) => setTimeout(r, 200)); r.findOpen = findOpen(); }
+  if (mode === "findtext") {
+    const i = document.createElement("input"); i.type = "text"; document.body.appendChild(i); i.focus();
+    const before = findOpen();
+    fire(i); await new Promise((r) => setTimeout(r, 200)); r.findOpen = findOpen() - before;
+  }
+  out.textContent = JSON.stringify(r);
+} catch (e) { out.textContent = JSON.stringify({ error: String(e) }); }
+</script></body></html>
