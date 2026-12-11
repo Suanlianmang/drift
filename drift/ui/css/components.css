@@ -269,6 +269,8 @@ a.card-title:hover {
   left: 0;
   transform-origin: 0 0;
   --s: 1;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .board-frame {
