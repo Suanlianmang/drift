@@ -14,7 +14,7 @@ try {
   const pushed = a.push(base, 0, { x: 1000, y: 0 });
   r.push = { rects: pushed, overlap: a.anyOverlap(pushed, 0) };
   const laneDrag = a.laneBounds(pushed, lane0, { dragging: true });
-  const back = a.push(pushed, 0, { x: 0, y: 0 });
+  const back = a.push(base, 0, { x: 0, y: 0 });
   r.lane = {
     lane0, laneDrag,
     laneDragBack: a.laneBounds(back, laneDrag, { dragging: true }),
