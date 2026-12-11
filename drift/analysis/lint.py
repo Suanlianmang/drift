@@ -45,6 +45,8 @@ def check_no_raw_motion(text: str, file: str) -> list[LintIssue]:
         if _RE_RAW_BEZIER.search(value):
             issues.append(LintIssue("no-raw-motion", file, "raw cubic-bezier() in transition/animation — use var(--<name>-ease) from the motion element"))
         for dur in _RE_RAW_DURATION.findall(value):
+            if float(re.sub(r'[a-z]+$', '', dur, flags=re.IGNORECASE)) == 0:
+                continue
             issues.append(LintIssue("no-raw-motion", file, f"raw duration {dur!r} in transition/animation — use var(--<name>-duration) from the motion element"))
     return issues
 

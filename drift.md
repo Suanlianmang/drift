@@ -183,7 +183,7 @@ After any batch of approvals → always `sync-system`.
 
 **Needs-review handoff** — when a design needs human judgment, run `drift screens needs-review --id N` (the dashboard highlights it). Clear it with `drift screens clear-needs-review --id N` when resolved.
 
-**Motion** — record easing/duration as params on a `motion` element, named `<name>-ease` / `<name>-duration` (`drift elements add motion` = `--role motion --variant default`; then `drift elements set --key motion/default --param card-ease --value "cubic-bezier(...)"`, then `drift elements approve --scope global`). Designs use `var(--<name>-ease)` / `var(--<name>-duration)` in transitions and animations, never raw `cubic-bezier()` or ms/s values; lint flags them.
+**Motion** — record easing/duration as params on a `motion` element, named `<name>-ease` / `<name>-duration`: `drift elements add --role motion --variant default` (i.e. `drift elements add motion`), `drift elements set --key motion/default --param card-ease --value "cubic-bezier(0.4, 0, 0.2, 1)"`, then `drift elements approve --scope global --key motion/default`. Designs use `var(--<name>-ease)` / `var(--<name>-duration)` in transitions and animations, never raw `cubic-bezier()` or ms/s values; lint flags them.
 
 ---
 
