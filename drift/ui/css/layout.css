@@ -228,12 +228,6 @@
   padding-top: 96px; /* clear the floating pill */
 }
 
-.grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: var(--space-5);
-}
-
 .section-title {
   font-size: var(--font-size-sm);
   font-weight: var(--weight-semibold);

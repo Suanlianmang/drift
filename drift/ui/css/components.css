@@ -1,54 +1,3 @@
-.card {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.card-preview {
-  aspect-ratio: 4 / 3;
-  background: var(--color-bg);
-  border-bottom: 1px solid var(--color-border);
-  overflow: hidden;
-  position: relative;
-}
-
-.card-preview iframe {
-  position: absolute;
-  top: 0;
-  left: 0;
-  /* Reference viewport width the page renders at — see dom.js's
-     previewIframe, which sets --preview-scale to shrink this down to the
-     container's actual size so the whole page shows, not just a
-     native-scale crop. */
-  width: 480px;
-  /* reset.css sets `img, iframe { max-width: 100% }`, which would clamp
-     this fixed reference width down to the container's own width before
-     the scale transform below ever runs — cancel it so the iframe always
-     renders its full reference-size page. */
-  max-width: none;
-  /* Fallback only, in case JS hasn't run yet — previewIframe immediately
-     sets an inline height (which wins over this) and then replaces it with
-     the page's real measured content height once its own iframe loads. */
-  height: 900px;
-  border: 0;
-  pointer-events: none;
-  transform-origin: top left;
-  transform: scale(var(--preview-scale, 1));
-}
-
-.card-body {
-  padding: var(--space-4);
-}
-
-.card-title {
-  display: block;
-  font-size: var(--font-size-base);
-  font-weight: var(--weight-semibold);
-}
-
 .card-meta {
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
@@ -127,39 +76,6 @@
 }
 .param-row .preferred { flex: 0 0 auto; font-size: var(--font-size-sm); color: var(--color-text-muted); }
 .param-row.drift .preferred { color: var(--color-warn); }
-
-.element-swatch {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-3) var(--space-5);
-  margin-bottom: var(--space-4);
-  background: var(--bg, var(--color-surface));
-  color: var(--fg, var(--text, var(--color-text)));
-  border: 1px solid var(--border, var(--color-border));
-  border-radius: var(--radius, var(--radius-sm));
-  box-shadow: var(--shadow, none);
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-}
-
-.element-detail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
-}
-
-.element-params {
-  max-width: 480px;
-}
-
-.usage-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: var(--space-3);
-}
-
-.usage-grid .card-preview { aspect-ratio: 16 / 10; }
 
 .card-actions {
   display: flex;
@@ -713,4 +629,95 @@ path.conn {
 
 .variant-label {
   flex: 1;
+}
+
+/* ---- elements board (views/elements.js, board/element-sample.js) ---- */
+.kind-head {
+  position: absolute;
+  top: -44px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+  transform: scale(calc(1 / var(--s)));
+  transform-origin: 0 100%;
+}
+
+.st.status-drifted {
+  color: #b25e00;
+}
+
+.st.status-proposed {
+  color: var(--color-text-muted);
+}
+
+.element-sample {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 56px;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.tile-shot .element-sample {
+  position: absolute;
+  inset: 0;
+}
+
+.board-inspector .element-sample {
+  margin: var(--space-4) 0;
+  border-radius: 10px;
+  background: #f4f4f6;
+}
+
+.element-sample.sample-other {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.sample-chip {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px #0002;
+}
+
+.sample-aa {
+  font-size: 40px;
+  color: var(--color-text);
+}
+
+.sample-boxes {
+  display: flex;
+}
+
+.sample-boxes i {
+  width: 28px;
+  height: 28px;
+  border-radius: 4px;
+  background: #0a64ff55;
+}
+
+.sample-motion {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: #0a64ff;
+  animation: drift-sample var(--d, 1s) var(--e, ease) infinite alternate;
+}
+
+@keyframes drift-sample {
+  from { transform: translateX(-40px); }
+  to { transform: translateX(40px); }
+}
+
+.sample-row {
+  font: 12px ui-monospace, Menlo, monospace;
+  color: var(--color-text-muted);
+  white-space: nowrap;
 }

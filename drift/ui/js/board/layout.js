@@ -36,3 +36,14 @@ export function connectorPath(a, b, pad = 24) {
   const x1 = b.x0 - pad;
   return `M ${x0} ${y} L ${x1} ${y} M ${x1 - 14} ${y - 8} L ${x1} ${y} L ${x1 - 14} ${y + 8}`;
 }
+
+// Tile columns: counts[c] tiles stacked in column c. Column c starts at
+// x0 = c * (w + colGap); tile r sits at y0 = r * (h + rowGap).
+export function columnsLayout(counts, { w = 240, h = 120, colGap = 40, rowGap = 70 } = {}) {
+  need(counts.every((n) => Number.isInteger(n) && n >= 0), `counts must be non-negative integers: ${counts}`);
+  return counts.map((n, c) => Array.from({ length: n }, (_, r) => {
+    const x0 = c * (w + colGap);
+    const y0 = r * (h + rowGap);
+    return { x0, y0, x1: x0 + w, y1: y0 + h };
+  }));
+}

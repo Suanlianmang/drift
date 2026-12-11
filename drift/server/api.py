@@ -223,7 +223,7 @@ def handle(method: str, path: str, query: dict, body: bytes, db_path=None) -> Re
 
     if _RE_ELEMENTS.match(path):
         if method == "GET":
-            return _json_response(elements_db.list_elements(db_path))
+            return _json_response([_with_review(e, db_path) for e in elements_db.list_elements(db_path)])
         if method == "POST":
             return _create_element(data, db_path)
 
@@ -232,7 +232,7 @@ def handle(method: str, path: str, query: dict, body: bytes, db_path=None) -> Re
         element_id = int(match.group(1))
         if method == "GET":
             element = elements_db.get_element_by_id(element_id, db_path)
-            return _json_response(element) if element else _error("element not found", 404)
+            return _json_response(_with_review(element, db_path)) if element else _error("element not found", 404)
         if method == "DELETE":
             deleted = elements_db.delete_element(element_id, db_path)
             return _json_response({"deleted": True}) if deleted else _error("not found", 404)
@@ -435,6 +435,12 @@ def _fork_element(element_id: int, data: dict, db_path) -> Response:
     except (ValueError, AssertionError) as exc:
         return _error(str(exc))
     return _json_response(result, 201)
+
+
+def _with_review(element: dict, db_path=None) -> dict:
+    """The element plus its preferred-value diff rows and review state."""
+    diff = prefs_db.diff_current_vs_preferred(element["id"], db_path)
+    return {**element, "diff": diff, "state": prefs_db.review_state(diff)}
 
 
 # ---------------------------------------------------------------------------
