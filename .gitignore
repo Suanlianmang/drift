@@ -8,7 +8,6 @@ wheels/
 
 # Virtual environments
 .venv
-.python-version
 
 # drift per-project data
 .drift/

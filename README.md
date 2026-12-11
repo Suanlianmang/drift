@@ -85,3 +85,15 @@ drift check impl            # compare a shipped implementation file against its 
 ```
 
 Suggestions are surfaced, never auto-applied: `drift suggestions list`, `drift suggestions dismiss --id N`, `drift rules promote --suggestion-id N`.
+
+## Development
+
+Contributors use [uv](https://docs.astral.sh/uv/). Users install with the command in Install above.
+
+```sh
+uv sync                                                  # create .venv from pyproject.toml
+uv run python -m unittest discover -s tests -t .         # full test suite
+uv run --project <repo> drift serve                      # dev server, run from a scratch project dir
+```
+
+Run the dev server from a scratch project (`uv run --project <repo> drift init` once), not a real project. Do not run `install.sh` against your real `~/.drift` while developing.
