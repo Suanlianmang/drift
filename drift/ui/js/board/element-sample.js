@@ -34,7 +34,7 @@ function body(params, kind) {
     return [row];
   }
   if (kind === "motion") {
-    const box = h("span", { class: "sample-motion" });
+    const box = h("span", { class: "sample-box" });
     const d = firstEnding(params, /duration$/);
     const e = firstEnding(params, /(ease|easing)$/);
     if (d !== undefined) box.style.setProperty("--d", d);
