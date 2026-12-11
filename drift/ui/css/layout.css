@@ -73,3 +73,15 @@
   padding: var(--space-7) 0;
   text-align: center;
 }
+
+/* The board fills the viewport below the topbar instead of scrolling the page. */
+#app:has(.main-board) {
+  height: 100%;
+}
+
+.page {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}

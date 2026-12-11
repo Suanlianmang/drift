@@ -215,3 +215,116 @@ a.card-title:hover {
   flex: 0 0 160px;
   color: var(--color-text-muted);
 }
+
+/* ---- variant board (board/board.js) ---- */
+.main.main-board {
+  max-width: none;
+  padding: 0;
+  position: relative;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.board-header {
+  position: absolute;
+  top: var(--space-4);
+  left: var(--space-5);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  pointer-events: none;
+}
+
+.board-title {
+  font-size: var(--font-size-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.board {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+}
+
+.board-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  --s: 1;
+}
+
+.board-frame {
+  position: absolute;
+  top: 0;
+  width: 1440px;
+  background: var(--color-surface);
+  outline: calc(1px / var(--s)) solid var(--color-border);
+  cursor: default;
+}
+
+.board-frame.selected,
+.board-frame.focused {
+  outline: calc(2px / var(--s)) solid var(--color-accent);
+}
+
+.board-frame iframe {
+  width: 1440px;
+  border: 0;
+  background: #fff;
+  pointer-events: none;
+}
+
+.board-caption {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  margin-bottom: calc(8px / var(--s));
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-muted);
+  transform: scale(calc(1 / var(--s)));
+  transform-origin: bottom left;
+}
+
+.board-inspector {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-4);
+  bottom: var(--space-4);
+  width: 320px;
+  overflow-y: auto;
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  cursor: default;
+}
+
+.inspector-section + .inspector-section {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border);
+}
+
+.inspector-title {
+  font-weight: var(--weight-semibold);
+}
+
+.board-inspector .card-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.board-inspector .delta-row {
+  flex-wrap: wrap;
+}
+
+.board-inspector .delta-time {
+  flex-basis: 100%;
+}

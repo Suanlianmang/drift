@@ -31,17 +31,9 @@ def find_chrome() -> str | None:
     return None
 
 
-def run_chrome(url: str, out: Path, width: int, height: int,
-               extra: list[str] | None = None, timeout: int = 30) -> subprocess.CompletedProcess:
-    """Run headless Chrome to screenshot `url` at width x height into `out`.
-
-    The single process-spawn seam in the codebase — capture/bbox.py,
-    cli/cmd_top.py (screenshot), and server/api.py (compare) all call this,
-    never subprocess directly.
-    """
+def _spawn(args: list[str], url: str, timeout: int) -> subprocess.CompletedProcess:
+    """Run headless Chrome with `args` against `url`. The only subprocess.run in drift."""
     assert url, "url must not be empty"
-    assert width > 0, f"width must be positive: {width}"
-    assert height > 0, f"height must be positive: {height}"
 
     chrome = find_chrome()
     if chrome is None:
@@ -56,9 +48,7 @@ def run_chrome(url: str, out: Path, width: int, height: int,
         "--headless=new",
         *(["--no-sandbox"] if running_as_root else []),
         "--disable-gpu",
-        f"--window-size={width},{height}",
-        f"--screenshot={out}",
-        *(extra or []),
+        *args,
         url,
     ]
     try:
@@ -73,3 +63,29 @@ def run_chrome(url: str, out: Path, width: int, height: int,
         return subprocess.CompletedProcess(cmd, returncode=124, stdout="", stderr=f"Chrome timed out after {timeout}s")
     assert result is not None, "subprocess.run returned None"
     return result
+
+
+def run_chrome(url: str, out: Path, width: int, height: int,
+               extra: list[str] | None = None, timeout: int = 30) -> subprocess.CompletedProcess:
+    """Run headless Chrome to screenshot `url` at width x height into `out`.
+
+    capture/bbox.py, cli/cmd_top.py (screenshot) and server/api.py (compare)
+    all call this, never subprocess directly.
+    """
+    assert width > 0, f"width must be positive: {width}"
+    assert height > 0, f"height must be positive: {height}"
+    return _spawn([f"--window-size={width},{height}", f"--screenshot={out}", *(extra or [])], url, timeout)
+
+
+def dump_dom(url: str, width: int = 1280, height: int = 800,
+             extra: list[str] | None = None, timeout: int = 30) -> subprocess.CompletedProcess:
+    """Run headless Chrome and return the serialized DOM of `url` in `.stdout`.
+
+    A virtual-time budget lets module scripts finish before the dump, unless
+    `extra` already sets one. Writes no file.
+    """
+    assert width > 0, f"width must be positive: {width}"
+    assert height > 0, f"height must be positive: {height}"
+    extra = extra or []
+    budget = [] if any(a.startswith("--virtual-time-budget=") for a in extra) else ["--virtual-time-budget=5000"]
+    return _spawn([f"--window-size={width},{height}", "--dump-dom", *budget, *extra], url, timeout)
