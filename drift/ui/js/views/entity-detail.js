@@ -5,15 +5,9 @@
 import { createBoard } from "/ui/js/board/board.js";
 import { h } from "/ui/js/dom.js";
 
-// Small floating way out of the board until the top pill nav exists.
-function exitLink(entityType) {
-  return h("a", { class: "board-exit", href: `#/${entityType}s`, title: "All " + entityType + "s" }, `\u2190 ${entityType[0].toUpperCase()}${entityType.slice(1)}s`);
-}
-
 export function entityDetailView(entityType, label) {
   return async function render(container, { api, params, rerender, keymap }) {
     container.classList.add("main-board");
-    container.appendChild(exitLink(entityType));
     const id = Number(params.id);
     if (!id) {
       container.appendChild(h("div", { class: "empty-state" }, `No ${entityType} id given.`));

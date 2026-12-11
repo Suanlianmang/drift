@@ -1,32 +1,15 @@
-// main.js — bootstrap: nav, hash router, SSE live reload.
+// main.js — bootstrap: top pill, hash router, SSE live reload.
 
 import { api } from "/ui/js/api.js";
 import { h, mount } from "/ui/js/dom.js";
 import { createKeymap } from "/ui/js/keys.js";
+import { createPill } from "/ui/js/pill.js";
 import { createRouter } from "/ui/js/router.js";
 import { connectSSE } from "/ui/js/sse.js";
 import { store } from "/ui/js/store.js";
 import { elementDetailView, elementsListView } from "/ui/js/views/elements.js";
 import { entityListView } from "/ui/js/views/entities.js";
 import { entityDetailView } from "/ui/js/views/entity-detail.js";
-
-// Nav order per design decision: systems (elements, components) before
-// screens, flows last.
-const NAV = [
-  { name: "elements", label: "Elements" },
-  { name: "components", label: "Components" },
-  { name: "screens", label: "Screens" },
-  { name: "flows", label: "Flows" },
-];
-
-// Detail routes (singular) map back to the list route (plural) they belong
-// under, so the topbar highlights the right tab — mirrors elements/element.
-const DETAIL_TO_LIST_ROUTE = {
-  element: "elements",
-  component: "components",
-  screen: "screens",
-  flow: "flows",
-};
 
 const VIEWS = {
   elements: elementsListView,
@@ -43,27 +26,18 @@ const root = document.getElementById("app");
 let router;
 // The current route's live handlers ({design, data, elements, dispose}), if its view returned any.
 let current = null;
+let pill = null;
 const keymap = createKeymap();
 document.addEventListener("keydown", (e) => keymap.handle(e));
-
-// Detail routes are full-viewport boards with their own floating exit control
-// (views/entity-detail.js); only list routes get the flat nav.
-function topbar(name) {
-  if (DETAIL_TO_LIST_ROUTE[name]) return null;
-
-  return h("div", { class: "topbar" }, [
-    h("nav", { class: "nav" }, NAV.map((item) =>
-      h("a", { href: `#/${item.name}`, class: item.name === name ? "active" : "" }, item.label)
-    )),
-  ]);
-}
 
 async function renderRoute(name, view, params) {
   current?.dispose?.();
   current = null;
+  pill?.dispose();
+  pill = createPill({ api, keymap, route: name, params });
   const main = h("div", { class: "main" });
 
-  mount(root, h("div", { class: "page" }, [topbar(name), main]));
+  mount(root, h("div", { class: "page" }, [pill.el, main]));
 
   try {
     current = (await view(main, { api, params, keymap, navigate: (target, p) => { location.hash = `#/${target}${p ? `?${new URLSearchParams(p)}` : ""}`; }, rerender: () => renderRoute(name, view, params) })) || null;

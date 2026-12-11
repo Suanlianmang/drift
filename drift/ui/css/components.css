@@ -233,25 +233,6 @@ a.card-title:hover {
   color: var(--color-text);
 }
 
-.board-exit {
-  position: absolute;
-  top: 24px;
-  left: 28px;
-  z-index: 3;
-  padding: 8px 16px;
-  border-radius: 99px;
-  background: var(--color-surface);
-  box-shadow: 0 2px 10px #0002;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-  transition: background 250ms cubic-bezier(0.25, 0.1, 0.25, 1), color 250ms cubic-bezier(0.25, 0.1, 0.25, 1);
-}
-
-.board-exit:hover {
-  color: var(--color-text);
-  background: var(--color-bg);
-}
-
 .board {
   position: absolute;
   inset: 0;

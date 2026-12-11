@@ -15,6 +15,11 @@ const START_H = 900;
 const MIN_H = 200;
 const DRAG_PX = 4;
 const ZOOM_STEP = 1.25;
+// fitView needs a viewport larger than twice its 48px padding.
+const MIN_VIEWPORT = 100;
+// The floating pill nav covers the top 68px; fitted frames start below it.
+const PILL_CLEAR = 24;
+
 const HELP = [
   ["F", "Fit all frames"],
   ["1", "Actual size (selected frame, or centre)"],
@@ -93,10 +98,16 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     };
   }
 
-  // Board-local viewport: the board minus the inspector on the right.
+  // Board-local viewport: the board minus the inspector on the right. Never below
+  // MIN_VIEWPORT, so a tiny or not-yet-laid-out window cannot make fitView throw.
   function viewport() {
     const rect = board.getBoundingClientRect();
-    return { l: 0, t: 0, r: rect.width - inspector.getBoundingClientRect().width, b: rect.height };
+    return {
+      l: 0,
+      t: PILL_CLEAR,
+      r: Math.max(rect.width - inspector.getBoundingClientRect().width, MIN_VIEWPORT),
+      b: Math.max(rect.height, MIN_VIEWPORT + PILL_CLEAR),
+    };
   }
 
   // ---- paint: one transform write per animation frame ---------------------
