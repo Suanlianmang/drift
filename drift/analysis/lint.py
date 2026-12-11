@@ -16,6 +16,9 @@ from drift.analysis.var_scope import ParamsByKey, ScopeReport, VarScope
 _RE_FONT_WEIGHT = re.compile(r'font-weight\s*:\s*([0-9]{3}|normal|bold)', re.IGNORECASE)
 _RE_BANNED_PHRASES_DEFAULT = ("lorem ipsum", "click here", "todo", "fixme")
 _MAX_CANDIDATE_KEYS = 6
+_RE_MOTION_DECL = re.compile(r'(?<![\w-])(?:transition|animation)(?:-[a-z-]+)?\s*:\s*([^;}]*)', re.IGNORECASE)
+_RE_RAW_BEZIER = re.compile(r'cubic-bezier\s*\(', re.IGNORECASE)
+_RE_RAW_DURATION = re.compile(r'(?<![\w.-])\d*\.?\d+(?:ms|s)\b', re.IGNORECASE)
 
 
 @dataclass
@@ -31,6 +34,18 @@ def check_no_raw_hex(text: str, file: str) -> list[LintIssue]:
     issues = []
     for match in find_raw_hex(text):
         issues.append(LintIssue("no-raw-hex", file, f"raw hex color {match!r} — use a token or element param"))
+    return issues
+
+
+def check_no_raw_motion(text: str, file: str) -> list[LintIssue]:
+    """Flag raw cubic-bezier() and ms/s duration literals in transition/animation declarations."""
+    issues = []
+    for decl in _RE_MOTION_DECL.finditer(text):
+        value = re.sub(r'var\([^)]*\)', '', decl.group(1))
+        if _RE_RAW_BEZIER.search(value):
+            issues.append(LintIssue("no-raw-motion", file, "raw cubic-bezier() in transition/animation — use var(--<name>-ease) from the motion element"))
+        for dur in _RE_RAW_DURATION.findall(value):
+            issues.append(LintIssue("no-raw-motion", file, f"raw duration {dur!r} in transition/animation — use var(--<name>-duration) from the motion element"))
     return issues
 
 
@@ -281,4 +296,5 @@ def run_all(
     issues += check_weights(text, file)
     issues += check_banned_phrase(text, file)
     issues += check_local_root_tokens(text, file)
+    issues += check_no_raw_motion(text, file)
     return issues
