@@ -11,6 +11,7 @@ import sys
 
 from drift import paths
 from drift.cli import render
+from drift.db import migrate
 from drift.cli.cmd_entities import build_entity_subparser, dispatch_entity
 from drift.cli.cmd_top import build_top_parsers, dispatch_top
 from drift.cli.cmd_elements import build_elements_subparser, dispatch_elements
@@ -39,6 +40,10 @@ def _build_parser() -> argparse.ArgumentParser:
 _ENTITY_GROUPS = {"screens": "screen", "components": "component", "flows": "flow"}
 
 
+def upgrade_line(up: migrate.UpgradeResult) -> str:
+    return f"Upgraded .drift/design.db v{up.old_version} → v{up.new_version} (backup: {up.backup.name})."
+
+
 def main(argv: list[str], out) -> int:
     """Parse argv, dispatch, render the result to `out`. Returns process exit code."""
     assert isinstance(argv, list), f"argv must be a list: {type(argv)!r}"
@@ -47,7 +52,9 @@ def main(argv: list[str], out) -> int:
     args = parser.parse_args(argv)
     paths.configure(__import__("pathlib").Path.cwd())
 
+    upgraded = None
     try:
+        upgraded = migrate.upgrade(paths.DB_PATH) if paths.DB_PATH.exists() else None
         if args.group in _ENTITY_GROUPS:
             result = dispatch_entity(_ENTITY_GROUPS[args.group], args)
         elif args.group == "elements":
@@ -60,12 +67,22 @@ def main(argv: list[str], out) -> int:
             result = dispatch_checklist(args)
         else:
             result = dispatch_top(args)
+    except migrate.SchemaError as exc:
+        result = {"kind": "error", "text": str(exc), "data": {"error": str(exc)}}
+        upgraded = None
     except FileNotFoundError as exc:
         result = {"kind": "error", "text": f"{exc} — run 'drift init' first.", "data": {"error": str(exc)}}
     except ValueError as exc:
         result = {"kind": "error", "text": str(exc), "data": {"error": str(exc)}}
     except AssertionError as exc:
         result = {"kind": "error", "text": str(exc), "data": {"error": str(exc)}}
+
+    if upgraded is not None:
+        result["upgrade_line"] = upgrade_line(upgraded)
+        if isinstance(result.get("data"), dict):
+            result["data"]["schema_upgrade"] = {
+                "from": upgraded.old_version, "to": upgraded.new_version, "backup": str(upgraded.backup),
+            }
 
     render.render(result, json_mode=args.json, out=out)
     return 1 if result.get("kind") == "error" else 0

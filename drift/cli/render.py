@@ -17,6 +17,9 @@ def render(result: dict, json_mode: bool, out) -> None:
         print(json.dumps(result["data"]), file=out)
         return
 
+    if result.get("upgrade_line"):
+        print(result["upgrade_line"], file=out)
+
     formatter = _FORMATTERS.get(result["kind"], _format_message)
     for line in formatter(result):
         print(line, file=out)

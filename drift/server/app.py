@@ -416,6 +416,17 @@ def serve(host: str, port: int) -> None:
         sys.exit("drift server already running for this project (.drift/server.pid is locked).")
     _JS_NONCE = ids.token()
 
+    if paths.DB_PATH.exists():
+        from drift.cli import upgrade_line
+        from drift.db import migrate
+        try:
+            upgraded = migrate.upgrade(paths.DB_PATH)
+        except migrate.SchemaError as exc:
+            os.close(lock_fd)
+            sys.exit(str(exc))
+        if upgraded is not None:
+            print(upgrade_line(upgraded))
+
     try:
         from drift.cli.cmd_quality import run_scan
         run_scan()

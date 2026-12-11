@@ -55,9 +55,6 @@ def get_db(db_path: str | Path | None = None) -> sqlite3.Connection:
     return conn
 
 
-_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "data" / "schema.sql"
-
-
 def init_db(db_path: str | Path | None = None) -> None:
     """Create DB schema, project dirs, copy system.md template, load colors.
 
@@ -66,8 +63,7 @@ def init_db(db_path: str | Path | None = None) -> None:
     """
     from drift.db import colors as colors_db
 
-    assert _SCHEMA_PATH.exists(), f"schema.sql not found at {_SCHEMA_PATH!r}"
-    schema_sql = _SCHEMA_PATH.read_text(encoding="utf-8")
+    from drift.db import migrate
 
     using_default = db_path is None
     if using_default:
@@ -75,9 +71,26 @@ def init_db(db_path: str | Path | None = None) -> None:
         paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
         paths.DESIGN_DIR.mkdir(parents=True, exist_ok=True)
 
+    target = db_path if db_path is not None else paths.DB_PATH
+    in_memory = str(target) == ":memory:"
+    if in_memory:
+        get_db(":memory:").close()  # starts the keepalive so the shared DB outlives raw
+    raw = sqlite3.connect(_MEMORY_URI, uri=True, isolation_level=None) if in_memory \
+        else sqlite3.connect(target, isolation_level=None)
+    try:
+        has_tables = raw.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchone() is not None
+        if not has_tables:
+            migrate.create_fresh(raw)
+        elif in_memory:
+            assert migrate.read_version(raw) == migrate.LATEST, "in-memory DB has an old schema"
+    finally:
+        raw.close()
+    if not in_memory and has_tables:
+        migrate.upgrade(Path(target))
+
     conn = get_db(db_path)
-    conn.executescript(schema_sql)
-    conn.commit()
     colors_db.load_default_colors(conn)
     conn.commit()
     conn.close()

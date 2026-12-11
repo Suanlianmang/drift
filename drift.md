@@ -20,7 +20,7 @@ source ~/.zshrc 2>/dev/null || source ~/.bashrc 2>/dev/null || true
 
 ## Step 2 — Check project is initialized
 
-Run `drift screens list`. If it errors, run `drift init`.
+Run `drift screens list`. If it errors, run `drift init`. Every command and server start upgrades an older `.drift/design.db` after a backup to `.drift/design.db.bak-v<old>`; a failed step leaves it unchanged and names the step; a DB newer than drift is refused ("Update drift").
 
 ## Step 2.5 — Ensure server is running
 
