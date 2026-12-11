@@ -11,31 +11,16 @@ drift --help
 ```
 
 - Works → skip to Step 2.
-- `command not found` or any error → install automatically:
+- `command not found` or any error → install automatically, then tell the user: "drift CLI installed. Continuing setup."
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Suanlianmang/drift/main/get.sh | bash
 source ~/.zshrc 2>/dev/null || source ~/.bashrc 2>/dev/null || true
 ```
 
-Tell the user: "drift CLI installed. Continuing setup."
-
----
-
 ## Step 2 — Check project is initialized
 
-```bash
-drift screens list
-```
-
-- Works → skip to Step 3.
-- Errors → initialize:
-
-```bash
-drift init
-```
-
----
+Run `drift screens list`. If it errors, run `drift init`.
 
 ## Step 2.5 — Ensure server is running
 
@@ -53,209 +38,120 @@ sleep 1
 
 Do not tell the user unless the server was just started. If started, say: "Dashboard running at http://localhost:7842"
 
----
-
-## Step 3 — Orient with tree
+## Step 3 — Orient
 
 ```bash
 drift tree
 ```
 
-This gives a complete project overview in one shot. Use it to understand what exists before touching anything. Do not run `screens list` / `components list` / `flows list` separately — `drift tree` replaces all three.
+One-shot project overview; use it before touching anything. It replaces `screens list` / `components list` / `flows list`. Variations:
 
-Alternatively, `drift start` gives a focused session brief: needs-review, active hypotheses, open items, and recent accepted/rejected outcomes in one shot.
-
-For the project-wide reuse briefing — preferred defaults, existing elements, existing components, open suggestions, rules, recent outcomes, in that order — run:
-
-```bash
-drift context
-```
-
-Add `--new-screen "<description>"` to rank existing components as reuse candidates before building something new.
-
-If resuming after a gap or starting a new session with existing work, use `--full` instead:
-
-```bash
-drift tree --full
-```
-
-This adds rationale, all variants with their labels and rationale, and last 3 changes per item — everything needed to orient without running `drift context --type ... --id ...` per item.
+- `drift start` — session brief: needs-review, active hypotheses, open items, recent outcomes.
+- `drift context` — project-wide reuse briefing (preferred defaults, elements, components, open suggestions, rules, recent outcomes, in that order). Add `--new-screen "<description>"` to rank existing components as reuse candidates before building something new.
+- `drift tree --full` — use when resuming after a gap: adds rationale, all variants, and last 3 changes per item.
 
 Read `.drift/system.md` for approved decisions and global rules.
 
----
-
 ## Step 4 — Report to user
 
-Brief summary based on `drift tree` output:
-- Count by type and status (exploring / approved / finalised)
-- Items flagged needs-review
-- Items with 2+ variants ready for decision
-- Items with no variants yet
-
-Keep it short. User directs next steps.
+Brief summary from `drift tree`: count by type and status (exploring / approved / finalised); items flagged needs-review; items with 2+ variants ready for decision; items with no variants yet. Keep it short. User directs next steps.
 
 ---
 
 ## The element identity system (core mechanism)
 
-drift's central idea: shared visual properties live in **element identities**, not in each HTML file.
-
-Mark reusable elements in markup with `data-drift="role/variant"`:
+Shared visual properties live in **element identities**, not in each HTML file. Mark reusable elements with `data-drift="role/variant"`:
 
 ```html
 <button data-drift="button/primary">Save</button>
 <button data-drift="button/danger">Delete</button>
 ```
 
-The server auto-injects a generated `/drift/elements.css` into every served design file, containing one `[data-drift="role/variant"]{--param:value;...}` block per identity — you never link it manually. Design files consume the values via `var(--param)`:
+The server auto-injects a generated `/drift/elements.css` into every served design file, with one `[data-drift="role/variant"]{--param:value;...}` block per identity. Never link it manually. Design files consume values via `var(--param)`:
 
 ```css
 [data-drift="button/primary"] { border-radius: var(--radius); }
 ```
 
-Changing a param on the identity ripples to every screen that uses it — no find-and-replace across files.
+Changing a param on the identity ripples to every screen using it.
 
 Never write a `var()` fallback (`var(--radius, 8px)`). A missing param must visibly break in the screenshot, not silently render a hardcoded value. `drift lint` flags every fallback (`var-fallback`). Fix it by setting the value on the element: `drift elements set --key role/variant --param radius --value 8px`. Params are defined only on `[data-drift]` elements and inherit to descendants, so page-level values (body background, base text color) need a tagged ancestor, e.g. `<body data-drift="surface/page">`.
 
 `drift lint` also flags every `var(--x)` no drift source defines for the file (`unregistered-param`, one per name): x must be a param on one of the file's data-drift elements, or a role/global pref. Declaring `--x` in the file's own CSS doesn't count — register it with `drift elements set`. Files with no data-drift element get no drift params at all.
 
-Lint names the data-drift key that governs each flagged var() when it can work it out: it matches the rule's selector against the file's markup, including markup strings in `<script>`. If no element governs the var, lint tells you to tag the element first. If it can't map the selector, it lists the file's keys. To see what every var() actually resolves to: `drift elements resolve --file f.html [--line N] [--var x] [--unresolved]`. Selector support is limited (tag, class, id, attribute, compounds, descendant/`>`, `:root`); if lint can't map one it lists the file's keys.
+Lint names the data-drift key governing each flagged var() by matching the rule's selector against the file's markup, including markup strings in `<script>`. Selector support is limited (tag, class, id, attribute, compounds, descendant/`>`, `:root`). If no element governs the var, lint says to tag the element first; if it can't map the selector, it lists the file's keys. To see what every var() resolves to: `drift elements resolve --file f.html [--line N] [--var x] [--unresolved]`.
 
-data-drift inside `<script>` is scanned too: write literal keys (no `${...}` interpolation). After upgrading drift, run `drift scan --force` once.
+data-drift inside `<script>` is scanned too: write literal keys (no `${...}` interpolation). After upgrading drift, run `drift scan --force` once. `drift scan` otherwise runs automatically on server start and after add-variant.
 
-```bash
-drift scan                                          # (re)discover data-drift identities in .drift/design/ — runs automatically on server start and after add-variant
-drift elements list
-drift elements show --key button/primary            # current vs preferred params, usage
-drift elements set --key button/primary --param radius --value 8px
-drift elements approve --key button/primary --param radius --scope element|role|global
-drift elements fork --from button/primary --variant danger --reason "destructive action needs its own color"
-drift elements usage --key button/primary
-drift elements resolve --file f.html                # governing data-drift key + resolved value for every var() in the file
-```
+**Approving is deliberate.** `elements set` changes the live value; it becomes a preferred default only on `elements approve --scope element|role|global`. Preferred values resolve element → role → global; `elements show` flags when an element's current value has drifted from its resolved preference. Undo with `elements unset` (live value) / `elements unapprove` (preferred default) — never raw SQL.
 
-**Approving is deliberate.** `set` changes the live value; it does not become a "preferred default" until `approve`. Preferred values resolve element → role → global — `elements show` flags when an element's current value has drifted from its resolved preference. Undo with `elements unset` (live value) / `elements unapprove` (preferred default) — never raw SQL.
-
-**Per-instance override → fork, don't hardcode.** An inline `style="--radius:0"` beats the CSS attribute selector and works, but `drift lint` flags it as a divergence and suggests forking a new identity instead — that keeps the override discoverable and reusable instead of a silent one-off.
+**Per-instance override → fork, don't hardcode.** An inline `style="--radius:0"` beats the attribute selector and works, but `drift lint` flags it as a divergence and suggests `drift elements fork --from button/primary --variant danger --reason "..."`, which keeps the override discoverable and reusable.
 
 ---
 
 ## Before every design iteration — mandatory pre-flight
 
-Before touching any HTML file, run:
+Before touching any HTML file, run `drift context --type screen|component|flow --id N`. Then **respond to the output before generating anything**:
 
-```bash
-drift context --type screen|component|flow --id N
-```
-
-Then **respond to the output before generating anything**:
-
-1. **State constraints** — list which patterns from hypothesis, focus, global rules, and recent changes apply to this iteration. Be explicit: "The hypothesis is X. The focus is Y. These recent rejections apply: Z."
-2. **State the test** — what specific thing is this iteration testing or exploring?
+1. **State constraints** — which patterns from hypothesis, focus, global rules, and recent changes apply. Be explicit: "The hypothesis is X. The focus is Y. These recent rejections apply: Z."
+2. **State the test** — what specific thing is this iteration testing?
 3. **Only then** write or modify HTML.
 
-This is not optional. Context is the input. Generation without grounding is drift (the failure mode this tool is named after).
+Not optional. Generation without grounding is drift (the failure mode this tool is named after). If you cannot state the constraints and the test, run `drift explain` first. If the context ends with `--- GENERATE AGAINST THIS ---`, that is a hard stop — respond to it before proceeding.
 
-If the context ends with `--- GENERATE AGAINST THIS ---`, that is a hard stop — respond to it before proceeding.
+Also check `drift components list` and `drift elements list`. Never reimplement a component or visual pattern that already exists as approved.
 
-Also check for approved components and element identities to reuse:
-
-```bash
-drift components list
-drift elements list
-```
-
-Never reimplement a component or a visual pattern that already exists as approved.
-
-**First iteration rule:** If no HTML file exists yet for this item — skip context, write the HTML first, then run context on the next pass.
+**First iteration rule:** If no HTML file exists yet for this item, skip context, write the HTML first, then run context on the next pass.
 
 ---
 
 ## After every design iteration — mandatory recording
 
-After writing or modifying an HTML file, record what changed using the lightweight log command:
+Record what changed with the lightweight log command:
 
 ```bash
 drift log --type screen|component|flow --id N [--outcome accepted|rejected|revised] "what changed and why"
 ```
 
-One line, one string. Prints the delta ID it created — use that ID later with `record-outcome`.
+It prints the delta ID — use it later with `record-outcome`. Include `--outcome` whenever the result is known; this builds pattern memory and feeds `drift audit`'s rule-promotion detection.
 
-Include `--outcome` whenever the result is known — this builds the project's pattern memory and feeds `drift audit`'s rule-promotion detection.
-
-For structured delta recording (when you need from/to values or specific change types):
+For structured deltas (from/to values or specific change types):
 
 ```bash
 drift screens change --id N \
   --type layout|copy|color|spacing|interaction|other \
-  --target "element name" \
-  --from "previous value" \
-  --to "new value" \
+  --target "element name" --from "previous value" --to "new value" \
   --reason "why this change"
 ```
 
-If the command warns "target was changed N times before", check if this has already been tried and failed before proceeding.
+If it warns "target was changed N times before", check whether this was already tried and failed.
 
-Then take a screenshot and read it:
+Then take a screenshot (`drift screenshot --type screen --id N`, or `--variant-id N`; see CLI Reference and Screenshot options) and read it with the `Read` tool. Never report an iteration as done without seeing the actual output.
 
-```bash
-drift screenshot --type screen --id N
-drift screenshot --variant-id N          # capture a specific variant directly (--type only if N exists in 2+ types)
-```
-
-Read the screenshot with the `Read` tool. Never report an iteration as done without seeing the actual output.
-
-`drift log` and `drift screenshot` both end with a `lint:` line for the file. If it isn't `lint: clean`, run `drift lint --file <f>` and fix `var-fallback` / `unregistered-param` / `no-raw-hex` / `local-root-token` issues before reporting the iteration done. If screenshot warns the server isn't running, start `drift serve` and recapture. A `file://` capture has no drift params.
+`drift log` and `drift screenshot` both end with a `lint:` line. If it isn't `lint: clean`, run `drift lint --file <f>` and fix `var-fallback` / `unregistered-param` / `no-raw-hex` / `local-root-token` issues before reporting done. If screenshot warns the server isn't running, start `drift serve` and recapture. A `file://` capture has no drift params.
 
 ---
 
-## When user gives feedback on a result
+## Feedback, hypothesis, focus, and re-orientation
 
-Record the outcome immediately:
+**User gives feedback on a result** → record the outcome immediately. Find the delta ID from `drift context`, `drift explain`, or the line `drift log` printed. Outcomes are the project's memory.
 
 ```bash
 drift screens record-outcome --delta-id N --outcome "what happened"
 ```
 
-Find the delta ID from `drift context` output, `drift explain`, or the line `drift log` just printed. Outcomes are the memory of the project — always record them.
-
----
-
-## Setting hypothesis and focus
-
-When starting work on an item for the first time, or when the user states a goal:
+**Hypothesis and focus** — set them when first working on an item or when the user states a goal:
 
 ```bash
 drift screens set-hypothesis --id N --hypothesis "what we believe and want to test"
 drift screens set-focus --id N --area "which part of the design to focus on"
 ```
 
-Hypothesis = what you're trying to prove. Focus = where Claude should concentrate — prevents drift into unrelated areas.
+Hypothesis = what you're trying to prove. Focus = where to concentrate. If either is missing and there are 2+ variants or changes, ask the user for them before continuing.
 
-If hypothesis or focus are missing and there are 2+ variants or changes, ask the user to provide them before continuing.
+**Stuck or asked for next steps** → read the recent changes and outcomes in `drift context --type screen --id N`, then propose 1-3 focused next changes grounded in that history.
 
----
-
-## When stuck or asked for next steps
-
-```bash
-drift context --type screen --id N
-```
-
-Read the recent changes and outcomes in the output, then propose 1-3 focused next changes grounded in that history rather than inventing next steps from scratch.
-
----
-
-## Re-orientation after a gap
-
-If resuming work after a break or the context feels unclear:
-
-```bash
-drift explain --type screen|component|flow --id N
-```
-
-This outputs: current state, what's been tried, open questions (changes with no outcome recorded). Use it instead of asking the user to recap.
+**Re-orienting after a gap** → `drift explain --type screen|component|flow --id N` outputs current state, what's been tried, and open questions (changes with no outcome). Use it instead of asking the user to recap.
 
 ---
 
@@ -271,9 +167,9 @@ drift screens set-status --id N --status approved
 drift sync-system
 ```
 
-Rationale is mandatory before `set-status approved`. If missing, ask the user first. `select-variant` carries the chosen variant's own rationale onto the parent automatically when the parent has none yet — pass `--rationale` on `select-variant` to override.
+Rationale is mandatory before `set-status approved`; if missing, ask the user first. `select-variant` carries the chosen variant's own rationale onto the parent when the parent has none yet — pass `--rationale` to override.
 
-**Finalising** — locked, no further changes:
+**Finalising** — locked, no further changes (rationale must already exist):
 
 ```bash
 drift checklist show --type screen --id N            # empty / overflow / error / loading states
@@ -283,25 +179,9 @@ drift screens set-status --id N --status finalised --force  # escape hatch; prin
 drift sync-system
 ```
 
-Rationale must already exist.
+After any batch of approvals → always `sync-system`.
 
-**After any batch of approvals** → always `sync-system`.
-
----
-
-## Needs-review handoff
-
-When a design needs human judgment before continuing:
-
-```bash
-drift screens needs-review --id N
-```
-
-The dashboard highlights it. Clear it when resolved:
-
-```bash
-drift screens clear-needs-review --id N
-```
+**Needs-review handoff** — when a design needs human judgment, run `drift screens needs-review --id N` (the dashboard highlights it). Clear it with `drift screens clear-needs-review --id N` when resolved.
 
 ---
 
@@ -402,62 +282,17 @@ drift update
 # Every command above also accepts a global --json flag for machine-readable output.
 ```
 
----
+## Screenshot options
 
-## Iteration loop (summary)
-
-Every design pass follows this exact sequence — no shortcuts:
-
-```
-drift context           → read output fully
-[state constraints]     → which patterns apply, what is being tested
-[write / edit HTML]     → generate FROM context, not from scratch
-drift screenshot        → see actual output + lint line; fix lint before done
-drift log --outcome     → record what changed, why, and outcome (accepted/rejected/revised)
-[user gives feedback]
-drift record-outcome    → capture the result (only if using screens change)
-```
-
-The step between `drift context` and writing HTML is not optional. If you cannot state the constraints and the test, run `drift explain` first.
-
-If stuck: re-read `drift context` output and propose grounded next steps.
-If re-orienting: `drift explain` → resume from ground truth.
-
----
-
-## Screenshot dynamic states
-
-To capture a UI state without editing the HTML file, use `--class` or `--js`. Both require the drift server to be running.
-
-**`--class SELECTOR:CLASSNAME`** — adds a class to an element before capture. Repeatable.
+`--class SELECTOR:CLASSNAME` (repeatable) adds a class to an element before capture. `--js JS` runs JS in the page before capture. Combine freely. The HTML file is never touched; both are injected server-side at capture time.
 
 ```bash
 drift screenshot --type screen --id 1 \
   --class ".list-pane:select-mode" \
-  --class ".bulk-bar:active"
-```
-
-**`--js JS`** — executes arbitrary JS in the page before capture.
-
-```bash
-drift screenshot --type screen --id 1 \
   --js "document.querySelector('#headerControls').style.display='none'"
 ```
 
-Both flags can be combined. The HTML file is never touched — classes and JS are injected server-side at capture time only.
-
-### Capturing a dashboard route
-
-`--route` captures a dashboard page instead of a design file — the elements list, an element detail page, anything behind a `#/...` hash route:
-
-```bash
-drift screenshot --route elements                  # capture a dashboard page (server must be running)
-drift screenshot --route "#/element?key=button/primary"
-```
-
-`--route` and `--element`/`--js`/`--class`/`compare` need a running server started for this project; on a project mismatch, or a server with no recorded project, run `drift serve --restart`.
-
----
+`--route` captures a dashboard page (elements list, element detail, anything behind a `#/...` hash route) instead of a design file. `--route`, `--element`, `--js`, `--class`, and `compare` need a running server started for this project; on a project mismatch, or a server with no recorded project, run `drift serve --restart`.
 
 ## Dashboard
 
@@ -466,74 +301,46 @@ drift serve          # starts at http://localhost:7842
 drift serve --stop
 ```
 
-Nav order: **Elements → Components → Screens → Flows** — systems before screens, per the tool's own design philosophy.
+Nav order: **Elements → Components → Screens → Flows** — systems before screens.
 
 - **Elements** page: edit params inline; resolved preferred defaults and a live grid of every screen using that identity show alongside.
-- **Compare**: click any card to add it to the compare bar (up to 4), then open `#/compare` — a dedicated full page, not a modal.
-- Live reload: design file edits reload the page.
+- **Compare**: click cards to add them to the compare bar (up to 4), then open `#/compare` — a full page, not a modal.
+- Design file edits live-reload the page.
 
 ---
 
 ## Components — late extraction rule
 
-**Components are extracted late, not upfront.**
+Design happens at the screen level. Extract a component only when the same UI pattern is confirmed in 2+ approved or finalised screens; registering earlier fights the preview mechanics and yields fragments with no benefit. Component registrations are approved pattern records plus agent style reference, not speculative extractions.
 
-Design happens at the screen level. Extract a component only when the same UI pattern is confirmed in 2+ approved or finalised screens. Registering a component speculatively (before that confirmation) fights the preview mechanics and produces fragments with no real benefit.
-
-The drift CLI enforces this:
-
-```bash
-drift components add --name "..."          # blocked if <2 approved/finalised screens
-drift components add --name "..." --force  # bypass guard when you know what you're doing
-```
-
-`drift tree` flags components with fewer than 2 linked screens as `[speculative]`.
-`drift components list` shows a reuse count on each component.
-`drift context --type component --id N` prints the rule as a reminder every pass.
-
-**drift component registrations = approved pattern records + agent style reference**, not speculative extractions.
-
----
+The CLI enforces this: `drift components add --name "..."` is blocked if <2 approved/finalised screens; `--force` bypasses the guard. `drift tree` flags components with fewer than 2 linked screens as `[speculative]`, `drift components list` shows a reuse count, and `drift context --type component --id N` prints the rule every pass.
 
 ## Component reuse (server-side include)
 
-Screen variants can reference shared components instead of copy-pasting HTML/CSS/JS. Add to any screen HTML file:
+Screen variants can reference shared components instead of copy-pasting HTML/CSS/JS:
 
 ```html
 <link rel="drift-component" href="compose.html">
 ```
 
-The drift server inlines the referenced file at serve time — works in the preview drawer, compare page, and `drift screenshot`. Components can reference other components (up to 10 levels deep). If the file is not found, an HTML comment is injected in its place.
-
-Only use `<link rel="drift-component">` when reuse is confirmed (same UI in 2+ finalised screens) — not speculatively.
-
-When writing new screen variants, always check if approved components exist (`drift components list`) — reference them via `<link rel="drift-component">` instead of reimplementing.
-
----
+The server inlines the referenced file at serve time (preview drawer, compare page, `drift screenshot`). Components can nest up to 10 levels deep. A missing file becomes an HTML comment. Use it only when reuse is confirmed (see late extraction rule). When writing new variants, check `drift components list` and reference approved components instead of reimplementing.
 
 ## Inter-screen navigation
 
-Screen HTML files can link to other screens by ID using the `/screen/<id>` route.
-
-The server resolves the ID to whichever variant is currently selected, so links survive file renames and automatically follow variant selection.
+Link screens by ID with `/screen/<id>`. The server resolves it to the currently selected variant, so links survive file renames and follow variant selection.
 
 ```html
 <a href="/screen/2">← Inbox</a>
 <button onclick="location.href='/screen/5'">Review →</button>
-<a href="/screen/3" style="text-decoration:none">Open thread</a>
 ```
 
-Requires the drift server to be running. Falls back to a 404 if no screen matches the ID or the screen has no variants.
+Requires the server running. 404 if no screen matches the ID or the screen has no variants.
 
 ---
 
 ## Updating drift
 
-```bash
-drift update
-```
-
-To update this skill:
+`drift update` updates the CLI. To update this skill:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Suanlianmang/drift/main/skill-install.sh | bash
