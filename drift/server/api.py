@@ -95,9 +95,24 @@ def _parse_body(body: bytes) -> dict:
     if not body:
         return {}
     try:
-        return json.loads(body)
-    except (json.JSONDecodeError, ValueError):
-        return {}
+        parsed = json.loads(body)
+    except ValueError:
+        raise ValueError("body must be valid JSON") from None
+    if not isinstance(parsed, dict):
+        raise ValueError("body must be a JSON object")
+    return parsed
+
+
+def _parse_limit(query: dict) -> int | None:
+    if not query.get("limit"):
+        return None
+    try:
+        limit = int(query["limit"][0])
+    except ValueError:
+        raise ValueError("limit must be a positive integer") from None
+    if limit < 1:
+        raise ValueError("limit must be a positive integer")
+    return limit
 
 
 # ---------------------------------------------------------------------------
@@ -134,7 +149,10 @@ def handle(method: str, path: str, query: dict, body: bytes, db_path=None) -> Re
     assert method in {"GET", "POST", "PUT", "PATCH", "DELETE"}, f"Unsupported method: {method!r}"
     assert path.startswith("/"), f"path must start with '/': {path!r}"
 
-    data = _parse_body(body) if method in {"POST", "PUT", "PATCH"} else {}
+    try:
+        data = _parse_body(body) if method in {"POST", "PUT", "PATCH"} else {}
+    except ValueError as exc:
+        return _error(str(exc))
 
     if method == "GET" and path == "/api/status":
         return _json_response({"status": "ok"})
@@ -249,7 +267,10 @@ def handle(method: str, path: str, query: dict, body: bytes, db_path=None) -> Re
             return _json_response(result) if result is not None else _error("no measurement yet", 404)
 
     if _RE_COLOR_COMBOS.match(path) and method == "GET":
-        limit = int(query["limit"][0]) if query.get("limit") else None
+        try:
+            limit = _parse_limit(query)
+        except ValueError as exc:
+            return _error(str(exc))
         return _json_response(colors_db.list_combos(db_path, limit=limit))
 
     return _error("not found", 404)
