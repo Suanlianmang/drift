@@ -14,6 +14,18 @@ const GAP = 110;
 const START_H = 900;
 const MIN_H = 200;
 const DRAG_PX = 4;
+const ZOOM_STEP = 1.25;
+const GRID = 24;
+const HELP = [
+  ["F", "Fit all frames"],
+  ["1", "Actual size (selected frame, or centre)"],
+  ["Esc", "Leave frame, deselect, then fit"],
+  ["Click", "Select a frame"],
+  ["Double-click", "Focus a frame and interact"],
+  ["Drag", "Pan the canvas"],
+  ["Scroll", "Pan"],
+  ["Ctrl/Cmd + scroll", "Zoom at the pointer"],
+];
 
 function deltaRow(delta) {
   const description = delta.reason
@@ -52,7 +64,22 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
 
   const world = h("div", { class: "board-world" });
   const inspector = h("aside", { class: "board-inspector" });
-  const board = h("div", { class: "board" }, [world, inspector]);
+  const pct = h("span", { class: "zoom-pct" }, "100%");
+  const zoomBtn = (label, title, fn) => h("button", { class: "zoom-btn", title, "aria-label": title, onclick: fn }, label);
+  const zoomPill = h("div", { class: "board-zoom" }, [
+    zoomBtn("\u2212", "Zoom out", () => stepZoom(1 / 1.25)),
+    pct,
+    zoomBtn("+", "Zoom in", () => stepZoom(1.25)),
+    h("span", { class: "zoom-sep" }),
+    zoomBtn("Fit", "Fit all frames (F)", () => fit()),
+    zoomBtn("100%", "Actual size (1)", () => actualSize()),
+  ]);
+  const help = h("div", { class: "board-help", hidden: true }, [
+    h("div", { class: "help-title" }, "Board keys"),
+    ...HELP.map(([key, what]) => h("div", { class: "help-row" }, [h("kbd", {}, key), h("span", {}, what)])),
+  ]);
+  const helpBtn = h("button", { class: "board-help-btn", title: "Board keys", "aria-label": "Board keys", onclick: () => { help.hidden = !help.hidden; } }, "?");
+  const board = h("div", { class: "board" }, [world, inspector, zoomPill, helpBtn, help]);
   container.appendChild(board);
 
   // ---- geometry -----------------------------------------------------------
@@ -79,6 +106,8 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   function paint() {
     world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
     world.style.setProperty("--s", view.s);
+    board.style.backgroundPosition = `${view.x}px ${view.y}px`;
+    pct.textContent = `${Math.round(view.s * 100)}%`;
   }
 
   function schedule() {
@@ -173,7 +202,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   function addFrame(variant, index) {
     const iframe = h("iframe", { src: `/design/${variant.file}`, tabIndex: -1, title: frameLabel(variant) });
     const cap = h("div", { class: "board-caption" }, frameLabel(variant));
-    const el = h("div", { class: "board-frame" }, [cap, iframe]);
+    const el = h("div", { class: "board-frame" }, [cap, h("div", { class: "board-shot" }, [iframe])]);
     const f = { variant, index, el, iframe, cap, height: START_H };
     iframe.style.height = `${START_H}px`;
     iframe.addEventListener("load", () => {
@@ -214,9 +243,21 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     }
   }
 
+  function entitySection() {
+    const rows = [["Hypothesis", entity.hypothesis], ["Focus", entity.focus], ["Rationale", entity.rationale]].filter(([, v]) => v);
+    return h("div", { class: "inspector-section" }, [
+      h("div", { class: "inspector-name" }, [
+        h("span", { class: "inspector-title" }, entity.name),
+        h("span", { class: `badge status-${entity.status}` }, entity.status),
+      ]),
+      rows.length ? h("dl", { class: "inspector-facts" }, rows.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])) : null,
+    ]);
+  }
+
   function renderInspector() {
     const f = frames.get(selId);
     const parts = [];
+    if (!f) parts.push(entitySection());
     if (f) {
       const v = f.variant;
       const isSelected = v.file === selectedFile;
@@ -247,8 +288,12 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     return [e.clientX - rect.left, e.clientY - rect.top];
   }
 
+  function onChrome(el) {
+    return inspector.contains(el) || zoomPill.contains(el) || helpBtn.contains(el) || help.contains(el);
+  }
+
   function onWheel(e) {
-    if (inspector.contains(e.target)) return;
+    if (onChrome(e.target)) return;
     e.preventDefault();
     const m = e.deltaMode === 1 ? 16 : 1;
     if (e.ctrlKey || e.metaKey) {
@@ -261,7 +306,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   }
 
   function onPointerDown(e) {
-    if (e.button !== 0 || inspector.contains(e.target)) return;
+    if (e.button !== 0 || onChrome(e.target)) return;
     tween = null;
     if (frameAt(e)) return;
     drag = { x: e.clientX, y: e.clientY, moved: false };
@@ -304,16 +349,26 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   board.addEventListener("click", onClick);
   board.addEventListener("dblclick", onDblClick);
 
-  const fit = () => { if (!focusId) animateTo(fitView(allRect(), viewport())); };
+  function fit() { if (!focusId) animateTo(fitView(allRect(), viewport())); }
+
+  function actualSize() {
+    if (focusId) return;
+    animateTo(centreView(selId ? frameRect(frames.get(selId)) : null, viewport(), 1, view));
+  }
+
+  function stepZoom(factor) {
+    if (focusId) return;
+    const vp = viewport();
+    animateTo(zoomAt(view, (vp.l + vp.r) / 2, (vp.t + vp.b) / 2, factor));
+  }
+
   const unbind = keymap.bind({
-    "1": () => {
-      if (focusId) return;
-      animateTo(centreView(selId ? frameRect(frames.get(selId)) : null, viewport(), 1, view));
-    },
+    "1": actualSize,
     f: fit,
     "Shift+1": fit,
     Escape: () => {
       if (focusId) leaveFocus();
+      else if (!help.hidden) help.hidden = true;
       else if (selId) setSelected(null);
       else animateTo(fitView(allRect(), viewport()));
     },

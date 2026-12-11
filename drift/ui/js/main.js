@@ -46,17 +46,10 @@ let current = null;
 const keymap = createKeymap();
 document.addEventListener("keydown", (e) => keymap.handle(e));
 
-// Detail routes are one level deep — the flat 4-item nav doesn't tell you
-// where you came from, so it's replaced with a single back link to the
-// list route instead of staying present redundantly alongside it.
+// Detail routes are full-viewport boards with their own floating exit control
+// (views/entity-detail.js); only list routes get the flat nav.
 function topbar(name) {
-  const listRoute = DETAIL_TO_LIST_ROUTE[name];
-  if (listRoute) {
-    const listItem = NAV.find((item) => item.name === listRoute);
-    return h("div", { class: "topbar topbar-detail" }, [
-      h("a", { class: "back-link", href: `#/${listRoute}` }, `← Back to ${listItem.label}`),
-    ]);
-  }
+  if (DETAIL_TO_LIST_ROUTE[name]) return null;
 
   return h("div", { class: "topbar" }, [
     h("nav", { class: "nav" }, NAV.map((item) =>
@@ -70,10 +63,7 @@ async function renderRoute(name, view, params) {
   current = null;
   const main = h("div", { class: "main" });
 
-  mount(root, h("div", { class: "page" }, [
-    topbar(name),
-    main,
-  ]));
+  mount(root, h("div", { class: "page" }, [topbar(name), main]));
 
   try {
     current = (await view(main, { api, params, keymap, navigate: (target, p) => { location.hash = `#/${target}${p ? `?${new URLSearchParams(p)}` : ""}`; }, rerender: () => renderRoute(name, view, params) })) || null;
