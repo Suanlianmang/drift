@@ -318,6 +318,9 @@ class DriftHandler(BaseHTTPRequestHandler):
             sse.unregister(self.wfile)
 
     def _upload_screenshot(self, entity_type: str, variant_id: int) -> None:
+        if not self._origin_allowed():
+            _json_error(self, "cross-origin request rejected", 403)
+            return
         file_bytes = self._parse_multipart_file()
         if file_bytes is None:
             _json_error(self, "No file in request", 400)
