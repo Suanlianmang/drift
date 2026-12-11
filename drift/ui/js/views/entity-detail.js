@@ -1,12 +1,14 @@
 // views/entity-detail.js — #/screen, #/component, #/flow: one entity's detail
 // page. The full-viewport variant board (board/board.js) carries the variants,
-// the floating inspector and the decision log (d-051).
+// the floating inspector and the decision log (d-051); a flow gets its steps
+// board (board/flow.js).
 
 import { createBoard } from "/ui/js/board/board.js";
+import { createFlowBoard } from "/ui/js/board/flow.js";
 import { h } from "/ui/js/dom.js";
 
 export function entityDetailView(entityType, label) {
-  return async function render(container, { api, params, rerender, keymap }) {
+  return async function render(container, { api, params, rerender, keymap, navigate }) {
     container.classList.add("main-board");
     const id = Number(params.id);
     if (!id) {
@@ -23,6 +25,7 @@ export function entityDetailView(entityType, label) {
       return;
     }
 
-    return createBoard(container, { entityType, entity, deltas, api, keymap, rerender });
+    const create = entityType === "flow" ? createFlowBoard : createBoard;
+    return create(container, { entityType, entity, deltas, api, keymap, rerender, navigate });
   };
 }

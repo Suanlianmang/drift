@@ -150,7 +150,7 @@ def handle(method: str, path: str, query: dict, body: bytes, db_path=None) -> Re
     assert path.startswith("/"), f"path must start with '/': {path!r}"
 
     try:
-        data = _parse_body(body) if method in {"POST", "PUT", "PATCH"} else {}
+        data = _parse_body(body) if method in {"POST", "PUT", "PATCH", "DELETE"} else {}
     except ValueError as exc:
         return _error(str(exc))
 

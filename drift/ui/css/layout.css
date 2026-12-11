@@ -11,14 +11,7 @@
   left: 50%;
   z-index: 5;
   transform: translateX(-50%);
-}
-
-.pill-wrap.light {
-  /* The board is always the light canvas of mock B, whatever the system theme. */
-  --color-surface: #ffffff;
-  --color-text: #1d1d1f;
   --color-text-muted: #555;
-  color-scheme: light;
 }
 
 .pill {

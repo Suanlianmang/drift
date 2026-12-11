@@ -112,7 +112,7 @@ export function createPill({ api, keymap, route, params }) {
   const slot = h("span", { class: "pill-step" });
   const findBtn = h("button", { class: "pill-find", type: "button", "aria-label": "Find", "data-tip": "Find  /", onclick: () => openFind() }, searchIcon());
   const dropHost = h("div", { class: "pick-host" });
-  const el = h("div", { class: `pill-wrap${onBoard ? " light" : ""}` }, [
+  const el = h("div", { class: "pill-wrap" }, [
     h("div", { class: "pill" }, [...tabs, slot, h("span", { class: "sep" }), findBtn]),
     dropHost,
   ]);

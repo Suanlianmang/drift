@@ -93,7 +93,7 @@ def _fetch_flow_screens(conn: sqlite3.Connection, flow_id: int) -> list[dict]:
         FROM flow_screens fs
         JOIN screens s ON s.id = fs.screen_id
         WHERE fs.flow_id = ?
-        ORDER BY s.name
+        ORDER BY fs.rowid
         """,
         (flow_id,),
     )

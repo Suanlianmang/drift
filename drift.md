@@ -209,7 +209,7 @@ drift screens set-description --id N --description "..."
 drift screens rename --id N --name "..."
 drift screens delete --id N
 drift screens set-parent --id N --parent N              # screens only
-drift components link --id N --screen N                 # components/flows only
+drift components link --id N --screen N                 # components/flows only; a flow's steps follow link order
 drift components unlink --id N --screen N                # components/flows only
 drift screens select-variant --variant-id N
 drift screens select-variant --id N --file "filename.html" [--rationale "..."]

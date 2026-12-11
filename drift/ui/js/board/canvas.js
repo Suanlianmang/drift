@@ -1,0 +1,359 @@
+// board/canvas.js — the generic pannable, zoomable board. It owns the view, the
+// tween, selection, focus, the zoom pill, the help card and the Esc ladder, and
+// does no I/O. Variant, tile, flow and element boards hand it Items:
+//   { id: string, el: HTMLElement.board-item, rect: () => {x0,y0,x1,y1}, iframe? }
+// All state lives in this closure; setItems patches it in place and never moves
+// the view after the first fit (d-045).
+
+import { h } from "/ui/js/dom.js";
+import {
+  cubicBezier, parseCubicBezier, parseDurationMs, tweenAt,
+  fitView, centreView, zoomAt, panBy,
+} from "/ui/js/board/zoom.js";
+
+const DRAG_PX = 4;
+const ZOOM_STEP = 1.25;
+// fitView needs a viewport larger than twice its 48px padding.
+const MIN_VIEWPORT = 100;
+// The floating pill nav covers the top 68px; fitted items start below it.
+const PILL_CLEAR = 24;
+
+export function createCanvas(container, {
+  keymap, win = window, help = [], emptyNote = null, inspector = null, focusable = true, onPick = null,
+}) {
+  const doc = win.document;
+  const css = win.getComputedStyle(doc.documentElement);
+  const zoomMs = parseDurationMs(css.getPropertyValue("--board-zoom-ms"));
+  const ease = cubicBezier(...parseCubicBezier(css.getPropertyValue("--board-zoom-ease")));
+
+  let view = { x: 0, y: 0, s: 1 };
+  let selId = null;
+  let focusId = null;
+  let tween = null;
+  let raf = 0;
+  let drag = null;
+  let forwarded = null;
+  let fitted = false;
+  let overlayNodes = [];
+  const items = new Map();
+
+  const world = h("div", { class: "board-world" });
+  const inspectorEl = inspector ? h("aside", { class: "board-inspector" }) : null;
+  const pct = h("span", { class: "zoom-pct" }, "100%");
+  const zoomBtn = (label, title, fn) => h("button", { class: "zoom-btn", title, "aria-label": title, onclick: fn }, label);
+  const zoomPill = h("div", { class: "board-zoom" }, [
+    zoomBtn("−", "Zoom out", () => stepZoom(1 / ZOOM_STEP)),
+    pct,
+    zoomBtn("+", "Zoom in", () => stepZoom(ZOOM_STEP)),
+    h("span", { class: "zoom-sep" }),
+    zoomBtn("Fit", "Fit all (F)", () => fit()),
+    zoomBtn("100%", "Actual size (1)", () => actualSize()),
+  ]);
+  const helpCard = h("div", { class: "board-help", hidden: true }, [
+    h("div", { class: "help-title" }, "Board keys"),
+    ...help.map(([key, what]) => h("div", { class: "help-row" }, [h("kbd", {}, key), h("span", {}, what)])),
+  ]);
+  const helpBtn = h("button", { class: "board-help-btn", title: "Board keys", "aria-label": "Board keys", onclick: () => { helpCard.hidden = !helpCard.hidden; } }, "?");
+  const empty = h("div", { class: "board-empty" }, emptyNote);
+  const board = h("div", { class: "board" }, [world, empty, inspectorEl, zoomPill, helpBtn, helpCard]);
+  container.appendChild(board);
+
+  // ---- geometry -----------------------------------------------------------
+  function allRect() {
+    if (!items.size) return null;
+    const rects = [...items.values()].map((it) => it.rect());
+    return {
+      x0: Math.min(...rects.map((r) => r.x0)), y0: Math.min(...rects.map((r) => r.y0)),
+      x1: Math.max(...rects.map((r) => r.x1)), y1: Math.max(...rects.map((r) => r.y1)),
+    };
+  }
+
+  // Board-local viewport: the board minus the inspector on the right. Never below
+  // MIN_VIEWPORT, so a tiny or not-yet-laid-out window cannot make fitView throw.
+  function viewport() {
+    const rect = board.getBoundingClientRect();
+    const inspectorW = inspectorEl ? inspectorEl.getBoundingClientRect().width : 0;
+    return {
+      l: 0,
+      t: PILL_CLEAR,
+      r: Math.max(rect.width - inspectorW, MIN_VIEWPORT),
+      b: Math.max(rect.height, MIN_VIEWPORT + PILL_CLEAR),
+    };
+  }
+
+  function place(id) {
+    const it = items.get(id);
+    if (!it) return;
+    const r = it.rect();
+    Object.assign(it.el.style, {
+      left: `${r.x0}px`, top: `${r.y0}px`, width: `${r.x1 - r.x0}px`, height: `${r.y1 - r.y0}px`,
+    });
+  }
+
+  // ---- paint: one transform write per animation frame ---------------------
+  function paint() {
+    world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
+    world.style.setProperty("--s", view.s);
+    board.style.backgroundPosition = `${view.x}px ${view.y}px`;
+    pct.textContent = `${Math.round(view.s * 100)}%`;
+  }
+
+  function schedule() {
+    if (!raf) raf = win.requestAnimationFrame(frame);
+  }
+
+  function frame(now) {
+    raf = 0;
+    if (tween) {
+      if (tween.t0 === null) tween.t0 = now;
+      const r = tweenAt(tween.from, tween.to, now - tween.t0, zoomMs, ease);
+      view = r.view;
+      if (r.done) {
+        const after = tween.after;
+        tween = null;
+        paint();
+        if (after) after();
+        return;
+      }
+      schedule();
+    }
+    paint();
+  }
+
+  function animateTo(target, after) {
+    tween = { from: view, to: target, t0: null, after };
+    schedule();
+  }
+
+  function jumpTo(next) {
+    tween = null;
+    view = next;
+    schedule();
+  }
+
+  // ---- inspector, selection and focus ----------------------------------------
+  function refreshInspector() {
+    if (inspectorEl) inspectorEl.replaceChildren(...inspector(selId));
+  }
+
+  function select(id) {
+    selId = id;
+    for (const it of items.values()) it.el.classList.toggle("selected", it.id === id);
+    refreshInspector();
+  }
+
+  function forwardEscape(e) {
+    if (e.key === "Escape") keymap.handle(e);
+  }
+
+  function leaveFocus() {
+    const it = items.get(focusId);
+    focusId = null;
+    if (forwarded) forwarded.removeEventListener("keydown", forwardEscape);
+    forwarded = null;
+    if (!it) return;
+    it.el.classList.remove("focused");
+    it.iframe.style.pointerEvents = "";
+    win.focus();
+  }
+
+  function attachForward(it) {
+    try {
+      forwarded = it.iframe.contentDocument;
+      forwarded.addEventListener("keydown", forwardEscape);
+    } catch (_err) {
+      forwarded = null;
+    }
+  }
+
+  function focusItem(id) {
+    const it = items.get(id);
+    if (!focusable || !it || !it.iframe) return;
+    if (focusId && focusId !== id) leaveFocus();
+    focusId = id;
+    select(id);
+    it.el.classList.add("focused");
+    it.iframe.style.pointerEvents = "auto";
+    attachForward(it);
+    animateTo(fitView(it.rect(), viewport()), () => {
+      if (focusId === id) it.iframe.contentWindow.focus();
+    });
+  }
+
+  // ---- items -----------------------------------------------------------------
+  function watchFocus(it) {
+    if (!it.iframe) return;
+    it.iframe.addEventListener("load", () => {
+      if (focusId === it.id) attachForward(it);
+    });
+  }
+
+  function drop(id) {
+    const it = items.get(id);
+    if (focusId === id) leaveFocus();
+    if (selId === id) selId = null;
+    it.el.remove();
+    items.delete(id);
+  }
+
+  function setItems(list) {
+    const keep = new Set(list.map((it) => it.id));
+    for (const id of [...items.keys()]) if (!keep.has(id)) drop(id);
+    for (const it of list) {
+      const old = items.get(it.id);
+      if (old === it) {
+        place(it.id);
+        continue;
+      }
+      if (old) {
+        if (focusId === it.id) leaveFocus();
+        old.el.replaceWith(it.el);
+        it.el.classList.toggle("selected", selId === it.id);
+      } else {
+        world.appendChild(it.el);
+      }
+      items.set(it.id, it);
+      watchFocus(it);
+      place(it.id);
+    }
+    empty.hidden = items.size > 0;
+    refreshInspector();
+    if (!fitted && items.size) {
+      fitted = true;
+      view = fitView(allRect(), viewport());
+      paint();
+    }
+  }
+
+  function overlay(nodes) {
+    for (const n of overlayNodes) n.remove();
+    overlayNodes = nodes;
+    for (const n of nodes) world.appendChild(n);
+  }
+
+  // ---- input -------------------------------------------------------------------------
+  function localPoint(e) {
+    const rect = board.getBoundingClientRect();
+    return [e.clientX - rect.left, e.clientY - rect.top];
+  }
+
+  function onChrome(el) {
+    return Boolean(inspectorEl?.contains(el)) || zoomPill.contains(el) || helpBtn.contains(el) || helpCard.contains(el)
+      || Boolean(el.closest?.("[data-canvas-ignore]"));
+  }
+
+  function itemAt(e) {
+    const el = e.target.closest?.(".board-item");
+    return el && world.contains(el) ? [...items.values()].find((it) => it.el === el) : null;
+  }
+
+  function onWheel(e) {
+    if (onChrome(e.target)) return;
+    e.preventDefault();
+    const m = e.deltaMode === 1 ? 16 : 1;
+    if (e.ctrlKey || e.metaKey) {
+      const [px, py] = localPoint(e);
+      const factor = Math.min(1.25, Math.max(0.8, Math.exp(-e.deltaY * m * (e.ctrlKey ? 0.01 : 0.002))));
+      jumpTo(zoomAt(view, px, py, factor));
+    } else {
+      jumpTo(panBy(view, -e.deltaX * m, -e.deltaY * m));
+    }
+  }
+
+  // Frames are never drag handles (they are selected and focused); tiles are.
+  function onPointerDown(e) {
+    if (e.button !== 0 || onChrome(e.target)) return;
+    tween = null;
+    if (itemAt(e) && !onPick) return;
+    drag = { x: e.clientX, y: e.clientY, moved: false };
+  }
+
+  function onPointerMove(e) {
+    if (!drag) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < DRAG_PX) return;
+    // Capture only once a real drag starts, so a plain click still targets the tile.
+    if (!drag.moved) board.setPointerCapture(e.pointerId);
+    drag.moved = true;
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+    jumpTo(panBy(view, dx, dy));
+  }
+
+  function onPointerUp() {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    if (!moved && !focusId) select(null);
+  }
+
+  function onClick(e) {
+    if (onChrome(e.target)) return;
+    const it = itemAt(e);
+    if (!it || focusId) return;
+    if (onPick) onPick(it.id);
+    else select(it.id);
+  }
+
+  function onDblClick(e) {
+    const it = itemAt(e);
+    if (it && it.id !== focusId && !onChrome(e.target)) focusItem(it.id);
+  }
+
+  board.addEventListener("wheel", onWheel, { passive: false });
+  board.addEventListener("pointerdown", onPointerDown);
+  board.addEventListener("pointermove", onPointerMove);
+  board.addEventListener("pointerup", onPointerUp);
+  board.addEventListener("pointercancel", onPointerUp);
+  board.addEventListener("click", onClick);
+  board.addEventListener("dblclick", onDblClick);
+
+  function fit() {
+    const all = allRect();
+    if (!focusId && all) animateTo(fitView(all, viewport()));
+  }
+
+  function actualSize() {
+    if (focusId || !items.size) return;
+    animateTo(centreView(selId ? items.get(selId).rect() : null, viewport(), 1, view));
+  }
+
+  function stepZoom(factor) {
+    if (focusId) return;
+    const vp = viewport();
+    animateTo(zoomAt(view, (vp.l + vp.r) / 2, (vp.t + vp.b) / 2, factor));
+  }
+
+  const unbind = keymap.bind({
+    "1": actualSize,
+    f: fit,
+    "Shift+1": fit,
+    Escape: () => {
+      if (focusId) leaveFocus();
+      else if (!helpCard.hidden) helpCard.hidden = true;
+      else if (selId) select(null);
+      else fit();
+    },
+  }, "board");
+
+  function dispose() {
+    unbind();
+    if (raf) win.cancelAnimationFrame(raf);
+    raf = 0;
+    tween = null;
+    if (forwarded) forwarded.removeEventListener("keydown", forwardEscape);
+    forwarded = null;
+  }
+
+  empty.hidden = false;
+  refreshInspector();
+  paint();
+
+  return {
+    board, world, setItems, overlay, place, select, fit, refreshInspector, dispose,
+    selectedId: () => selId,
+    focusedId: () => focusId,
+    items: () => items,
+  };
+}

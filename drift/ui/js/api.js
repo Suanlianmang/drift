@@ -7,7 +7,12 @@ async function request(method, path, body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `${method} ${path} failed (${res.status})`);
+  if (!res.ok) {
+    const err = new Error(data.error || `${method} ${path} failed (${res.status})`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 
@@ -23,6 +28,11 @@ export const api = {
   // source for a detail page's variant list.
   getEntity: (entityType, id) => request("GET", `/api/${entityType}s/${id}`),
   entityDeltas: (entityType, id) => request("GET", `/api/${entityType}s/${id}/deltas`),
+  updateEntity: (type, id, fields) => request("PUT", `/api/${type}s/${id}`, fields),
+  deleteEntity: (type, id) => request("DELETE", `/api/${type}s/${id}`),
+  setScreenParent: (id, parentId) => request("PUT", `/api/screens/${id}/parent`, { parent_id: parentId }),
+  linkScreen: (type, id, screenId) => request("POST", `/api/${type}s/${id}/link-screen`, { screen_id: screenId }),
+  unlinkScreen: (type, id, screenId) => request("DELETE", `/api/${type}s/${id}/link-screen`, { screen_id: screenId }),
   selectVariant: (entityType, variantId) => request("PUT", `/api/${entityType}-variants/${variantId}/select`),
 
   listElements: () => request("GET", "/api/elements"),
