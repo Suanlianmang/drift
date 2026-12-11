@@ -4,7 +4,6 @@ sse.py to an actual http.server socket. This is the only module that talks
 to a socket.
 """
 
-import atexit
 import errno
 import json
 import os
@@ -385,23 +384,16 @@ def _bind_first_free(host: str, start: int, tries: int = PORT_TRIES) -> Threadin
 
 
 def _write_server_info(port: int, js_nonce: str) -> None:
-    """Write .drift/server.json: pid + bound port + js_nonce + project root.
+    """Write .drift/server.json: pid + bound port + js_nonce.
 
     cli/cmd_top.py's _running_server_info() reads this back — the CLI
     process's own environment (DRIFT_PORT) has no relation to what port a
     separately-started server actually bound, so this file is the only
-    source of truth for "what port/nonce/project does the live server use".
+    source of truth for "what port/nonce does the live server use".
     server.pid is written by liveness.acquire_server_lock, not here.
-
-    "root" is the resolved project directory this server is serving
-    (paths.DRIFT_DIR's parent, under whatever cwd paths.configure() was
-    called with) — cmd_top.py's _server_project_status compares it
-    against the CLI's own current project so a command run from a
-    different project can't silently act on this one (or vice versa).
     """
     paths.SERVER_INFO_FILE.parent.mkdir(parents=True, exist_ok=True)
-    root = str(paths.DRIFT_DIR.parent.resolve())
-    paths.SERVER_INFO_FILE.write_text(json.dumps({"pid": os.getpid(), "port": port, "js_nonce": js_nonce, "root": root}))
+    paths.SERVER_INFO_FILE.write_text(json.dumps({"pid": os.getpid(), "port": port, "js_nonce": js_nonce}))
 
 
 def _remove_server_info() -> None:
@@ -438,7 +430,6 @@ def serve(host: str, port: int) -> None:
         sys.exit(f"drift server could not bind: {exc}")
     bound = httpd.server_address[1]
     _write_server_info(bound, _JS_NONCE)
-    atexit.register(_remove_server_info)
     signal.signal(signal.SIGTERM, lambda _sig, _frame: (_remove_server_info(), sys.exit(0)))
     signal.signal(signal.SIGINT, lambda _sig, _frame: (_remove_server_info(), sys.exit(0)))
 

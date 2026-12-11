@@ -88,8 +88,6 @@ class ServeStartupTest(_ServeCase):
         for info in (info_a, info_b):
             with urllib.request.urlopen(f"http://127.0.0.1:{info['port']}/", timeout=5) as res:
                 self.assertEqual(res.status, 200)
-        self.assertEqual(info_a["root"], str(a.resolve()))
-        self.assertEqual(info_b["root"], str(b.resolve()))
         for proc, project in ((proc_a, a), (proc_b, b)):
             proc.send_signal(signal.SIGTERM)
             proc.wait(10)

@@ -4,10 +4,15 @@ explain, suggest, log, serve, add-variant, screenshot, update.
 """
 
 import argparse
+import json
+import os
 import shutil as _shutil
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
+from typing import Callable
 
 import difflib
 
@@ -20,8 +25,12 @@ from drift.db import entities as entities_db
 from drift.db import prefs as prefs_db
 from drift.db import quality as quality_db
 from drift.db import variants as variants_db
+from drift.server import liveness
 
 _ENTITY_TYPES = ("screen", "component", "flow")
+SERVER_HOST = "127.0.0.1"
+STOP_POLL_TRIES = 30
+STOP_POLL_SECONDS = 0.1
 _UPDATE_BASE_URL = "https://raw.githubusercontent.com/Suanlianmang/drift/main"
 
 
@@ -33,8 +42,11 @@ def build_top_parsers(sub) -> None:
 
     p_serve = sub.add_parser("serve", help="Start the drift server")
     p_serve.add_argument("--port", type=int, default=7842)
-    p_serve.add_argument("--stop", action="store_true")
-    p_serve.add_argument("--restart", action="store_true")
+    serve_action = p_serve.add_mutually_exclusive_group()
+    serve_action.add_argument("--stop", action="store_true")
+    serve_action.add_argument("--restart", action="store_true")
+    serve_action.add_argument("--status", action="store_true",
+                              help="Print this project's drift server URL, or that it is not running")
     p_serve.add_argument("--create-db", action="store_true", help="Create the DB schema and .drift/ dirs first if they don't exist yet")
 
     p_av = sub.add_parser("add-variant", help="Add a variant to any item type")
@@ -361,42 +373,65 @@ def _cmd_log(args: argparse.Namespace) -> dict:
     return {"kind": "lines", "lines": lines, "data": {**delta, "lint": summary}}
 
 
+def _stop_server(pid: int, kill: Callable[[int, int], None] = os.kill,
+                 sleep: Callable[[float], None] = time.sleep) -> bool:
+    """SIGTERM a live server and wait for it to release its lock.
+
+    Only call with a pid that liveness.live_server() reported. Returns True
+    once the server is gone, False if it is still live after the wait.
+    Never sends SIGKILL.
+    """
+    assert pid > 0, "pid must be positive"
+    try:
+        kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return True
+    for _ in range(STOP_POLL_TRIES):
+        sleep(STOP_POLL_SECONDS)
+        if liveness.live_server() is None:
+            return True
+    return False
+
+
+def _message(text: str, data: dict) -> dict:
+    return {"kind": "message", "text": text, "data": data}
+
+
+def _plain_error(text: str, data: dict) -> dict:
+    return {"kind": "error", "text": text, "data": data}
+
+
 def _cmd_serve(args: argparse.Namespace) -> dict:
-    import os
-    import signal as _signal
-    import time as _time
+    live = liveness.live_server()
+    stopped = live is None
+    starting = live is not None and (live.pid is None or live.port is None)
 
-    if getattr(args, "stop", False):
-        if not paths.PID_FILE.exists():
-            return {"kind": "message", "text": "drift server not running (no PID file).", "data": {"stopped": False}}
-        pid = int(paths.PID_FILE.read_text().strip())
-        try:
-            os.kill(pid, _signal.SIGTERM)
-            paths.PID_FILE.unlink(missing_ok=True)
-            return {"kind": "message", "text": f"Stopped drift server (PID {pid}).", "data": {"stopped": True}}
-        except ProcessLookupError:
-            paths.PID_FILE.unlink(missing_ok=True)
-            return {"kind": "message", "text": f"Process {pid} not found — PID file removed.", "data": {"stopped": True}}
+    if getattr(args, "status", False):
+        if stopped:
+            return _plain_error("drift server not running.", {"state": "stopped", "port": None, "pid": None})
+        if starting:
+            return _plain_error("drift server starting, retry.", {"state": "starting", "port": None, "pid": live.pid})
+        return _message(f"drift server running at http://{SERVER_HOST}:{live.port} (PID {live.pid}).",
+                        {"state": "running", "port": live.port, "pid": live.pid})
 
-    if getattr(args, "restart", False) and paths.PID_FILE.exists():
-        try:
-            pid = int(paths.PID_FILE.read_text().strip())
-            os.kill(pid, _signal.SIGTERM)
-            max_wait_ticks = 30
-            for _ in range(max_wait_ticks):
-                _time.sleep(0.1)
-                try:
-                    os.kill(pid, 0)
-                except ProcessLookupError:
-                    break
-        except (ProcessLookupError, ValueError):
-            pass
-        paths.PID_FILE.unlink(missing_ok=True)
-
-    if paths.PID_FILE.exists():
-        pid = paths.PID_FILE.read_text().strip()
-        text = f"drift server already running (PID {pid}). Use --stop to stop it."
-        return {"kind": "message", "text": text, "data": {"already_running": True}}
+    stop = getattr(args, "stop", False)
+    restart = getattr(args, "restart", False)
+    if stop and stopped:
+        return _message("drift server not running.", {"stopped": False, "pid": None})
+    if (stop or restart) and starting:
+        return _plain_error("drift server starting, retry.", {"state": "starting"})
+    if (stop or restart) and not stopped:
+        if _stop_server(live.pid):
+            if stop:
+                return _message(f"Stopped drift server (PID {live.pid}).", {"stopped": True, "pid": live.pid})
+        else:
+            text = f"Error: drift server (PID {live.pid}) did not stop within 3 s."
+            return _plain_error(text, {"error": text})
+    elif not stopped:
+        if starting:
+            return _message("drift server starting, retry.", {"state": "starting"})
+        text = f"drift server already running at http://{SERVER_HOST}:{live.port} (PID {live.pid}). Use --stop to stop it."
+        return _message(text, {"already_running": True, "port": live.port, "pid": live.pid})
 
     if getattr(args, "create_db", False) and not paths.DB_PATH.exists():
         init_db()
@@ -407,7 +442,7 @@ def _cmd_serve(args: argparse.Namespace) -> dict:
                                             # if DRIFT_PORT happened to already be exported in the shell
     subprocess.run([sys.executable, "-c", f"import os; from drift import paths as p; from pathlib import Path; "
                                             f"p.configure(Path.cwd()); from drift.server.app import serve; "
-                                            f"serve('127.0.0.1', int(os.environ.get('DRIFT_PORT', {port})))"])
+                                            f"serve({SERVER_HOST!r}, int(os.environ.get('DRIFT_PORT', {port})))"])
     return {"kind": "message", "text": "drift server stopped.", "data": {}}
 
 
@@ -488,91 +523,29 @@ def _cmd_add_variant(args: argparse.Namespace) -> dict:
 
 
 def _running_server_info() -> dict | None:
-    """Return {"pid", "port", "js_nonce", "root"} for a live drift server, else None.
+    """Return {"port", "js_nonce", ...} for this project's live drift server, else None.
 
-    Reads .drift/server.json, written by server/app.py's serve() — the
-    only source of truth for what port/nonce a separately-started server
-    actually bound (the CLI's own DRIFT_PORT env var is unrelated to that).
-
-    "root" is the resolved project directory the server was started for
-    (added alongside the project-mismatch check below) — a server.json
-    written before that change simply has no "root" key; see
-    _server_project_status.
+    Liveness is the flock on .drift/server.pid (liveness.live_server()); the
+    port comes from it and the js_nonce from .drift/server.json, written by
+    server/app.py's serve() — the only source of truth for what a
+    separately-started server actually bound (the CLI's own DRIFT_PORT env
+    var is unrelated to that).
     """
-    import json
-    import os
-
-    if not paths.SERVER_INFO_FILE.exists():
+    live = liveness.live_server()
+    if live is None or live.pid is None or live.port is None:
         return None
     try:
         info = json.loads(paths.SERVER_INFO_FILE.read_text())
-        os.kill(int(info["pid"]), 0)
-    except (ProcessLookupError, ValueError, OSError, KeyError, json.JSONDecodeError):
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
         return None
+    if not isinstance(info, dict) or not isinstance(info.get("js_nonce"), str):
+        return None
+    info["port"] = live.port
     return info
 
 
-def _running_server_port() -> int | None:
-    """Return the drift server's port if a live process is behind server.json, else None.
-
-    Does NOT check which project that server is serving — callers that
-    need the server for an action tied to the current project (--route,
-    --element/--js/--class, compare) must go through
-    _server_project_status/_server_required_error instead, or risk
-    silently operating on another project's dashboard/design files.
-    """
-    info = _running_server_info()
-    return int(info["port"]) if info else None
-
-
-def _current_project_root() -> str:
-    """This CLI invocation's project root, resolved the same way
-    server/app.py's _write_server_info resolves the root it writes to
-    server.json — so the two strings compare equal iff they really are
-    the same project, regardless of trailing slashes or how the path was
-    typed."""
-    return str(paths.DRIFT_DIR.parent.resolve())
-
-
-def _server_project_status(info: dict | None) -> str:
-    """Classify a server.json snapshot against the current project.
-
-    "none"     — no live server at all (info is None).
-    "ok"       — live server, started for this exact project.
-    "mismatch" — live server, started for a DIFFERENT project.
-    "unknown"  — live server, but its server.json predates project
-                 tracking (no "root" key) — can't confirm which project
-                 it serves, so it must not be trusted either way.
-    """
-    if info is None:
-        return "none"
-    root = info.get("root")
-    if root is None:
-        return "unknown"
-    return "ok" if root == _current_project_root() else "mismatch"
-
-
-def _server_required_error(action_label: str, status: str, info: dict | None) -> dict:
-    """Error result for an action that needs the server running for THIS
-    project (--route, --element/--js/--class, compare), given a non-"ok"
-    _server_project_status. Never call this with status == "ok"."""
-    assert status != "ok", "caller must only build an error for a non-ok status"
-    assert status in ("none", "mismatch", "unknown"), f"unexpected server project status: {status!r}"
-
-    if status == "none":
-        text = f"Error: {action_label} requires the drift server running (`drift serve`)."
-    elif status == "mismatch":
-        other_root = info["root"]
-        text = (
-            f"Error: the running drift server is serving {other_root}, not this project "
-            f"({_current_project_root()}). Stop it (`drift serve --stop` from {other_root}) "
-            f"or run drift from {other_root}."
-        )
-    else:
-        text = (
-            f"Error: the running drift server predates project tracking — restart it "
-            f"(`drift serve --restart`) before using {action_label}."
-        )
+def _server_required_error(action_label: str) -> dict:
+    text = f"Error: {action_label} requires the drift server running (`drift serve`)."
     return {"kind": "error", "text": text, "data": {"error": text}}
 
 
@@ -724,9 +697,8 @@ def _cmd_screenshot_route(args: argparse.Namespace, route: str) -> dict:
         return {"kind": "error", "text": text, "data": {"error": text}}
 
     server_info = _running_server_info()
-    status = _server_project_status(server_info)
-    if status != "ok":
-        return _server_required_error("--route", status, server_info)
+    if server_info is None:
+        return _server_required_error("--route")
     port = int(server_info["port"])
 
     if find_chrome() is None:
@@ -821,22 +793,15 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
     out = paths.SCREENSHOTS_DIR / f"{entity_type}-{entity_id}-{variant['id'] if variant else 'x'}.png"
 
     server_info = _running_server_info()
-    status = _server_project_status(server_info)
     element_selector = getattr(args, "element", None)
     needs_server = bool(getattr(args, "js", None) or getattr(args, "classes", []) or element_selector)
 
-    if needs_server and status != "ok":
-        if status == "none":
-            text = "Error: --js / --class / --element require the drift server to be running."
-            return {"kind": "error", "text": text, "data": {"error": text}}
-        return _server_required_error("--js/--class/--element", status, server_info)
+    if needs_server and server_info is None:
+        text = "Error: --js / --class / --element require the drift server to be running."
+        return {"kind": "error", "text": text, "data": {"error": text}}
 
-    # Plain capture: a server for a DIFFERENT project (or one whose
-    # server.json predates project tracking) is treated the same as "no
-    # server for this project" — fall back to file://, rather than risk
-    # serving this file through another project's dashboard/design dir.
-    port = int(server_info["port"]) if status == "ok" else None
-    js_nonce = server_info["js_nonce"] if status == "ok" else None
+    port = int(server_info["port"]) if server_info else None
+    js_nonce = server_info["js_nonce"] if server_info else None
 
     if element_selector:
         error = _capture_element(selected_file, element_selector, args.width, port, js_nonce, out)
@@ -872,9 +837,8 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
 
 def _cmd_compare(args: argparse.Namespace) -> dict:
     server_info = _running_server_info()
-    status = _server_project_status(server_info)
-    if status != "ok":
-        return _server_required_error("compare", status, server_info)
+    if server_info is None:
+        return _server_required_error("compare")
     port = int(server_info["port"])
 
     try:
