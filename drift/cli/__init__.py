@@ -71,6 +71,16 @@ def main(argv: list[str], out) -> int:
     return 1 if result.get("kind") == "error" else 0
 
 
+def _optimize_refusal(level: int) -> str | None:
+    if level == 0:
+        return None
+    return "drift refuses to run under python -O: input checks use assert, which -O removes. Run without -O."
+
+
 def cli_main() -> None:
     """Console-script entry point."""
+    refusal = _optimize_refusal(sys.flags.optimize)
+    if refusal:
+        sys.stderr.write(refusal + "\n")
+        sys.exit(1)
     sys.exit(main(sys.argv[1:], sys.stdout))
