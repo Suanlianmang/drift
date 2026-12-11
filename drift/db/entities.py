@@ -46,9 +46,18 @@ def _fetch_variants(conn: sqlite3.Connection, entity_type: str, entity_id: int) 
     table = VARIANT_TABLE[entity_type]
     fk = FK_COLUMN[entity_type]
     cursor = conn.execute(
-        f"SELECT * FROM {table} WHERE {fk} = ? ORDER BY created_at, id", (entity_id,)
+        f"SELECT v.*, p.x AS pos_x, p.y AS pos_y FROM {table} v "
+        f"LEFT JOIN board_positions p ON p.entity_type = ? AND p.variant_id = v.id "
+        f"WHERE v.{fk} = ? ORDER BY v.created_at, v.id",
+        (entity_type, entity_id),
     )
-    return [row_to_dict(r) for r in cursor.fetchall()]
+    out = []
+    for r in cursor.fetchall():
+        d = row_to_dict(r)
+        x, y = d.pop("pos_x"), d.pop("pos_y")
+        d["pos"] = None if x is None else {"x": x, "y": y}
+        out.append(d)
+    return out
 
 
 def _fetch_screen_children(conn: sqlite3.Connection, screen_id: int) -> list[int]:

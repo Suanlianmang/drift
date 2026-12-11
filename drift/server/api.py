@@ -17,6 +17,7 @@ from drift.db import deltas as deltas_db
 from drift.db import prefs as prefs_db
 from drift.db import colors as colors_db
 from drift.db import quality as quality_db
+from drift.db import positions as positions_db
 
 Response = tuple[int, dict, bytes]
 
@@ -128,6 +129,7 @@ _RE_VARIANT_SELECT = re.compile(r"^/api/(screen|component|flow)-variants/(\d+)/s
 _RE_VARIANT_ITEM = re.compile(r"^/api/(screen|component|flow)-variants/(\d+)$")
 _RE_COMPONENT_LINK = re.compile(r"^/api/components/(\d+)/link-screen$")
 _RE_FLOW_LINK = re.compile(r"^/api/flows/(\d+)/link-screen$")
+_RE_ENTITY_POSITIONS = re.compile(r"^/api/(screens|components)/(\d+)/positions$")
 _RE_ENTITY_DELTAS = re.compile(r"^/api/(screens|components|flows)/(\d+)/deltas$")
 
 _RE_ELEMENTS = re.compile(r"^/api/elements$")
@@ -211,6 +213,17 @@ def handle(method: str, path: str, query: dict, body: bytes, db_path=None) -> Re
     match = _RE_FLOW_LINK.match(path)
     if match:
         return _link_unlink(method, "flow", int(match.group(1)), data, db_path)
+
+    match = _RE_ENTITY_POSITIONS.match(path)
+    if match:
+        entity_type = _SINGULAR[match.group(1)]
+        entity_id = int(match.group(2))
+        if method == "PUT":
+            return _save_positions(entity_type, entity_id, data, db_path)
+        if method == "DELETE":
+            if not positions_db.clear_positions(entity_type, entity_id, db_path):
+                return _error("not found", 404)
+            return _json_response(entities_db.get_entity(entity_type, entity_id, db_path))
 
     match = _RE_ENTITY_DELTAS.match(path)
     if match:
@@ -340,6 +353,31 @@ def _create_variant(entity_type: str, entity_id: int, data: dict, db_path) -> Re
     except (ValueError, AssertionError) as exc:
         return _error(str(exc))
     return _json_response(variant, 201)
+
+
+def _position_rows(data: dict) -> list[tuple[int, float, float]]:
+    items = data.get("positions")
+    if not isinstance(items, list):
+        raise ValueError("positions must be a list")
+    rows = []
+    for item in items:
+        if not isinstance(item, dict) or not {"variant_id", "x", "y"} <= item.keys():
+            raise ValueError("each position needs variant_id, x and y")
+        vid = item["variant_id"]
+        if not isinstance(vid, int) or isinstance(vid, bool) or vid <= 0:
+            raise ValueError("variant_id must be a positive integer")
+        rows.append((vid, item["x"], item["y"]))
+    return rows
+
+
+def _save_positions(entity_type: str, entity_id: int, data: dict, db_path) -> Response:
+    try:
+        saved = positions_db.save_positions(entity_type, entity_id, _position_rows(data), db_path)
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    if not saved:
+        return _error("not found", 404)
+    return _json_response(entities_db.get_entity(entity_type, entity_id, db_path))
 
 
 _VARIANT_ALLOWED_FIELDS = {"label", "ui_description", "notes", "rationale", "flag", "flag_reason"}

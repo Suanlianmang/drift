@@ -6,6 +6,7 @@
 // the view after the first fit (d-045).
 
 import { h } from "/ui/js/dom.js";
+import { worldDelta } from "/ui/js/board/arrange.js";
 import {
   cubicBezier, parseCubicBezier, parseDurationMs, tweenAt,
   fitView, centreView, zoomAt, panBy,
@@ -20,6 +21,7 @@ const PILL_CLEAR = 24;
 
 export function createCanvas(container, {
   keymap, win = window, help = [], emptyNote = null, inspector = null, focusable = true, onPick = null,
+  dragItems = null, pillExtras = [],
 }) {
   const doc = win.document;
   const css = win.getComputedStyle(doc.documentElement);
@@ -32,6 +34,8 @@ export function createCanvas(container, {
   let tween = null;
   let raf = 0;
   let drag = null;
+  let itemDrag = null; // dragItems candidate: {id, x, y, moved}
+  let swallowClick = false;
   let forwarded = null;
   let fitted = false;
   let overlayNodes = [];
@@ -48,6 +52,7 @@ export function createCanvas(container, {
     h("span", { class: "zoom-sep" }),
     zoomBtn("Fit", "Fit all (F)", () => fit()),
     zoomBtn("100%", "Actual size (1)", () => actualSize()),
+    ...(pillExtras.length ? [h("span", { class: "zoom-sep" }), ...pillExtras] : []),
   ]);
   const helpCard = h("div", { class: "board-help", hidden: true }, [
     h("div", { class: "help-title" }, "Board keys"),
@@ -260,15 +265,39 @@ export function createCanvas(container, {
     }
   }
 
-  // Frames are never drag handles (they are selected and focused); tiles are.
+  // Frames are drag handles only when the owner passes dragItems; otherwise
+  // they are selected and focused, and tiles (onPick) pan.
   function onPointerDown(e) {
     if (e.button !== 0 || onChrome(e.target)) return;
     tween = null;
-    if (itemAt(e) && !onPick) return;
+    swallowClick = false;
+    const hit = itemAt(e);
+    if (hit && dragItems && !focusId) {
+      itemDrag = { id: hit.id, x: e.clientX, y: e.clientY, moved: false };
+      return;
+    }
+    if (hit && !onPick) return;
     drag = { x: e.clientX, y: e.clientY, moved: false };
   }
 
+  function onItemMove(e) {
+    const dx = e.clientX - itemDrag.x;
+    const dy = e.clientY - itemDrag.y;
+    if (!itemDrag.moved) {
+      if (Math.hypot(dx, dy) < DRAG_PX) return;
+      board.setPointerCapture(e.pointerId);
+      itemDrag.moved = true;
+      dragItems.start(itemDrag.id);
+    }
+    const w = worldDelta(dx, dy, view.s);
+    dragItems.move(itemDrag.id, w.dx, w.dy);
+  }
+
   function onPointerMove(e) {
+    if (itemDrag) {
+      onItemMove(e);
+      return;
+    }
     if (!drag) return;
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
@@ -282,6 +311,15 @@ export function createCanvas(container, {
   }
 
   function onPointerUp() {
+    if (itemDrag) {
+      const { id, moved } = itemDrag;
+      itemDrag = null;
+      if (moved) {
+        swallowClick = true;
+        dragItems.end(id);
+      }
+      return;
+    }
     if (!drag) return;
     const moved = drag.moved;
     drag = null;
@@ -289,6 +327,10 @@ export function createCanvas(container, {
   }
 
   function onClick(e) {
+    if (swallowClick) {
+      swallowClick = false;
+      return;
+    }
     if (onChrome(e.target)) return;
     const it = itemAt(e);
     if (!it || focusId) return;
@@ -355,5 +397,6 @@ export function createCanvas(container, {
     selectedId: () => selId,
     focusedId: () => focusId,
     items: () => items,
+    scale: () => view.s,
   };
 }

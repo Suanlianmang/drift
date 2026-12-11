@@ -727,3 +727,11 @@ path.conn {
   color: var(--color-text-muted);
   white-space: nowrap;
 }
+
+/* Faint edge of the board's single lane; frames move inside it. */
+.board-lane {
+  position: absolute;
+  pointer-events: none;
+  border: 1px dashed var(--color-border);
+  border-radius: 16px;
+}

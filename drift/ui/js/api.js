@@ -35,6 +35,10 @@ export const api = {
   unlinkScreen: (type, id, screenId) => request("DELETE", `/api/${type}s/${id}/link-screen`, { screen_id: screenId }),
   selectVariant: (entityType, variantId) => request("PUT", `/api/${entityType}-variants/${variantId}/select`),
 
+  // positions: [{variant_id, x, y}], lane-relative world px; replaces the entity's set.
+  savePositions: (entityType, id, positions) => request("PUT", `/api/${entityType}s/${id}/positions`, { positions }),
+  clearPositions: (entityType, id) => request("DELETE", `/api/${entityType}s/${id}/positions`),
+
   listElements: () => request("GET", "/api/elements"),
   getElement: (id) => request("GET", `/api/elements/${id}`),
   patchElementParams: (id, params) => request("PATCH", `/api/elements/${id}/params`, params),
