@@ -25,18 +25,18 @@ Run `drift screens list`. If it errors, run `drift init`.
 ## Step 2.5 — Ensure server is running
 
 ```bash
-curl -s http://localhost:7842/api/status > /dev/null 2>&1 && echo "running" || echo "stopped"
+drift serve --status
 ```
 
-- `running` → skip.
-- `stopped` → start in background:
+- Exit 0 (prints the dashboard URL) → running, skip.
+- Exit 1 (`not running`, or `starting, retry`) → start in background if not running:
 
 ```bash
 drift serve &
 sleep 1
 ```
 
-Do not tell the user unless the server was just started. If started, say: "Dashboard running at http://localhost:7842"
+Do not tell the user unless the server was just started. If started, run `drift serve --status` and say: "Dashboard running at <the URL it prints>"
 
 ## Step 3 — Orient
 
@@ -274,7 +274,8 @@ drift screenshot --type screen --id N --js "document.querySelector(...).classLis
 drift screenshot --route elements                  # capture a dashboard page (server must be running)
 drift screenshot --route "#/element?key=button/primary"
 drift sync-system
-drift serve [--port N]
+drift serve [--port N]             # per project; auto-picks a free port from N (default 7842) up
+drift serve --status               # this project's URL, or "not running" (exit 1); --json gives {state, port, pid}
 drift serve --stop
 drift serve --restart
 drift update
@@ -292,12 +293,12 @@ drift screenshot --type screen --id 1 \
   --js "document.querySelector('#headerControls').style.display='none'"
 ```
 
-`--route` captures a dashboard page (elements list, element detail, anything behind a `#/...` hash route) instead of a design file. `--route`, `--element`, `--js`, `--class`, and `compare` need a running server started for this project; on a project mismatch, or a server with no recorded project, run `drift serve --restart`.
+`--route` captures a dashboard page (elements list, element detail, anything behind a `#/...` hash route) instead of a design file. `--route`, `--element`, `--js`, `--class`, and `compare` need this project's server running (`drift serve`); they fail with a plain error otherwise.
 
 ## Dashboard
 
 ```bash
-drift serve          # starts at http://localhost:7842
+drift serve          # prints its URL; `drift serve --status` shows it again
 drift serve --stop
 ```
 
