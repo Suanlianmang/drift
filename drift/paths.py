@@ -16,8 +16,6 @@ from pathlib import Path
 INSTALL_DIR = Path.home() / ".drift"
 LIB_DIR     = INSTALL_DIR / "lib"
 BIN_DIR     = INSTALL_DIR / "bin"
-PID_FILE    = INSTALL_DIR / "server.pid"
-SERVER_INFO_FILE = INSTALL_DIR / "server.json"  # {"pid":, "port":, "js_nonce":} for the live server
 TEMPLATE_PATH = LIB_DIR / "drift" / "data" / "system.md"
 
 # ---------------------------------------------------------------------------
@@ -29,6 +27,8 @@ DB_PATH         = DRIFT_DIR / "design.db"
 DESIGN_DIR      = DRIFT_DIR / "design"
 SCREENSHOTS_DIR = DRIFT_DIR / "screenshots"
 SYSTEM_MD_PATH  = DRIFT_DIR / "system.md"
+PID_FILE         = DRIFT_DIR / "server.pid"
+SERVER_INFO_FILE = DRIFT_DIR / "server.json"  # {"pid":, "port":, "js_nonce":} for the live server
 
 
 def configure(cwd: str | Path) -> None:
@@ -37,7 +37,7 @@ def configure(cwd: str | Path) -> None:
     Call before any other drift function. Tests call this with a scratch
     directory; the CLI and server call it with Path.cwd() at startup.
     """
-    global DRIFT_DIR, DB_PATH, DESIGN_DIR, SCREENSHOTS_DIR, SYSTEM_MD_PATH
+    global DRIFT_DIR, DB_PATH, DESIGN_DIR, SCREENSHOTS_DIR, SYSTEM_MD_PATH, PID_FILE, SERVER_INFO_FILE
 
     cwd = Path(cwd)
     assert cwd.is_absolute(), f"cwd must be absolute: {str(cwd)!r}"
@@ -47,6 +47,10 @@ def configure(cwd: str | Path) -> None:
     DESIGN_DIR      = DRIFT_DIR / "design"
     SCREENSHOTS_DIR = DRIFT_DIR / "screenshots"
     SYSTEM_MD_PATH  = DRIFT_DIR / "system.md"
+    PID_FILE         = DRIFT_DIR / "server.pid"
+    SERVER_INFO_FILE = DRIFT_DIR / "server.json"
 
     assert DB_PATH.parent == DRIFT_DIR, "DB_PATH must live under DRIFT_DIR"
     assert DESIGN_DIR.parent == DRIFT_DIR, "DESIGN_DIR must live under DRIFT_DIR"
+    assert PID_FILE.parent == DRIFT_DIR, "PID_FILE must live under DRIFT_DIR"
+    assert SERVER_INFO_FILE.parent == DRIFT_DIR, "SERVER_INFO_FILE must live under DRIFT_DIR"

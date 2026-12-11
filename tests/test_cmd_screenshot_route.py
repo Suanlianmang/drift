@@ -198,25 +198,6 @@ class ScreenshotRouteServerNotRunningTests(DriftDBTestCase):
             "Error: --route requires the drift server running (`drift serve`).",
         )
 
-    def test_server_for_another_project_is_an_error_naming_both_projects(self):
-        other = {"pid": 1, "port": 7842, "js_nonce": "n", "root": "/somewhere/else"}
-        with patch.object(cmd_top, "_running_server_info", return_value=other), \
-             patch.object(cmd_top, "run_chrome") as run_chrome:
-            result = _cmd_screenshot(_args(route="elements"))
-        self.assertEqual(result["kind"], "error")
-        self.assertIn("/somewhere/else", result["text"])
-        self.assertIn(str(paths.DRIFT_DIR.parent.resolve()), result["text"])
-        run_chrome.assert_not_called()
-
-    def test_server_info_without_root_asks_for_a_restart(self):
-        legacy = {"pid": 1, "port": 7842, "js_nonce": "n"}  # server.json predating project tracking
-        with patch.object(cmd_top, "_running_server_info", return_value=legacy), \
-             patch.object(cmd_top, "run_chrome") as run_chrome:
-            result = _cmd_screenshot(_args(route="elements"))
-        self.assertEqual(result["kind"], "error")
-        self.assertIn("drift serve --restart", result["text"])
-        run_chrome.assert_not_called()
-
 
 class _FakeChromeRecorder:
     """Records every run_chrome call and lets a test control the simulated

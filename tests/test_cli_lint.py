@@ -462,13 +462,7 @@ class CmdScreenshotLintKeyTests(DriftDBTestCase):
         item = self._make_screen_with_file("clean.html", _CLEAN_HTML)
         args = argparse.Namespace(type="screen", id=item["id"], variant_id=None, width=1280, height=800,
                                    js=None, classes=[], element=None)
-        # "root" must name THIS project: a server.json without it (or for
-        # another project) makes plain capture fall back to file:// — see
-        # cmd_top._server_project_status.
-        fake_server_info = {
-            "pid": os.getpid(), "port": 7842, "js_nonce": "abc",
-            "root": str(paths.DRIFT_DIR.parent.resolve()),
-        }
+        fake_server_info = {"pid": os.getpid(), "port": 7842, "js_nonce": "abc"}
         with patch("drift.cli.cmd_top.find_chrome", return_value="/fake/chrome"), \
              patch("drift.cli.cmd_top.run_chrome", side_effect=self._fake_run_chrome), \
              patch("drift.cli.cmd_top._running_server_info", return_value=fake_server_info):

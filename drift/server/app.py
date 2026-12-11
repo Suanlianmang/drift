@@ -4,7 +4,7 @@ sse.py to an actual http.server socket. This is the only module that talks
 to a socket.
 """
 
-import atexit
+import errno
 import json
 import os
 import re
@@ -19,7 +19,7 @@ from drift import ids, paths
 from drift.db import entities as entities_db
 from drift.db import variants as variants_db
 from drift.capture.sheet import render_compare_sheet
-from drift.server import api, sse, static
+from drift.server import api, liveness, sse, static
 
 _UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 
@@ -366,24 +366,34 @@ class DriftHandler(BaseHTTPRequestHandler):
         _send(self, 200, {"Content-Type": "application/json"}, json.dumps({"screenshot": safe_name}).encode("utf-8"))
 
 
+PORT_TRIES = 20
+
+
+def _bind_first_free(host: str, start: int, tries: int = PORT_TRIES) -> ThreadingHTTPServer:
+    """Bind the first free port in start..start+tries-1; other OSErrors propagate."""
+    assert 0 < start < 65536, "start port out of range"
+    assert tries > 0, "tries must be positive"
+    assert start + tries - 1 < 65536, "port range exceeds 65535"
+    for port in range(start, start + tries):
+        try:
+            return ThreadingHTTPServer((host, port), DriftHandler)
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
+    raise OSError(errno.EADDRINUSE, f"ports {start}-{start + tries - 1} all in use")
+
+
 def _write_server_info(port: int, js_nonce: str) -> None:
-    """Write pid + bound port + js_nonce + project root next to each other.
+    """Write .drift/server.json: pid + bound port + js_nonce.
 
     cli/cmd_top.py's _running_server_info() reads this back — the CLI
     process's own environment (DRIFT_PORT) has no relation to what port a
     separately-started server actually bound, so this file is the only
-    source of truth for "what port/nonce/project does the live server use".
-
-    "root" is the resolved project directory this server is serving
-    (paths.DRIFT_DIR's parent, under whatever cwd paths.configure() was
-    called with) — cmd_top.py's _server_project_status compares it
-    against the CLI's own current project so a command run from a
-    different project can't silently act on this one (or vice versa).
+    source of truth for "what port/nonce does the live server use".
+    server.pid is written by liveness.acquire_server_lock, not here.
     """
     paths.SERVER_INFO_FILE.parent.mkdir(parents=True, exist_ok=True)
-    paths.PID_FILE.write_text(str(os.getpid()))
-    root = str(paths.DRIFT_DIR.parent.resolve())
-    paths.SERVER_INFO_FILE.write_text(json.dumps({"pid": os.getpid(), "port": port, "js_nonce": js_nonce, "root": root}))
+    paths.SERVER_INFO_FILE.write_text(json.dumps({"pid": os.getpid(), "port": port, "js_nonce": js_nonce}))
 
 
 def _remove_server_info() -> None:
@@ -394,12 +404,16 @@ def _remove_server_info() -> None:
 def serve(host: str, port: int) -> None:
     """Start the drift server. Blocks forever (or until interrupted).
 
-    Writes ~/.drift/server.pid and ~/.drift/server.json on start and removes
-    them on exit (normal or signaled) — `drift serve --stop` / `--restart`
-    and the CLI's _running_server_info() both depend on server.json existing
-    while the server is alive.
+    Takes the lock on .drift/server.pid, binds the first free port from
+    `port` upward, and only then writes .drift/server.json. Both files are
+    removed on exit (normal or signaled) or bind failure — `drift serve
+    --stop` / `--restart` and the CLI's _running_server_info() both depend
+    on server.json existing while the server is alive.
     """
     global _JS_NONCE
+    lock_fd = liveness.acquire_server_lock()
+    if lock_fd is None:
+        sys.exit("drift server already running for this project (.drift/server.pid is locked).")
     _JS_NONCE = ids.token()
 
     try:
@@ -408,8 +422,14 @@ def serve(host: str, port: int) -> None:
     except Exception as exc:  # scan must never block server startup
         print(f"Warning: initial scan failed: {exc}")
 
-    _write_server_info(port, _JS_NONCE)
-    atexit.register(_remove_server_info)
+    try:
+        httpd = _bind_first_free(host, port)
+    except OSError as exc:
+        _remove_server_info()
+        os.close(lock_fd)
+        sys.exit(f"drift server could not bind: {exc}")
+    bound = httpd.server_address[1]
+    _write_server_info(bound, _JS_NONCE)
     signal.signal(signal.SIGTERM, lambda _sig, _frame: (_remove_server_info(), sys.exit(0)))
     signal.signal(signal.SIGINT, lambda _sig, _frame: (_remove_server_info(), sys.exit(0)))
 
@@ -420,12 +440,15 @@ def serve(host: str, port: int) -> None:
     )
     watcher.start()
 
-    print(f"drift → http://{host}:{port}")
+    print(f"drift → http://{host}:{bound}", flush=True)
     print(f"  DB:     {paths.DB_PATH}")
     print(f"  Design: {paths.DESIGN_DIR}")
     print(f"  System: {paths.SYSTEM_MD_PATH}")
 
     try:
-        ThreadingHTTPServer((host, port), DriftHandler).serve_forever()
+        httpd.serve_forever()
     finally:
         stop_event.set()
+        httpd.server_close()
+        _remove_server_info()
+        os.close(lock_fd)
