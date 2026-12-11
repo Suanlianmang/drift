@@ -86,6 +86,20 @@ drift check impl            # compare a shipped implementation file against its 
 
 Suggestions are surfaced, never auto-applied: `drift suggestions list`, `drift suggestions dismiss --id N`, `drift rules promote --suggestion-id N`.
 
+## Internals
+
+Mechanics moved out of the `/drift` skill file (`drift.md`) to keep it short.
+
+**Dashboard capture.** `drift screenshot --route` loads `/?capture=1#/<route>`: the `capture` flag turns off the dashboard's SSE live-reload connection. Headless Chrome's `--virtual-time-budget` pauses while any fetch is pending, and SSE never finishes, so without the flag Chrome writes no file and is killed at the timeout. Plain `--screenshot` without the budget fires at the load event, before the view's API fetch lands, so you get an empty page. Design-file captures don't open SSE and aren't affected.
+
+**`--route` is project-scoped.** The running server remembers which project directory it's serving, and `--route` refuses to run against a server started for a different project (clear error naming both projects). `--element`/`--js`/`--class` and `drift compare` get the same check, since they also depend on the live server. Plain `drift screenshot` is more lenient: a server running for a different project is treated the same as no server at all, so it falls back to the `file://` capture path (with the usual "drift params unresolved" warning). A server started before this check existed has no recorded project; `--route`/`--element`/`--js`/`--class`/`compare` ask you to `drift serve --restart` it, and plain `drift screenshot` falls back to `file://`.
+
+**Lint selector mapping.** Lint matches the rule's selector against the file's markup, including markup strings in `<script>`. Supported selectors: tag, `*`, `.class`, `#id`, `[attr]`/`[attr=v]`, compounds, descendant/`>`, `:root`. Other pseudos are ignored; `:not/:has/:is/:where`, `+`/`~` and nesting are not mapped. Classes that only JS adds (`.done`, `.open`) are ignored when matching. Elements created with `createElement` + `className` can't be mapped.
+
+**Script scan.** data-drift inside `<script>` is scanned: markup strings (`innerHTML`, template literals), `setAttribute('data-drift', 'role/variant')`, `el.dataset.drift = 'role/variant'`. Interpolated keys (`${...}`) are ignored, and a `data-drift="..."` written inside a `//` line comment is scanned as if live.
+
+**Dashboard.** Elements page: params are editable inline, resolved preferred defaults sit alongside, and a live grid shows every screen using that identity. Typing updates the preview iframes instantly (no network round-trip); committing sends one `PATCH`. Live reload runs over SSE: design file edits reload the page; an element param write swaps just the `elements.css` link (no full reload, scroll position kept).
+
 ## Development
 
 Contributors use [uv](https://docs.astral.sh/uv/). Users install with the command in Install above.

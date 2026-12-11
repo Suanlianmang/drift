@@ -120,9 +120,9 @@ Never write a `var()` fallback (`var(--radius, 8px)`). A missing param must visi
 
 `drift lint` also flags every `var(--x)` no drift source defines for the file (`unregistered-param`, one per name): x must be a param on one of the file's data-drift elements, or a role/global pref. Declaring `--x` in the file's own CSS doesn't count — register it with `drift elements set`. Files with no data-drift element get no drift params at all.
 
-Lint names the data-drift key that governs each flagged var() when it can work it out: it matches the rule's selector against the file's markup, including markup strings in `<script>`. If no element governs the var, lint tells you to tag the element first. If it can't map the selector, it lists the file's keys. To see what every var() actually resolves to: `drift elements resolve --file f.html [--line N] [--var x] [--unresolved]`. Supported selectors: tag, `*`, `.class`, `#id`, `[attr]`/`[attr=v]`, compounds, descendant/`>`, `:root`. Other pseudos are ignored; `:not/:has/:is/:where`, `+`/`~` and nesting are not mapped. Classes that only JS adds (`.done`, `.open`) are ignored when matching. Elements created with `createElement` + `className` can't be mapped.
+Lint names the data-drift key that governs each flagged var() when it can work it out: it matches the rule's selector against the file's markup, including markup strings in `<script>`. If no element governs the var, lint tells you to tag the element first. If it can't map the selector, it lists the file's keys. To see what every var() actually resolves to: `drift elements resolve --file f.html [--line N] [--var x] [--unresolved]`. Selector support is limited (tag, class, id, attribute, compounds, descendant/`>`, `:root`); if lint can't map one it lists the file's keys.
 
-data-drift inside `<script>` is scanned too: markup strings (`innerHTML`, template literals), `setAttribute('data-drift', 'role/variant')`, `el.dataset.drift = 'role/variant'`. Interpolated keys (`${...}`) are ignored — write literal keys, and a `data-drift="..."` written inside a `//` line comment is scanned as if live. After upgrading drift, run `drift scan --force` once so cached files are rescanned.
+data-drift inside `<script>` is scanned too: write literal keys (no `${...}` interpolation). After upgrading drift, run `drift scan --force` once.
 
 ```bash
 drift scan                                          # (re)discover data-drift identities in .drift/design/ — runs automatically on server start and after add-variant
@@ -305,19 +305,6 @@ drift screens clear-needs-review --id N
 
 ---
 
-## UI Verification (mandatory)
-
-After ANY change to the `drift/server/` or `drift/ui/` code (CSS, JS, HTML):
-
-1. Start server: `drift serve`
-2. Take a browser screenshot of `http://localhost:7842`
-3. Navigate to the affected section, verify visually
-4. Only report done after screenshot confirms it looks correct
-
-Never report a UI fix as done without a screenshot.
-
----
-
 ## CLI Reference
 
 ```bash
@@ -468,9 +455,7 @@ drift screenshot --route elements                  # capture a dashboard page (s
 drift screenshot --route "#/element?key=button/primary"
 ```
 
-Dashboard captures load `/?capture=1#/<route>`: the `capture` flag turns off the dashboard's SSE live-reload connection. Headless Chrome's `--virtual-time-budget` pauses while any fetch is pending, and SSE never finishes, so without the flag Chrome writes no file and is killed at the timeout. Plain `--screenshot` without the budget fires at the load event, before the view's API fetch lands, so you get an empty page. Design-file captures don't open SSE and aren't affected.
-
-`--route` is project-scoped: the running server remembers which project directory it's serving, and `--route` refuses to run against a server started for a different project (clear error naming both projects), rather than silently capturing someone else's dashboard. `--element`/`--js`/`--class` and `drift compare` get the same check, since they also depend on the live server. Plain `drift screenshot` (no `--route`/`--element`/`--js`/`--class`) is more lenient: a server running for a different project is treated the same as no server at all — it falls back to the `file://` capture path (with the usual "drift params unresolved" warning) instead of erroring, since that path never needed the server's project to match in the first place. A server started before this check existed has no recorded project; `--route`/`--element`/`--js`/`--class`/`compare` ask you to `drift serve --restart` it, and plain `drift screenshot` falls back to `file://` the same as a mismatch.
+`--route` and `--element`/`--js`/`--class`/`compare` need a running server started for this project; on a project mismatch, or a server with no recorded project, run `drift serve --restart`.
 
 ---
 
@@ -483,9 +468,9 @@ drift serve --stop
 
 Nav order: **Elements → Components → Screens → Flows** — systems before screens, per the tool's own design philosophy.
 
-- **Elements** page: current params editable inline, resolved preferred defaults shown alongside, a live grid of every screen using that identity. Typing updates the preview iframes instantly (no network round-trip); committing sends one `PATCH`.
+- **Elements** page: edit params inline; resolved preferred defaults and a live grid of every screen using that identity show alongside.
 - **Compare**: click any card to add it to the compare bar (up to 4), then open `#/compare` — a dedicated full page, not a modal.
-- Live reload over SSE: design file edits reload the page; an element param write swaps just the `elements.css` link (no full reload, scroll position kept).
+- Live reload: design file edits reload the page.
 
 ---
 
