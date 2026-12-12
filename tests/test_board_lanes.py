@@ -115,11 +115,12 @@ class BoardLanesInChrome(_Harness):
         self.assertEqual(r["labels"], ["desktop 1280 × 800 2 variants",
                                        "mobile 375 × 667 1 variant",
                                        "tablet 768 × 1024 0 variants"])
-        by = {f["caption"]: f for f in r["frames"]}
+        by = {f.get("caption"): f for f in r["frames"]}
         self.assertEqual((by["A"]["iframeW"], by["B"]["iframeW"], by["C"]["iframeW"]),
                          ("1280px", "1280px", "375px"))
         empties = [f for f in r["frames"] if f["empty"]]
         self.assertEqual([(f["w"], f["h"]) for f in empties], [(768, 1024)])
+        self.assertIsNone(empties[0].get("caption"))  # d-080: text lives inside the frame only
 
     def test_drag_stays_in_its_lane_and_empty_frame_is_inert_and_unsaved(self):
         # Dragging a desktop frame through the mobile lane's space: no frame of another lane
