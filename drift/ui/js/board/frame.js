@@ -10,17 +10,18 @@ import { FRAME_W, MIN_H, START_H } from "/ui/js/board/layout.js";
 // width x height and taller content scrolls inside it (screen types, d-081).
 // empty marks the inert stub of a screen type without a variant (d-076): a
 // dashed box that says "missing" and the type size, with no caption (mock B .stub).
+// na (with empty) draws the type's N/A stub instead: a tinted box that says "N/A" (mock B .stub.na).
 // sizeNote: a string turns the caption into mock B's .cap (name, size, Chosen pill); "" leaves the size out.
 export function createFrame({
-  id, file, caption, onMeasured, width = FRAME_W, height = START_H, empty = false, fixed = false, sizeNote = null,
+  id, file, caption, onMeasured, width = FRAME_W, height = START_H, empty = false, na = false, fixed = false, sizeNote = null,
 }) {
   if (!file) {
     const note = empty
-      ? h("div", { class: "frame-none" }, h("div", { class: "frame-none-note" }, [h("b", {}, "missing"), h("span", {}, `${width} \u00d7 ${height}`)]))
+      ? h("div", { class: "frame-none" }, h("div", { class: "frame-none-note" }, [h("b", {}, na ? "N/A" : "missing"), h("span", {}, `${width} \u00d7 ${height}`)]))
       : h("div", { class: "frame-none" }, "no variant");
-    const cls = `board-frame board-frame-none board-item${empty ? " board-frame-empty" : ""}`;
+    const cls = `board-frame board-frame-none board-item${empty ? (na ? " board-frame-empty board-frame-na" : " board-frame-empty") : ""}`;
     const el = h("div", { class: cls }, [caption === null ? null : h("div", { class: "board-caption" }, caption), h("div", { class: "board-shot" }, note)]);
-    return { id, el, file: null, width, height, cap: null, reload() {} };
+    return { id, el, file: null, width, height, cap: null, inert: empty, reload() {} };
   }
 
   const cap = h("div", { class: "board-caption" }, caption);

@@ -41,10 +41,34 @@ export function stackLanes(boxes, { anchor = 0, anchorTop = 0, gap = LANE_GAP } 
 }
 
 // [name, "W × H", "N variant(s)"]; singular only for exactly one, "missing" for none (mock B .lab).
-export function laneLabel({ name, width, height, count }) {
+export function laneLabel({ name, width, height, count, na = false }) {
   need(typeof name === "string" && name.length > 0, "name must be a non-empty string");
   need(Number.isInteger(width) && width > 0, `width must be a positive integer: ${width}`);
   need(Number.isInteger(height) && height > 0, `height must be a positive integer: ${height}`);
   need(Number.isInteger(count) && count >= 0, `count must be a non-negative integer: ${count}`);
-  return [name, `${width} × ${height}`, count === 0 ? "missing" : `${count} ${count === 1 ? "variant" : "variants"}`];
+  need(typeof na === "boolean", `na must be a boolean: ${na}`);
+  const state = count > 0 ? `${count} ${count === 1 ? "variant" : "variants"}` : na ? "N/A" : "missing";
+  return [name, `${width} × ${height}`, state];
+}
+
+const DEFAULT_LABEL = /^v\d+$/i;
+
+// Mock B's "V1 Plain": V<ordinal> then a name. ordinal is 1-based, the variant's place among its
+// entity's variants in creation order, so it stays put when frames are dragged. The name is the
+// label unless that is empty or the default "v<n>", then the file's stem.
+export function variantCaption({ ordinal, label, file }) {
+  need(Number.isInteger(ordinal) && ordinal >= 1, `ordinal must be a positive integer: ${ordinal}`);
+  need(typeof file === "string" && file.length > 0, "file must be a non-empty string");
+  const real = typeof label === "string" && label.trim() !== "" && !DEFAULT_LABEL.test(label.trim());
+  const name = real ? label.trim() : file.replace(/\.[^./]+$/, "");
+  return `V${ordinal} ${name}`;
+}
+
+// What an inspector row says about one lane (mock B "Selected per type"): N/A, the chosen
+// variant's caption, "none selected" when the lane has variants but not the chosen one, else "missing".
+export function laneChoice({ na, count, chosenCaption }) {
+  need(Number.isInteger(count) && count >= 0, `count must be a non-negative integer: ${count}`);
+  if (na) return "N/A";
+  if (chosenCaption) return chosenCaption;
+  return count > 0 ? "none selected" : "missing";
 }

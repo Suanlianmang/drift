@@ -16,8 +16,12 @@ const DRAG_PX = 4;
 // Below this zoom the frame captions drop their size, as in mock B (.far .sz).
 const FAR_SCALE = 0.4;
 const ZOOM_STEP = 1.25;
+// A stub narrower than this on screen drops the size line of its note, which would overflow the box.
+const STUB_SIZE_MIN_PX = 130;
 // fitView needs a viewport larger than twice its 48px padding.
 const MIN_VIEWPORT = 100;
+// Clear space kept between the lowest fitted item and the top of the zoom pill (mock B avail: zoom top - 20).
+const ZOOM_CLEAR = 20;
 // The floating pill nav covers the top 68px. Fit adds 48px padding, so 60 puts
 // an item's top edge at 108px and its caption (about 30px above it) clear of the pill.
 const PILL_CLEAR = 60;
@@ -85,11 +89,13 @@ export function createCanvas(container, {
     // Reserve the card only while it shows: its left edge, in board coordinates.
     const shown = inspectorEl && inspectorEl.childElementCount > 0;
     const reserved = shown ? rect.right - inspectorEl.getBoundingClientRect().left : 0;
+    // The zoom pill floats over the board's bottom edge: the viewport ends ZOOM_CLEAR above its top.
+    const pillTop = zoomPill.offsetHeight > 0 ? zoomPill.getBoundingClientRect().top - rect.top : rect.height;
     return {
       l: 0,
       t: PILL_CLEAR,
       r: Math.max(rect.width - reserved, MIN_VIEWPORT),
-      b: Math.max(rect.height, MIN_VIEWPORT + PILL_CLEAR),
+      b: Math.max(Math.min(rect.height, pillTop - ZOOM_CLEAR), MIN_VIEWPORT + PILL_CLEAR),
     };
   }
 
@@ -116,6 +122,9 @@ export function createCanvas(container, {
     world.classList.toggle("far", view.s < FAR_SCALE);
     board.style.backgroundPosition = `${view.x}px ${view.y}px`;
     pct.textContent = `${Math.round(view.s * 100)}%`;
+    for (const it of items.values()) {
+      if (it.inert) it.el.classList.toggle("note-tight", (it.rect().x1 - it.rect().x0) * view.s < STUB_SIZE_MIN_PX);
+    }
   }
 
   function schedule() {
@@ -266,7 +275,8 @@ export function createCanvas(container, {
 
   function itemAt(e) {
     const el = e.target.closest?.(".board-item");
-    return el && world.contains(el) ? [...items.values()].find((it) => it.el === el) : null;
+    const it = el && world.contains(el) ? [...items.values()].find((x) => x.el === el) : null;
+    return it && !it.inert ? it : null; // an inert item (a type's stub) is background: no select, drag or focus
   }
 
   function onWheel(e) {

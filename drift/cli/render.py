@@ -215,6 +215,17 @@ def _format_tree(result: dict) -> list[str]:
     return lines
 
 
+def _coverage_line(lanes: list[dict] | None) -> str | None:
+    """`coverage: desktop ✓, phone missing, tablet N/A` for a screen; None for other entities."""
+    if not lanes:
+        return None
+    parts = []
+    for lane in lanes:
+        state = "✓" if lane["variant_ids"] else "N/A" if lane["na"] else "missing"
+        parts.append(f"{lane['name']} {state}")
+    return "coverage: " + ", ".join(parts)
+
+
 def _format_context(result: dict) -> list[str]:
     item, entity_type = result["item"], result["entity_type"]
     lines = [f"=== CONTEXT: {entity_type.capitalize()} #{item['id']} — {item['name']} ==="]
@@ -232,6 +243,10 @@ def _format_context(result: dict) -> list[str]:
     lines.append(f"Status: {item['status']}  |  Needs review: {review}")
     if item.get("selected_file"):
         lines.append(f"Selected: {item['selected_file']}")
+
+    coverage = _coverage_line(item.get("lanes"))
+    if coverage:
+        lines.append(coverage)
 
     variants = item.get("variants", [])
     lines += ["", f"VARIANTS ({len(variants)}):"]

@@ -25,6 +25,7 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
   let top = 0; // world y of lane-relative y = 0
   let stub = null; // the inert empty frame of a type without variants (d-076)
   let stubName = null; // the type name its note was built for
+  let stubNa = false; // whether it was built as the N/A stub
   // While a frame is dragged (and after release, until pushed frames are home):
   // { id, ids, state, dx, dy, released, raf }, as the board had it before lanes.
   let drag = null;
@@ -58,9 +59,9 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
     Object.assign(el.style, { left: `${b.x0}px`, top: `${b.y0}px`, width: `${b.x1 - b.x0}px`, height: `${b.y1 - b.y0}px` });
   }
 
-  function drawLabel(laneName, count) {
+  function drawLabel(laneName, count, na) {
     if (!labelEl) return;
-    const [n, size, c] = laneLabel({ name: laneName, width, height, count });
+    const [n, size, c] = laneLabel({ name: laneName, width, height, count, na });
     nameEl.textContent = n;
     sizeEl.textContent = size;
     countEl.textContent = c;
@@ -153,17 +154,18 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
     if (drag.released) endDrag();
   }
 
-  function stubFrame(laneName) {
-    const f = createFrame({ id: `empty:${key}`, file: null, caption: null, width, height, empty: true, onMeasured() {} });
+  function stubFrame(laneName, na) {
+    const f = createFrame({ id: `empty:${key}`, file: null, caption: null, width, height, empty: true, na, onMeasured() {} });
     f.rect = () => world(stubRect);
     stubName = laneName;
+    stubNa = na;
     return f;
   }
 
-  function sync({ name: laneName, frames, saved }) {
+  function sync({ name: laneName, frames, saved, na = false }) {
     need(Array.isArray(frames), "frames must be an array");
     need(frames.every((f) => Number.isInteger(f.variantId)), "every lane frame needs a variantId");
-    drawLabel(laneName, frames.length);
+    drawLabel(laneName, frames.length, na);
     order = frames;
     const ids = new Set(frames.map((f) => f.id));
     for (const id of [...pos.keys()]) if (!ids.has(id)) pos.delete(id);
@@ -182,7 +184,7 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
     stopDrag();
     rects = [];
     if (laneName !== null) {
-      if (!stub || stubName !== laneName) stub = stubFrame(laneName);
+      if (!stub || stubName !== laneName || stubNa !== na) stub = stubFrame(laneName, na);
       box = bounds(null, false);
     } else {
       stub = null;

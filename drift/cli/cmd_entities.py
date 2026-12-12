@@ -254,6 +254,20 @@ def entity_app(entity_type: str) -> typer.Typer:
             v = variants_db.set_screen_type(variant_id, screen_types_db.resolve(screen_type))
             return message(f"Screen variant #{v['id']} is now {screen_type}.", v)
 
+        @command(app, "set-na", help="Mark a screen as not needing a variant of a screen type")
+        def set_na(id: int = _ID, screen_type: str = typer.Option(..., "--screen-type")) -> dict:
+            if entities_db.get_entity(entity_type, id) is None:
+                return _not_found(entity_type, id)
+            result = screen_types_db.set_na(id, screen_type)
+            return message(f"Screen #{id} is N/A for {screen_type}.", result)
+
+        @command(app, "clear-na", help="Remove a screen's N/A mark for a screen type")
+        def clear_na(id: int = _ID, screen_type: str = typer.Option(..., "--screen-type")) -> dict:
+            if entities_db.get_entity(entity_type, id) is None:
+                return _not_found(entity_type, id)
+            result = screen_types_db.clear_na(id, screen_type)
+            return message(f"Screen #{id} is no longer N/A for {screen_type}.", result)
+
         @command(app, "set-parent", help="Set or clear screen parent")
         def set_parent(id: int = _ID, parent: int | None = typer.Option(None, "--parent")) -> dict:
             item = entities_db.set_screen_parent(id, parent)

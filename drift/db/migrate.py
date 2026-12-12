@@ -390,12 +390,28 @@ def _v5_drop_dead_tables(conn: StepConn) -> None:
         conn.execute(f"DROP TABLE IF EXISTS {table}")
 
 
+_SCREEN_TYPE_NA_SQL = """
+CREATE TABLE IF NOT EXISTS screen_type_na (
+    screen_id      INTEGER NOT NULL REFERENCES screens(id) ON DELETE CASCADE,
+    screen_type_id INTEGER NOT NULL REFERENCES screen_types(id) ON DELETE CASCADE,
+    PRIMARY KEY (screen_id, screen_type_id)
+) WITHOUT ROWID;
+"""
+
+
+def _v6_screen_type_na(conn: StepConn) -> None:
+    """Per-screen N/A marks: a screen that needs no variant of a screen type."""
+    for stmt in split_statements(_SCREEN_TYPE_NA_SQL):
+        conn.execute(stmt)
+
+
 MIGRATIONS: tuple[Step, ...] = (
     Step(1, "baseline", _v1_baseline),
     Step(2, "board_positions", _v2_board_positions),
     Step(3, "one_variants_table", _v3_one_variants_table),
     Step(4, "screen_types", _v4_screen_types),
     Step(5, "drop_dead_tables", _v5_drop_dead_tables),
+    Step(6, "screen_type_na", _v6_screen_type_na),
 )
 
 

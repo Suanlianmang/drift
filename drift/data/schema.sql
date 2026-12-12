@@ -63,6 +63,14 @@ CREATE TABLE IF NOT EXISTS screen_types (
 );
 INSERT INTO screen_types (name, width, height) VALUES ('desktop', 1280, 800);
 
+-- A screen marked N/A for a screen type does not need a variant of that type (v6).
+-- Never coexists with a variant of that type: db.screen_types keeps the two in step.
+CREATE TABLE IF NOT EXISTS screen_type_na (
+    screen_id      INTEGER NOT NULL REFERENCES screens(id) ON DELETE CASCADE,
+    screen_type_id INTEGER NOT NULL REFERENCES screen_types(id) ON DELETE CASCADE,
+    PRIMARY KEY (screen_id, screen_type_id)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS variants (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     screen_id      INTEGER REFERENCES screens(id) ON DELETE CASCADE,
