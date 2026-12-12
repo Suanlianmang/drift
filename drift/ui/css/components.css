@@ -451,7 +451,8 @@
 .board-help {
   bottom: 80px;
   left: 28px;
-  width: 300px;
+  width: 340px;
+  max-width: calc(100vw - 56px);
   padding: var(--space-4);
   border-radius: 16px;
 }
@@ -465,16 +466,22 @@
   font-weight: var(--weight-semibold);
 }
 
-.help-row {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-3);
-  padding: var(--space-1) 0;
+.help-label {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: 12px;
   color: var(--color-text-muted);
 }
 
-.help-row kbd {
-  flex: 0 0 auto;
+.help-grid {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: baseline;
+  column-gap: 14px;
+  row-gap: 8px;
+  color: var(--color-text-muted);
+}
+
+.help-grid kbd {
   min-width: 36px;
   font: 600 11px ui-monospace, Menlo, monospace;
   color: var(--color-text-muted);

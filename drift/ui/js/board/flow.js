@@ -24,6 +24,7 @@ const HELP = [
   ["\u21b5", "Open selected in new tab"],
   ["Esc", "Leave focus, close help, close sheet, deselect, then fit"],
   ["?", "Show / hide this help"],
+  "sep",
   ["Click", "Select a step"],
   ["Double-click", "Focus a step"],
   ["Drag", "Pan the canvas"],

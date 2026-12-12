@@ -29,6 +29,7 @@ const HELP = [
   ["\u21e7T", "Creation order"],
   ["Esc", "Leave focus, close help, close sheet, deselect, then fit"],
   ["?", "Show / hide this help"],
+  "sep",
   ["Click", "Select a frame"],
   ["Dbl-click, double-tap", "Focus a frame"],
   ["Drag frame", "Move it; others are pushed"],
