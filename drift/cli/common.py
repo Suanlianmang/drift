@@ -8,12 +8,13 @@ is the only place output is printed.
 """
 
 import functools
+import shutil
 from pathlib import Path
 from typing import Callable, Literal, get_args
 
 import typer
 
-from drift import paths
+from drift import ids, paths
 from drift.analysis.variant_ids import parse_variant_id
 from drift.cli import render
 from drift.db import migrate
@@ -30,6 +31,29 @@ def set_json(value: bool) -> None:
 
 def upgrade_line(up: migrate.UpgradeResult) -> str:
     return f"Upgraded .drift/design.db v{up.old_version} → v{up.new_version} (backup: {up.backup.name})."
+
+
+def place_design_file(file_arg: str) -> tuple[str, list[str]]:
+    """Resolve a variant --file into a name inside .drift/design/. Returns (stored name, output lines).
+
+    An absolute path or a path with a directory is copied in (renamed on a name clash).
+    A bare name is taken as already living in design/ and only warned about when missing.
+    Raises ValueError when a path to copy does not exist.
+    """
+    src = Path(file_arg)
+    if not (src.is_absolute() or src.parent != Path(".")):
+        if (paths.DESIGN_DIR / file_arg).exists():
+            return file_arg, []
+        return file_arg, ["Warning: file not found in .drift/design/ — the server will 404. Copy the file there first."]
+    if not src.exists():
+        raise ValueError(f"file not found: {src}")
+    destination = paths.DESIGN_DIR / src.name
+    if destination.exists() and destination.resolve() != src.resolve():
+        destination = paths.DESIGN_DIR / f"{src.stem}-{ids.suffix()}{src.suffix}"
+    if not destination.exists():
+        paths.DESIGN_DIR.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, destination)
+    return destination.name, [f"Copied {destination.name} into .drift/design/"]
 
 
 def error(text: str, **extra) -> dict:

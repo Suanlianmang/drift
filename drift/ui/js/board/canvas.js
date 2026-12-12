@@ -13,15 +13,18 @@ import {
 } from "/ui/js/board/zoom.js";
 
 const DRAG_PX = 4;
+// Below this zoom the frame captions drop their size, as in mock B (.far .sz).
+const FAR_SCALE = 0.4;
 const ZOOM_STEP = 1.25;
 // fitView needs a viewport larger than twice its 48px padding.
 const MIN_VIEWPORT = 100;
-// The floating pill nav covers the top 68px; fitted items start below it.
-const PILL_CLEAR = 24;
+// The floating pill nav covers the top 68px. Fit adds 48px padding, so 60 puts
+// an item's top edge at 108px and its caption (about 30px above it) clear of the pill.
+const PILL_CLEAR = 60;
 
 export function createCanvas(container, {
   keymap, win = window, help = [], emptyNote = null, inspector = null, focusable = true, onPick = null,
-  dragItems = null, pillExtras = [],
+  dragItems = null, pillExtras = [], extraRects = () => [], fitInset = 0,
 }) {
   const doc = win.document;
   const css = win.getComputedStyle(doc.documentElement);
@@ -38,6 +41,7 @@ export function createCanvas(container, {
   let swallowClick = false;
   let forwarded = null;
   let fitted = false;
+  let viewMoved = false; // the view changed or the board was touched after the first fit (pan, zoom, keys, focus, press)
   let overlayNodes = [];
   const items = new Map();
 
@@ -64,9 +68,10 @@ export function createCanvas(container, {
   container.appendChild(board);
 
   // ---- geometry -----------------------------------------------------------
+  // Fit covers the items plus whatever the owner draws around them (lane bands).
   function allRect() {
     if (!items.size) return null;
-    const rects = [...items.values()].map((it) => it.rect());
+    const rects = [...[...items.values()].map((it) => it.rect()), ...extraRects()];
     return {
       x0: Math.min(...rects.map((r) => r.x0)), y0: Math.min(...rects.map((r) => r.y0)),
       x1: Math.max(...rects.map((r) => r.x1)), y1: Math.max(...rects.map((r) => r.y1)),
@@ -88,6 +93,13 @@ export function createCanvas(container, {
     };
   }
 
+  // Fit leaves `fitInset` screen px free on the left for the lane labels that hang outside their
+  // bands (mock B boxView pl).
+  function fitViewport() {
+    const vp = viewport();
+    return { ...vp, l: Math.min(vp.l + fitInset, vp.r - MIN_VIEWPORT) };
+  }
+
   function place(id) {
     const it = items.get(id);
     if (!it) return;
@@ -101,6 +113,7 @@ export function createCanvas(container, {
   function paint() {
     world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.s})`;
     world.style.setProperty("--s", view.s);
+    world.classList.toggle("far", view.s < FAR_SCALE);
     board.style.backgroundPosition = `${view.x}px ${view.y}px`;
     pct.textContent = `${Math.round(view.s * 100)}%`;
   }
@@ -128,11 +141,13 @@ export function createCanvas(container, {
   }
 
   function animateTo(target, after) {
+    viewMoved = true;
     tween = { from: view, to: target, t0: null, after };
     schedule();
   }
 
   function jumpTo(next) {
+    viewMoved = true;
     tween = null;
     view = next;
     schedule();
@@ -227,7 +242,7 @@ export function createCanvas(container, {
     refreshInspector();
     if (!fitted && items.size) {
       fitted = true;
-      view = fitView(allRect(), viewport());
+      view = fitView(allRect(), fitViewport());
       paint();
     }
   }
@@ -271,6 +286,7 @@ export function createCanvas(container, {
   // they are selected and focused, and tiles (onPick) pan.
   function onPointerDown(e) {
     if (e.button !== 0 || onChrome(e.target)) return;
+    viewMoved = true; // the hand is on the board: a late refit must not move it under the pointer
     tween = null;
     swallowClick = false;
     const hit = itemAt(e);
@@ -355,7 +371,15 @@ export function createCanvas(container, {
 
   function fit() {
     const all = allRect();
-    if (!focusId && all) animateTo(fitView(all, viewport()));
+    if (!focusId && all) animateTo(fitView(all, fitViewport()));
+  }
+
+  // The first fit ran before the frames knew their heights. The owner calls this
+  // once when they all have; it fits again unless the view was moved since (d-080).
+  function refit() {
+    if (viewMoved || !items.size) return;
+    view = fitView(allRect(), fitViewport());
+    paint();
   }
 
   function actualSize() {
@@ -395,7 +419,7 @@ export function createCanvas(container, {
   paint();
 
   return {
-    board, world, setItems, overlay, place, select, fit, refreshInspector, dispose,
+    board, world, setItems, overlay, place, select, fit, refit, refreshInspector, dispose,
     selectedId: () => selId,
     focusedId: () => focusId,
     items: () => items,

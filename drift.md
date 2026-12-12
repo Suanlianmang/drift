@@ -239,7 +239,7 @@ drift log --type screen|component|flow --id N --variant-id N [--outcome ...] "wh
 # Shared
 drift add-variant --type screen|component|flow --id N --file "file.html" [--label "..."] [--rationale "..."] [--screen-type NAME]
 drift add-variant --type screen|component|flow --id N --from-variant-id N [--label "..."]   # copy an existing variant's file (and its screen type)
-# Note: --file accepts absolute paths — drift copies the file into .drift/design/ automatically
+# Note: --file (here and on `screens|components|flows add`) accepts absolute paths or paths with a directory — drift copies the file into .drift/design/ automatically. A bare name must already be in .drift/design/ (drift warns if not)
 drift screenshot --type screen|component|flow --id N [--width W] [--height H]
 drift screenshot --variant-id N                                                      # capture a specific variant (plain id)
 drift screenshot --type screen --id N --class ".selector:classname"                  # add class before capture (repeatable)

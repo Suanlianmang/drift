@@ -378,11 +378,24 @@ def _v4_screen_types(conn: StepConn) -> None:
     conn.execute("PRAGMA legacy_alter_table = OFF")
 
 
+_DEAD_TABLES = (
+    "color_combo_members", "color_combos", "color_refs", "settings",
+    "impl_links", "checklist_items", "rules", "suggestions",
+)
+
+
+def _v5_drop_dead_tables(conn: StepConn) -> None:
+    """Features cut earlier (suggestions, rules, checklist, impl links, settings, color refs)."""
+    for table in _DEAD_TABLES:
+        conn.execute(f"DROP TABLE IF EXISTS {table}")
+
+
 MIGRATIONS: tuple[Step, ...] = (
     Step(1, "baseline", _v1_baseline),
     Step(2, "board_positions", _v2_board_positions),
     Step(3, "one_variants_table", _v3_one_variants_table),
     Step(4, "screen_types", _v4_screen_types),
+    Step(5, "drop_dead_tables", _v5_drop_dead_tables),
 )
 
 

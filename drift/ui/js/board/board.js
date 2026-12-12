@@ -1,14 +1,17 @@
-// board/board.js — the variant board: one implicit desktop row of inert frames
-// on the generic canvas, plus an inspector card. Live reload patches the frames
-// in place and never reloads the page (d-045).
+// board/board.js — the variant board: one lane of inert frames per screen type
+// (components: one unlabelled lane) on the generic canvas, plus an inspector
+// card. Lanes stack top to bottom around the dragged lane (lanes.js); one save
+// carries every lane's rows. Live reload patches frames in place (d-045).
 
 import { h } from "/ui/js/dom.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
 import { deltaLog, entitySection } from "/ui/js/board/inspector-parts.js";
-import { dragRekey, dragStart, dragTo, laneBounds, orderByX, placeAfter, resolve, tidy } from "/ui/js/board/arrange.js";
-import { FRAME_W } from "/ui/js/board/layout.js";
+import { createLane } from "/ui/js/board/lane.js";
+import { LANE_GAP, stackLanes } from "/ui/js/board/lanes.js";
+import { LANE_PAD } from "/ui/js/board/arrange.js";
+import { FRAME_W, START_H } from "/ui/js/board/layout.js";
 import { openMenu } from "/ui/js/board/menu.js";
 
 const HELP = [
@@ -18,7 +21,7 @@ const HELP = [
   ["Click", "Select a frame"],
   ["Double-click", "Focus a frame and interact"],
   ["Drag frame", "Move it; others are pushed"],
-  ["T", "Tidy into one row"],
+  ["T", "Tidy: one row per lane"],
   ["Shift+T", "Creation order"],
   ["Drag background", "Pan the canvas"],
   ["Scroll", "Pan"],
@@ -27,80 +30,63 @@ const HELP = [
 
 const frameLabel = (v) => v.label || v.file;
 
+// The lanes the entity asks for: one per screen type (screens), else one
+// unlabelled pseudo-lane holding every variant (components, older payloads).
+function laneSpecs(ent) {
+  const list = ent.variants || [];
+  if (!ent.lanes) return [{ key: null, name: null, width: FRAME_W, height: START_H, ids: list.map((v) => v.id) }];
+  return ent.lanes.map((l) => ({ key: l.type_id, name: l.name, width: l.width, height: l.height, ids: l.variant_ids }));
+}
+
 export function createBoard(container, { entityType, entity, deltas, api, keymap, rerender, navigate, win = window }) {
   let current = entity;
   let log = deltas;
-  let order = []; // frames in variant order
-  const frames = new Map(); // item id -> frame
+  let lanes = [];
+  const frames = new Map(); // item id -> variant frame
   const variants = new Map(); // item id -> variant
-  let rects = [];
-  const pos = new Map(); // item id -> {x, y}, lane-relative world px
-  // While a frame is dragged (and after release, until pushed frames are home):
-  // { id, ids, state, dx, dy, released, raf }. state is arrange.js's drag state
-  // over the frames in `ids` order; dx/dy the last pointer delta (world px).
-  let drag = null;
-  let lane = null;
-  const laneEl = h("div", { class: "board-lane" });
+  // The lane that stays put on screen while the others stack around it: the
+  // last dragged lane (d-078), by key; starts as lane 0 at world y 0.
+  let anchorKey;
+  let anchorTop = 0;
+  let dragLane = null; // the lane the current pointer drag started in
+  // Ids of the first sync's frames that have not reported their height yet; when
+  // the last one does, the canvas fits once more (d-080). null once done.
+  let unmeasured = null;
 
-  function drawLane() {
-    laneEl.hidden = !lane;
-    if (!lane) return;
-    Object.assign(laneEl.style, {
-      left: `${lane.x0}px`, top: `${lane.y0}px`, width: `${lane.x1 - lane.x0}px`, height: `${lane.y1 - lane.y0}px`,
-    });
+  function measured(id) {
+    laneOf(id)?.relayout();
+    if (unmeasured && unmeasured.delete(id)) refitWhenMeasured();
   }
 
-  // Adopt rects as the layout (unsaved); `grow` keeps the lane from shrinking mid-drag.
-  function apply(next, grow = false) {
-    rects = next;
-    order.forEach((f, i) => {
-      pos.set(f.id, { x: next[i].x0, y: next[i].y0 });
-      f.rect = () => rects[i];
-    });
-    lane = laneBounds(rects, lane, { dragging: grow });
-    drawLane();
+  function refitWhenMeasured() {
+    if (unmeasured.size > 0) return;
+    unmeasured = null;
+    canvas.refit();
   }
 
-  // Saved or kept positions where known, else after the rightmost frame; then
-  // frames that grew are pushed apart. Never saved.
-  function layout() {
-    const acc = [];
-    for (const f of order) {
-      const p = pos.get(f.id);
-      acc.push(p ? { x0: p.x, y0: p.y, x1: p.x + FRAME_W, y1: p.y + f.height } : placeAfter(acc, f.height));
+  function restack() {
+    if (!lanes.length) return;
+    let anchor = lanes.findIndex((l) => l.key === anchorKey);
+    if (anchor < 0) {
+      anchor = 0;
+      anchorKey = lanes[0].key;
+      anchorTop = lanes[0].top;
     }
-    const next = resolve(acc);
-    const ended = drag ? !rekeyDrag(next) : false;
-    apply(next, Boolean(drag));
-    if (ended) savePositions();
+    const boxes = lanes.map((l) => l.box());
+    // Mock B keeps LGAP between one lane's frames and the next's; a box also holds
+    // the band pad on both sides, so the box gap is LGAP less both pads.
+    const tops = stackLanes(boxes, { anchor, anchorTop, gap: LANE_GAP - 2 * LANE_PAD });
+    lanes.forEach((l, k) => l.place(tops[k]));
+    for (const l of lanes) for (const it of l.items()) canvas.place(it.id);
+    syncTidy();
   }
 
-  // Frames were added, removed or resized mid-drag: carry the drag state over
-  // by variant id. The dragged frame removed ends the drag where it stands
-  // (returns false; the caller saves once the new layout is applied).
-  function rekeyDrag(next) {
-    const ids = order.map((f) => f.id);
-    const i = ids.indexOf(drag.id);
-    if (i < 0) {
-      stopDrag();
-      return false;
-    }
-    drag.state = dragRekey(drag.state, next, ids.map((id) => drag.ids.indexOf(id)), i);
-    drag.ids = ids;
-    return true;
-  }
-
-  function relayout() {
-    layout();
-    for (const f of order) canvas.place(f.id);
-  }
-
-  function placeAll() {
-    for (const f of order) canvas.place(f.id);
+  function laneOf(id) {
+    return lanes.find((l) => l.has(id)) || null;
   }
 
   async function savePositions() {
-    const rows = order.map((f, i) => ({ variant_id: variants.get(f.id).id, x: rects[i].x0, y: rects[i].y0 }));
+    const rows = lanes.flatMap((l) => l.rows());
     try {
       await api.savePositions(entityType, entity.id, rows);
     } catch (err) {
@@ -109,85 +95,51 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     }
   }
 
-  // Drop any drag state (and its pending glide step) without saving.
-  function stopDrag() {
-    if (drag) win.cancelAnimationFrame(drag.raf);
-    drag = null;
-  }
-
-  // The drag is over: forget it and save the layout once.
-  function endDrag() {
-    stopDrag();
-    lane = laneBounds(rects);
-    drawLane();
-    savePositions();
-  }
-
-  // The pointer is up but frames still glide home, and the board must move on
-  // (a new grab, leaving the view): bring them home at once and save.
-  function finishGlide() {
-    for (let k = 0; k < 10000 && !drag.state.settled; k++) drag.state = dragTo(drag.state, drag.dx, drag.dy);
-    apply(drag.state.rects, true);
-    placeAll();
-    endDrag();
-  }
-
-  function dragStep() {
-    drag.state = dragTo(drag.state, drag.dx, drag.dy);
-    apply(drag.state.rects, true);
-    placeAll();
-  }
-
-  // A frame the drag let go slides home a bit per call (arrange.js bounds it),
-  // so it glides instead of jumping: keep stepping once per animation frame
-  // until all are home or blocked; then, if the pointer is up, save.
-  function settleDrag() {
-    if (!drag.state.settled) {
-      if (!drag.raf) {
-        drag.raf = win.requestAnimationFrame(() => {
-          if (!drag) return;
-          drag.raf = 0;
-          dragStep();
-          settleDrag();
-        });
-      }
-      return;
-    }
-    if (drag.released) endDrag();
-  }
-
   const dragItems = {
     start(id) {
-      if (drag?.released) finishGlide(); // grabbed again while frames still glide home
-      stopDrag();
-      drag = { id, ids: order.map((f) => f.id), state: dragStart(rects, order.findIndex((f) => f.id === id)), dx: 0, dy: 0, released: false, raf: 0 };
+      const lane = laneOf(id);
+      if (!lane) return; // the empty frame of a type is inert (d-076)
+      for (const l of lanes) if (l !== lane && l.dragging) l.finish();
+      dragLane = lane;
+      anchorKey = lane.key;
+      anchorTop = lane.top;
+      lane.dragStart(id);
     },
     move(id, dx, dy) {
-      if (!drag || drag.released) return; // the dragged frame was removed mid-drag
-      drag.dx = dx;
-      drag.dy = dy;
-      dragStep();
-      settleDrag();
+      if (dragLane) dragLane.dragMove(dx, dy);
     },
     end() {
-      if (!drag) return;
-      drag.released = true;
-      settleDrag();
+      if (dragLane) dragLane.dragEnd();
+      dragLane = null;
     },
   };
 
+  function hasFrames() {
+    return lanes.some((l) => l.rows().length > 0);
+  }
+
+  // Mock B syncTidy: the Tidy button is dimmed while every lane already is a row.
+  function syncTidy() {
+    tidyBtn.disabled = lanes.every((l) => l.isRow());
+  }
+
+  // Mock B tidy: one row per lane, then the whole board glides into view.
+  function glide() {
+    canvas.world.classList.add("glide");
+    win.setTimeout(() => canvas.world.classList.remove("glide"), 340);
+    canvas.fit();
+  }
+
   async function tidyNow() {
-    if (!order.length) return;
-    stopDrag();
-    lane = null;
-    apply(tidy(rects, orderByX(rects)));
-    placeAll();
+    if (!hasFrames()) return;
+    for (const l of lanes) l.tidyRow(true);
+    glide();
     await savePositions();
   }
 
   async function creationOrder() {
-    if (!order.length) return;
-    stopDrag();
+    if (!hasFrames()) return;
+    for (const l of lanes) l.stop();
     try {
       await api.clearPositions(entityType, entity.id);
     } catch (err) {
@@ -195,9 +147,8 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
       await rerender();
       return;
     }
-    lane = null;
-    apply(tidy(rects, order.map((_, i) => i)));
-    placeAll();
+    for (const l of lanes) l.tidyRow(false);
+    glide();
   }
 
   async function selectVariant(variant) {
@@ -237,50 +188,85 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   const tidyBtn = h("button", { class: "zoom-btn", title: "Tidy (T)", "aria-label": "Tidy (T)", onclick: tidyNow }, "Tidy");
   const canvas = createCanvas(container, {
     keymap, win, help: HELP, emptyNote: "No variants yet.", inspector, dragItems, pillExtras: [tidyBtn],
+    // Room for the lane labels that hang left of the bands (mock B fits with 170px of left pad).
+    fitInset: entity.lanes ? 130 : 0,
+    // Fit also covers screen-type lane bands (they reach past the frames to the
+    // lane origin); the components board fits its frames as before.
+    extraRects: () => (lanes[0]?.key === null ? [] : lanes.map((l) => l.band()).filter((b) => b !== null)),
   });
-  canvas.overlay([laneEl]);
   const unbindKeys = keymap.bind({ t: tidyNow, "Shift+t": creationOrder }, "board");
 
-  function frameFor(v) {
+  const isChosen = (v) => v.file === current.selected_file;
+
+  // A frame is kept across syncs only while its size rule is unchanged (d-077, d-081).
+  function frameFor(v, { key, width, height }) {
+    const fixed = key !== null;
     const id = `variant:${v.id}`;
     variants.set(id, v);
     const old = frames.get(id);
-    if (old) {
-      old.cap.textContent = frameLabel(v);
+    if (old && old.width === width && old.fixed === fixed && (!fixed || old.height === height)) {
+      old.setCaption(frameLabel(v), isChosen(v));
       return old;
     }
-    const f = createFrame({ id, file: v.file, caption: frameLabel(v), onMeasured: relayout });
+    // Screen-type lanes show frames at exactly the type size (d-081); the
+    // components pseudo-lane (key null) keeps growing to content height.
+    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", onMeasured: () => measured(id) });
+    f.setCaption(frameLabel(v), isChosen(v));
+    f.variantId = v.id;
     frames.set(id, f);
     return f;
   }
 
-  function sync(list) {
-    const ids = new Set(list.map((v) => `variant:${v.id}`));
-    for (const id of [...frames.keys()]) {
-      if (ids.has(id)) continue;
-      frames.delete(id);
-      variants.delete(id);
-    }
-    order = list.map(frameFor);
-    for (const id of [...pos.keys()]) if (!ids.has(id)) pos.delete(id);
-    for (const v of list) {
-      const id = `variant:${v.id}`;
-      if (drag && pos.has(id)) continue; // an SSE refresh mid-drag must not snap back
-      if (v.pos) pos.set(id, { x: v.pos.x, y: v.pos.y });
-      else pos.delete(id);
-    }
-    layout();
-    canvas.setItems(order);
+  function laneFor(spec) {
+    const old = lanes.find((l) => l.key === spec.key);
+    if (old && old.width === spec.width && old.height === spec.height) return old;
+    return createLane({
+      key: spec.key, name: spec.name, width: spec.width, height: spec.height, win,
+      onChange: restack, onDrop: savePositions,
+    });
   }
 
-  sync(current.variants || []);
+  function sync(ent) {
+    const specs = laneSpecs(ent);
+    const byId = new Map((ent.variants || []).map((v) => [v.id, v]));
+    const next = specs.map(laneFor);
+    for (const l of lanes) {
+      if (next.includes(l)) continue;
+      l.stop(); // a lane that went away (or was resized) drops its drag unsaved
+      if (dragLane === l) dragLane = null;
+    }
+    const laneSetChanged = next.length !== lanes.length || next.some((l, k) => l !== lanes[k]);
+    lanes = next;
+    const keep = new Set();
+    specs.forEach((spec, k) => {
+      const list = spec.ids.map((id) => byId.get(id)).filter(Boolean);
+      const laneFrames = list.map((v) => frameFor(v, spec));
+      for (const f of laneFrames) keep.add(f.id);
+      const saved = new Map(list.map((v) => [`variant:${v.id}`, v.pos || null]));
+      lanes[k].sync({ name: spec.name, frames: laneFrames, saved });
+    });
+    for (const id of [...frames.keys()]) {
+      if (keep.has(id)) continue;
+      frames.delete(id);
+      variants.delete(id);
+      if (unmeasured && unmeasured.delete(id)) refitWhenMeasured();
+    }
+    if (laneSetChanged) canvas.overlay(lanes.map((l) => l.el));
+    restack();
+    canvas.setItems(lanes.flatMap((l) => l.items()));
+  }
+
+  sync(current);
+  // Only frames that grow to content height report a height worth refitting for.
+  const growing = [...frames.values()].filter((f) => !f.fixed).map((f) => f.id);
+  if (growing.length) unmeasured = new Set(growing);
 
   async function data() {
     const [next, nextLog] = await Promise.all([api.getEntity(entityType, entity.id), api.entityDeltas(entityType, entity.id)]);
     if (!next) return;
     current = next;
     log = nextLog;
-    sync(next.variants || []);
+    sync(next);
   }
 
   function design(files) {
@@ -288,8 +274,8 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   }
 
   return { design, data, elements() {}, dispose() {
-    if (drag?.released) finishGlide(); // the drop is saved even if the view goes mid-glide
-    stopDrag();
+    for (const l of lanes) l.finish(); // the drop is saved even if the view goes mid-glide
+    for (const l of lanes) l.stop();
     unbindKeys();
     canvas.dispose();
   } };
