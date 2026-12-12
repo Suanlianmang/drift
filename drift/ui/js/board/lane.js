@@ -24,6 +24,7 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
   let box = null; // laneBounds of rects (grown while dragging, d-041)
   let top = 0; // world y of lane-relative y = 0
   let stub = null; // the inert empty frame of a type without variants (d-076)
+  let stubName = null; // the type name its note was built for
   // While a frame is dragged (and after release, until pushed frames are home):
   // { id, ids, state, dx, dy, released, raf }, as the board had it before lanes.
   let drag = null;
@@ -146,6 +147,7 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
       id: `empty:${key}`, file: null, caption: text, emptyText: text, width, height, empty: true, onMeasured() {},
     });
     f.rect = () => world(stubRect);
+    stubName = laneName;
     return f;
   }
 
@@ -171,7 +173,7 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
     stopDrag();
     rects = [];
     if (laneName !== null) {
-      if (!stub || stub.cap.textContent !== `No ${laneName} variant`) stub = stubFrame(laneName);
+      if (!stub || stubName !== laneName) stub = stubFrame(laneName);
       box = laneBounds([stubRect]);
     } else {
       stub = null;

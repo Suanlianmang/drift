@@ -728,12 +728,12 @@ path.conn {
   white-space: nowrap;
 }
 
-/* Faint edge of one lane (a screen type's frames); frames move inside it. */
+/* One lane (a screen type's frames) as a faint filled band; frames move inside it (mock B .band). */
 .board-lane {
   position: absolute;
   pointer-events: none;
-  border: 1px dashed var(--color-border);
-  border-radius: 16px;
+  background: var(--color-lane);
+  border-radius: 48px;
 }
 
 /* The lane's name, size and count, outside its left edge at screen size (mock B .lab). */

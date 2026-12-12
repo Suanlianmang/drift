@@ -16,8 +16,9 @@ const DRAG_PX = 4;
 const ZOOM_STEP = 1.25;
 // fitView needs a viewport larger than twice its 48px padding.
 const MIN_VIEWPORT = 100;
-// The floating pill nav covers the top 68px; fitted items start below it.
-const PILL_CLEAR = 24;
+// The floating pill nav covers the top 68px. Fit adds 48px padding, so 60 puts
+// an item's top edge at 108px and its caption (about 30px above it) clear of the pill.
+const PILL_CLEAR = 60;
 
 export function createCanvas(container, {
   keymap, win = window, help = [], emptyNote = null, inspector = null, focusable = true, onPick = null,
@@ -38,6 +39,7 @@ export function createCanvas(container, {
   let swallowClick = false;
   let forwarded = null;
   let fitted = false;
+  let viewMoved = false; // the view changed after the first fit (pan, zoom, keys, focus)
   let overlayNodes = [];
   const items = new Map();
 
@@ -128,11 +130,13 @@ export function createCanvas(container, {
   }
 
   function animateTo(target, after) {
+    viewMoved = true;
     tween = { from: view, to: target, t0: null, after };
     schedule();
   }
 
   function jumpTo(next) {
+    viewMoved = true;
     tween = null;
     view = next;
     schedule();
@@ -358,6 +362,14 @@ export function createCanvas(container, {
     if (!focusId && all) animateTo(fitView(all, viewport()));
   }
 
+  // The first fit ran before the frames knew their heights. The owner calls this
+  // once when they all have; it fits again unless the view was moved since (d-080).
+  function refit() {
+    if (viewMoved || !items.size) return;
+    view = fitView(allRect(), viewport());
+    paint();
+  }
+
   function actualSize() {
     if (focusId || !items.size) return;
     animateTo(centreView(selId ? items.get(selId).rect() : null, viewport(), 1, view));
@@ -395,7 +407,7 @@ export function createCanvas(container, {
   paint();
 
   return {
-    board, world, setItems, overlay, place, select, fit, refreshInspector, dispose,
+    board, world, setItems, overlay, place, select, fit, refit, refreshInspector, dispose,
     selectedId: () => selId,
     focusedId: () => focusId,
     items: () => items,

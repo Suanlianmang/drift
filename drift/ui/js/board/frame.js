@@ -11,7 +11,8 @@ import { FRAME_W, MIN_H, START_H } from "/ui/js/board/layout.js";
 export function createFrame({
   id, file, caption, onMeasured, width = FRAME_W, height = START_H, emptyText = "no variant", empty = false,
 }) {
-  const cap = h("div", { class: "board-caption" }, caption);
+  // The empty frame of a screen type has no caption: its note says it all (d-080).
+  const cap = caption === null ? null : h("div", { class: "board-caption" }, caption);
   if (!file) {
     const cls = `board-frame board-frame-none board-item${empty ? " board-frame-empty" : ""}`;
     const el = h("div", { class: cls }, [

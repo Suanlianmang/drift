@@ -48,6 +48,20 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   let anchorKey;
   let anchorTop = 0;
   let dragLane = null; // the lane the current pointer drag started in
+  // Ids of the first sync's frames that have not reported their height yet; when
+  // the last one does, the canvas fits once more (d-080). null once done.
+  let unmeasured = null;
+
+  function measured(id) {
+    laneOf(id)?.relayout();
+    if (unmeasured && unmeasured.delete(id)) refitWhenMeasured();
+  }
+
+  function refitWhenMeasured() {
+    if (unmeasured.size > 0) return;
+    unmeasured = null;
+    canvas.refit();
+  }
 
   function restack() {
     if (!lanes.length) return;
@@ -167,7 +181,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
       old.cap.textContent = frameLabel(v);
       return old;
     }
-    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, onMeasured: () => laneOf(id)?.relayout() });
+    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, onMeasured: () => measured(id) });
     f.variantId = v.id;
     frames.set(id, f);
     return f;
@@ -205,6 +219,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
       if (keep.has(id)) continue;
       frames.delete(id);
       variants.delete(id);
+      if (unmeasured && unmeasured.delete(id)) refitWhenMeasured();
     }
     if (laneSetChanged) canvas.overlay(lanes.map((l) => l.el));
     restack();
@@ -212,6 +227,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   }
 
   sync(current);
+  if (frames.size) unmeasured = new Set(frames.keys());
 
   async function data() {
     const [next, nextLog] = await Promise.all([api.getEntity(entityType, entity.id), api.entityDeltas(entityType, entity.id)]);
