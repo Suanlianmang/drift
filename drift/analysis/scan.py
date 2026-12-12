@@ -10,7 +10,8 @@ literal/outerHTML, `.setAttribute('data-drift', '...')`, and
 
 import re
 from dataclasses import dataclass, field
-from html.parser import HTMLParser
+
+from selectolax.lexbor import LexborHTMLParser
 
 _RE_COMPONENT_REL = "drift-component"
 
@@ -95,91 +96,50 @@ def find_script_drift_keys(script: str) -> list[str]:
     return [value for _, value in matches if "${" not in value]
 
 
-class _DriftHTMLParser(HTMLParser):
-    """Extracts data-drift identities, drift-component includes, tag structure,
-    and normalized text tokens (for shingling) from one HTML document.
-    """
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.elements: list[ElementOccurrence] = []
-        self.includes: list[str] = []
-        self.tag_count = 0
-        self.text_tokens: list[str] = []
-        self._script_chunks: list[str] | None = None
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        self.tag_count += 1
-        attr_map = {name: (value or "") for name, value in attrs}
-
-        drift_attr = attr_map.get("data-drift")
-        if drift_attr:
-            occurrence = _occurrence(drift_attr, attr_map.get("style"), in_script=False)
-            if occurrence is not None:
-                self.elements.append(occurrence)
-
-        if tag == "link" and attr_map.get("rel", "").strip().lower() == _RE_COMPONENT_REL:
-            href = attr_map.get("href")
-            if href:
-                self.includes.append(href)
-
-        if tag == "script":
-            self._script_chunks = []
-
-    def handle_data(self, data: str) -> None:
-        if self._script_chunks is not None:
-            self._script_chunks.append(data)
-        for token in data.split():
-            cleaned = token.strip().lower()
-            if cleaned:
-                self.text_tokens.append(cleaned)
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "script":
-            self._flush_script()
-
-    def _flush_script(self) -> None:
-        """Extract data-drift keys from the buffered <script> body, if one is open."""
-        if self._script_chunks is None:
-            return
-        script = "".join(self._script_chunks)
-        for value in find_script_drift_keys(script):
-            occurrence = _occurrence(value, None, in_script=True)
-            if occurrence is not None:
-                self.elements.append(occurrence)
-        self._script_chunks = None
+def _parse(text: str) -> LexborHTMLParser:
+    return LexborHTMLParser(text)
 
 
 def scan_html(text: str) -> ScanResult:
-    """Parse one HTML document's text and return its ScanResult.
+    """Parse one HTML document's text and return its ScanResult: data-drift
+    identities (markup and <script> bodies, document order), drift-component
+    includes, element count, and lowercased text tokens (for shingling).
 
-    Pure function: no file access, no DB access. Never raises on malformed
-    markup — html.parser degrades gracefully on bad input.
+    Pure function: no file access, no DB access. Never raises on malformed markup.
     """
     assert isinstance(text, str), f"text must be str: {type(text)!r}"
+    tree = _parse(text)
+    result = ScanResult()
+    if tree.root is None:
+        return result
 
-    parser = _DriftHTMLParser()
-    parser.feed(text)
-    parser.close()
-    # An unterminated <script> (no matching </script>) never fires
-    # handle_endtag, so close() alone would silently drop its buffered body.
-    # On CPython's html.parser, an unterminated <script>'s trailing text is
-    # never delivered to handle_data at all — even by close() — it's left
-    # sitting in parser.rawdata. Pull it in before flushing so those keys
-    # aren't lost; on a normally-closed script rawdata is already "", so
-    # this is a no-op on the common path (no double-counting).
-    if parser._script_chunks is not None:
-        parser._script_chunks.append(parser.rawdata)
-    parser._flush_script()
+    for node in tree.root.traverse():
+        result.tag_count += 1
+        attrs = node.attributes
+        drift_attr = attrs.get("data-drift")
+        if drift_attr:
+            occurrence = _occurrence(drift_attr, attrs.get("style"), in_script=False)
+            if occurrence is not None:
+                result.elements.append(occurrence)
+        if node.tag == "link" and (attrs.get("rel") or "").strip().lower() == _RE_COMPONENT_REL and attrs.get("href"):
+            result.includes.append(attrs["href"])
+        if node.tag == "script":
+            for value in find_script_drift_keys(node.text(deep=True) or ""):
+                occurrence = _occurrence(value, None, in_script=True)
+                if occurrence is not None:
+                    result.elements.append(occurrence)
 
-    result = ScanResult(
-        elements=parser.elements,
-        includes=parser.includes,
-        tag_count=parser.tag_count,
-        text_tokens=parser.text_tokens,
-    )
-    assert isinstance(result.elements, list), "scan_html must return a list of elements"
+    result.text_tokens = [token.lower() for token in (tree.root.text(separator=" ") or "").split()]
     return result
+
+
+def attribute_values(text: str) -> list[str]:
+    """Every attribute value in the document except style="" (that one is CSS)."""
+    tree = _parse(text)
+    if tree.root is None:
+        return []
+    return [value for node in tree.root.traverse() for name, value in node.attributes.items()
+            if value and name != "style"]
 
 
 _SHINGLE_SIZE = 5
