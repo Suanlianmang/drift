@@ -6,7 +6,9 @@
 // handles sit outside it: a variant's caption (click selects it and opens its sheet; drag moves it
 // and pushes the others, as on the screens board, and saves the positions) and a component's lane,
 // band or name (click opens its sheet; drag moves the lane up or down and saves the list order). The variant
-// sheet's Styles section edits the elements the variant uses (variant-styles.js).
+// sheet's Styles section edits the elements the variant uses (variant-styles.js); its Differences,
+// States and Widths sections review it (variant-review.js). B cycles what the frames sit on: the page
+// as designed, light, dark or a checkerboard.
 
 import { h } from "/ui/js/dom.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
@@ -19,6 +21,7 @@ import { LANE_PAD } from "/ui/js/board/arrange.js";
 import { openMenu } from "/ui/js/board/menu.js";
 import { chooseVariant, variantSheet, variantsSection } from "/ui/js/board/variant-sheet.js";
 import { createVariantStyles, keepingParamFocus } from "/ui/js/board/variant-styles.js";
+import { differences, differencesSection, statesSection, widthsSection } from "/ui/js/board/variant-review.js";
 
 const HELP = [
   ["/", "Find"],
@@ -27,6 +30,7 @@ const HELP = [
   ["- =", "Zoom out / in"],
   ["I", "Show / hide component details"],
   ["T", "Tidy: one row per lane"],
+  ["B", "Frame background: page, light, dark, checker"],
   ["\u21e7T", "Creation order"],
   ["Esc", "Leave focus, close help, close sheet, deselect, then fit"],
   ["?", "Show / hide this help"],
@@ -47,6 +51,11 @@ const LANE_FLOOR_W = 240;
 const LANE_FLOOR_H = 120;
 // Screen px a press on a component name travels before it drags the lane instead of clicking.
 const DRAG_PX = 4;
+// What the frames sit on (B): the page's own background, or one put behind the component instead.
+const BG_MODES = ["page", "light", "dark", "checker"];
+const BG_LABEL = { page: "Bg \u00b7 Page", light: "Bg \u00b7 Light", dark: "Bg \u00b7 Dark", checker: "Bg \u00b7 Checker" };
+const BG_KEY = "drift.components.bg";
+const BG_STYLE_ID = "drift-frame-bg";
 
 // The decision log of every component, as a Map of component id -> deltas.
 export async function loadComponentLogs(api, list) {
@@ -74,7 +83,18 @@ export function createComponentsBoard(container, { components, logs, focus = nul
   // A press on a lane: {lane, x, y, moved, dy, startTop, baseTop, order}; dy in world px,
   // order the lane order the drop would give.
   let laneDrag = null;
-  const styles = createVariantStyles({ api, frames: () => frames.values(), onError: (msg) => win.alert(msg) });
+  // The sheet's States and Widths previews: style drafts paint into them too.
+  let sheetPreviews = [];
+  const styles = createVariantStyles({ api, frames: () => [...frames.values(), ...sheetPreviews], onError: (msg) => win.alert(msg) });
+  let bg = BG_MODES.includes(readBg()) ? readBg() : "page";
+
+  function readBg() {
+    try {
+      return win.localStorage.getItem(BG_KEY);
+    } catch (_err) {
+      return null;
+    }
+  }
 
   const componentOf = (id) => list.find((c) => c.id === id) || null;
   const captionOf = (c, v) => variantCaption({ ordinal: c.variants.indexOf(v) + 1, label: v.label, file: v.file });
@@ -101,6 +121,35 @@ export function createComponentsBoard(container, { components, logs, focus = nul
     order.forEach((l, k) => l.place(lifting && l === lifting.lane ? lifting.startTop + lifting.dy : tops[k]));
     for (const l of lanes) for (const it of l.items()) canvas.place(it.id);
     syncTidy();
+  }
+
+  // ---- frame background (B) -----------------------------------------------------------
+  function paintBg(f) {
+    const doc = f.iframe?.contentDocument;
+    if (!doc || !doc.head) return;
+    let style = doc.getElementById(BG_STYLE_ID);
+    if (!style) {
+      style = doc.createElement("style");
+      style.id = BG_STYLE_ID;
+      doc.head.appendChild(style);
+    }
+    style.textContent = bg === "page" ? "" : "html, body { background: transparent !important; }";
+  }
+
+  function applyBg() {
+    for (const m of BG_MODES) canvas.board.classList.toggle(`frame-bg-${m}`, m === bg);
+    bgBtn.textContent = BG_LABEL[bg];
+    for (const f of frames.values()) paintBg(f);
+  }
+
+  function cycleBg() {
+    bg = BG_MODES[(BG_MODES.indexOf(bg) + 1) % BG_MODES.length];
+    try {
+      win.localStorage.setItem(BG_KEY, bg);
+    } catch (_err) {
+      // No storage (private mode): the choice lasts until the page goes.
+    }
+    applyBg();
   }
 
   // ---- tidy (as on the screens board) ---------------------------------------------
@@ -303,11 +352,25 @@ export function createComponentsBoard(container, { components, logs, focus = nul
     if (entry) pickVariant(entry.component, id);
   }
 
+  // The loaded page of a variant's board frame, or null while it loads.
+  function pageOf(v) {
+    const doc = frames.get(`variant:${v.id}`)?.iframe.contentDocument;
+    return doc && doc.readyState === "complete" && doc.URL.includes("/design/") ? doc : null;
+  }
+
   function sheetForVariant(id, { variant, component }) {
+    const onLoad = (p) => styles.loadedFrame(p);
+    const states = statesSection(variant.file, { onLoad });
+    const widths = widthsSection(variant.file, { onLoad });
+    sheetPreviews = [...states.previews, ...widths.previews];
+    const chosen = (component.variants || []).find((v) => v.file === component.selected_file);
+    const diff = chosen && chosen !== variant
+      ? differencesSection(captionOf(component, chosen), differences(pageOf(chosen), pageOf(variant)))
+      : null;
     return variantSheet({
       variant, caption: captionOf(component, variant), chosen: variant.file === component.selected_file,
       onSelect: () => chooseVariant(api, variant, { win, rerender }),
-      sections: [styles.section(frames.get(id)), deltaLog(logOf(component))],
+      sections: [styles.section(frames.get(id)), diff, states.el, widths.el, deltaLog(logOf(component))],
     });
   }
 
@@ -326,6 +389,7 @@ export function createComponentsBoard(container, { components, logs, focus = nul
   }
 
   function inspector(selId) {
+    sheetPreviews = [];
     const entry = entries.get(selId);
     if (entry) return sheetForVariant(selId, entry);
     const c = componentOf(activeId) || list[0];
@@ -388,8 +452,10 @@ export function createComponentsBoard(container, { components, logs, focus = nul
     f.variantId = v.id;
     // After frame.js measured the page: paint the style drafts into it, and list its elements.
     f.iframe.addEventListener("load", () => {
+      paintBg(f);
       styles.loadedFrame(f);
-      if (canvas.selectedId() === id) refreshSheet();
+      // The selected variant's sheet lists this page's elements, or compares against it.
+      if (entries.get(canvas.selectedId())?.component.id === c.id) refreshSheet();
     });
     frames.set(id, f);
     return f;
@@ -430,14 +496,16 @@ export function createComponentsBoard(container, { components, logs, focus = nul
     h("p", {}, "Create the first one from the terminal."),
     h("code", { "data-canvas-ignore": "" }, 'drift components add --name "Button"'),
   ]);
+  const bgBtn = h("button", { class: "zoom-btn", "data-tip": "Frame background", "data-key": "B", "data-tip-place": "above", "aria-label": "Frame background", onclick: cycleBg }, BG_LABEL[bg]);
   const tidyBtn = h("button", { class: "zoom-btn", "data-tip": "Tidy", "data-key": "T", "data-tip-place": "above", "aria-label": "Tidy", onclick: tidyNow }, "Tidy");
   const canvas = createCanvas(container, {
-    keymap, win, help: HELP, emptyNote, inspector, onPick, dragItems, pillExtras: [tidyBtn],
+    keymap, win, help: HELP, emptyNote, inspector, onPick, dragItems, pillExtras: [tidyBtn, bgBtn],
     // Room for the lane labels that hang left of the bands.
     fitInset: 130,
     extraRects: () => lanes.map((l) => l.band()).filter((b) => b !== null),
   });
-  const unbindKeys = keymap.bind({ t: tidyNow, "Shift+t": creationOrder }, "board");
+  const unbindKeys = keymap.bind({ t: tidyNow, "Shift+t": creationOrder, b: cycleBg }, "board");
+  applyBg();
 
   // The component a #/components?focus=N route asks for: its sheet opens and the view fits its lane.
   const activeFocus = componentOf(focus) ? focus : null;
@@ -465,6 +533,9 @@ export function createComponentsBoard(container, { components, logs, focus = nul
 
   function design(files) {
     for (const f of frames.values()) if (files.includes(f.file)) f.reload();
+    // The sheet's previews are separate pages of the selected file: build them again.
+    const entry = entries.get(canvas.selectedId());
+    if (entry && files.includes(entry.variant.file)) refreshSheet();
   }
 
   return { design, data, elements, dispose() {
