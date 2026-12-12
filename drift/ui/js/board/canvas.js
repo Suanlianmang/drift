@@ -13,7 +13,7 @@
 // is still the last fit (atFit), it fits again into the new free width; if the user has
 // moved the view it only pans a selected frame out from under the sheet. The sheet hides
 // while a frame is focused (the focus fit uses the full width) and returns on leaving focus.
-// Esc steps back: leave focus, close help, close info, deselect, then onExit (else fit).
+// Esc steps back: leave focus, close help, close info, deselect, then fit. Backspace calls onExit (back to the list), if given.
 
 import { h } from "/ui/js/dom.js";
 import { closeIcon } from "/ui/js/icons.js";
@@ -649,10 +649,10 @@ export function createCanvas(container, {
       else if (!helpCard.hidden) helpCard.hidden = true;
       else if (infoOpen) closeInfo();
       else if (selId) select(null);
-      else if (onExit) onExit();
       else fit();
     },
     ...(inspectorEl ? { i: toggleInfo } : {}),
+    ...(onExit ? { Backspace: onExit } : {}),
   }, "board");
 
   function dispose() {

@@ -1,7 +1,7 @@
 // pill.js — the floating top-centre nav pill on every route (d-042, d-043).
 // Left to right: icon-only Find, tabs, then on an entity board [< name n / N >] to step
 // through that tab's entities in creation order (d-047), an icon-only Info toggle for
-// the board's side sheet, and an icon-only grid Back to the list (Esc does the same from
+// the board's side sheet, and an icon-only grid Back to the list (Backspace does the same from
 // the board). Info talks to the board's canvas over document events (see canvas.js):
 // it sends "drift:info-toggle" and mirrors "drift:info-state" in aria-pressed. Keys go through
 // keys.js with scope "global" (d-049), so they stay silent in text fields.
@@ -119,7 +119,7 @@ export function createPill({ api, keymap, route, params }) {
   const findBtn = h("button", { class: "pill-find", type: "button", "aria-label": "Find", "data-tip": "Find  /", onclick: () => openFind() }, searchIcon());
   const backLabel = TABS.find((t) => t.name === listTab)?.label || "list";
   const backBtn = onBoard
-    ? h("a", { class: "pill-back", href: `#/${listTab}`, "aria-label": `Back to ${backLabel}`, "data-tip": `Back to ${backLabel}  Esc` }, gridIcon())
+    ? h("a", { class: "pill-back", href: `#/${listTab}`, "aria-label": `Back to ${backLabel}`, "data-tip": `Back to ${backLabel}  \u232b` }, gridIcon())
     : null;
   const infoBtn = onBoard
     ? h("button", { class: "pill-info", type: "button", "aria-label": "Info", "aria-pressed": "false", "data-tip": "Info  I", onclick: () => document.dispatchEvent(new CustomEvent("drift:info-toggle")) }, infoIcon())
