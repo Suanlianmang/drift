@@ -5,13 +5,17 @@
 
 ## Next: tab-by-tab pass (same as Screens got)
 Hints, alignment, missing pieces on list board and detail page.
-- [ ] Components (shares board code with Screens, so most fixes carry over)
-- [ ] Flows
-- [ ] Elements
+- [x] Components (shares board code with Screens, so most fixes carry over) — sheet Used in
+- [x] Flows — help wording, status text, variant rows match the screen sheet
+- [x] Elements — help wording
 
 ## Open decisions
 - [ ] Two ⓘ icons on a board: top-bar Info (board details, `I`) and frame-caption Details (that variant). Now distinct jobs; decide whether the frame one stays, gets its own icon, or goes
 - [ ] Phone: top-bar Info / `I` still shows the selected variant (phone sheet is selection-first); align with desktop or keep
+- [ ] Elements list tile: "other" kind preview prints the params, and the meta line repeats them; drop one
+- [ ] Element sheet: params shown twice (sample block above the inputs) for "other" kind
+- [ ] Component tiles and frames render at 1280×800, so a small component is a speck in the corner; crop or fit to content?
+- [ ] Flow tile with no file of its own shows "no variant"; show the first step instead?
 
 ## Planned features (each needs a design talk first)
 - [ ] Constraint spec per screen: target viewport, device, context

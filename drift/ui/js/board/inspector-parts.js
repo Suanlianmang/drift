@@ -54,17 +54,19 @@ export function aboutSection(entity) {
   return rows.length ? sheetSection("About", factList(rows)) : null;
 }
 
-// A screen's parent, children and components. `names` maps screen id -> name; an id it
+// A screen's parent, children and components; a component's screens (used_in). `names` maps screen id -> name; an id it
 // cannot resolve is left out rather than shown as a number.
 export function structureSection(entity, names) {
   const nameOf = (id) => names.get(id);
   const parent = nameOf(entity.parent_id);
   const children = (entity.children || []).map(nameOf).filter(Boolean);
   const components = (entity.components || []).map((c) => c.name);
+  const usedIn = (entity.used_in || []).map((s) => s.name);
   const rows = [
     parent ? ["Parent", parent] : null,
     children.length ? ["Children", children.join(", ")] : null,
     components.length ? ["Components", h("span", {}, components.map((c) => h("span", { class: "sheet-chip" }, c)))] : null,
+    usedIn.length ? ["Used in", h("span", {}, usedIn.map((s) => h("span", { class: "sheet-chip" }, s)))] : null,
   ].filter(Boolean);
   return rows.length ? sheetSection("Structure", factList(rows)) : null;
 }
