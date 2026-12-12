@@ -3,7 +3,7 @@
 // the page's real height is known.
 
 import { h } from "/ui/js/dom.js";
-import { enterIcon, infoIcon } from "/ui/js/icons.js";
+import { externalIcon, infoIcon } from "/ui/js/icons.js";
 import { FRAME_W, MIN_H, START_H } from "/ui/js/board/layout.js";
 
 // width/height: the frame's width and starting height. Unless `fixed`, the
@@ -13,7 +13,7 @@ import { FRAME_W, MIN_H, START_H } from "/ui/js/board/layout.js";
 // dashed box that says "missing" and the type size, with no caption (mock B .stub).
 // na (with empty) draws the type's N/A stub instead: a tinted box that says "N/A" (mock B .stub.na).
 // sizeNote: a string turns the caption into mock B's .cap (name, size, Chosen pill); "" leaves the size out.
-// tools: {onEnter, onDetails} adds two small icon buttons after the caption, shown on hover and when selected.
+// tools: {onOpen, onDetails} adds two small icon buttons after the caption, shown on hover and when selected.
 export function createFrame({
   id, file, caption, onMeasured, width = FRAME_W, height = START_H, empty = false, na = false, fixed = false, sizeNote = null, tools = null,
 }) {
@@ -33,7 +33,7 @@ export function createFrame({
     const pill = h("span", { class: "cap-pill" }, "Chosen");
     // data-canvas-ignore: a press on the buttons neither drags the frame nor pans the board.
     const toolBox = tools && h("span", { class: "cap-tools", "data-canvas-ignore": "" }, [
-      h("button", { type: "button", class: "cap-tool", "data-tip": "Enter  dbl-click", "aria-label": "Enter", onclick: tools.onEnter }, enterIcon()),
+      h("button", { type: "button", class: "cap-tool", "data-tip": "Open in new tab  \u21b5", "aria-label": "Open in new tab", onclick: tools.onOpen }, externalIcon()),
       h("button", { type: "button", class: "cap-tool", "data-tip": "Details", "aria-label": "Details", onclick: tools.onDetails }, infoIcon()),
     ]);
     cap.replaceChildren(...(sizeNote === "" ? [name] : [name, h("span", { class: "cap-size" }, sizeNote)]), ...(toolBox ? [toolBox] : []));
@@ -44,7 +44,8 @@ export function createFrame({
       else pill.remove();
     };
   }
-  const iframe = h("iframe", { src: `/design/${file}`, tabIndex: -1, title: file });
+  // inert: no click, selection, caret or keyboard focus ever reaches the page; it is a picture (open it in a tab to use it).
+  const iframe = h("iframe", { src: `/design/${file}`, tabIndex: -1, title: file, inert: "" });
   iframe.style.width = `${width}px`;
   iframe.style.height = `${height}px`;
   const el = h("div", { class: "board-frame board-item" }, [cap, h("div", { class: "board-shot" }, [iframe])]);

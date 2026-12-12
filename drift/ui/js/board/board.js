@@ -19,10 +19,10 @@ const HELP = [
   ["F", "Fit all frames"],
   ["1", "Actual size (selected frame, or centre)"],
   ["I", "Show / hide details"],
-  ["Esc", "Leave frame, close sheet, deselect, then fit"],
+  ["Esc", "Close help, close sheet, deselect, then fit"],
   ["\u232b", "Back to the list"],
   ["Click", "Select a frame"],
-  ["Dbl-click, double-tap", "Focus a frame and interact"],
+  ["\u21b5, Dbl-click, double-tap", "Open the selected frame in a new tab"],
   ["Drag frame", "Move it; others are pushed"],
   ["T", "Tidy: one row per lane"],
   ["Shift+T", "Creation order"],
@@ -155,6 +155,8 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
     glide();
   }
 
+  const openVariant = (v) => win.open(`/design/${v.file}`, "_blank", "noopener");
+
   async function selectVariant(variant) {
     try {
       await api.selectVariant(variant.id);
@@ -182,7 +184,7 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
       isSelected
         ? h("button", { class: "sh-btn sh-done", type: "button" }, "Chosen \u2713")
         : h("button", { class: "sh-btn sh-main", type: "button", onclick: () => selectVariant(v) }, "Select"),
-      h("button", { class: "sh-btn sh-open", type: "button", onclick: () => win.open(`/design/${v.file}`, "_blank", "noopener") }, "Open \u2197"),
+      h("button", { class: "sh-btn sh-open", type: "button", onclick: () => openVariant(v) }, "Open \u2197"),
     ]);
   }
 
@@ -190,7 +192,7 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
   function variantSheet(v) {
     const isSelected = v.file === current.selected_file;
     const lane = (current.lanes || []).find((l) => l.variant_ids.includes(v.id));
-    const open = h("button", { type: "button", class: "sheet-btn", title: "Open in new tab", "aria-label": "Open in new tab", onclick: () => win.open(`/design/${v.file}`, "_blank", "noopener") }, externalIcon());
+    const open = h("button", { type: "button", class: "sheet-btn", title: "Open in new tab", "aria-label": "Open in new tab", onclick: () => openVariant(v) }, externalIcon());
     const about = [["Rationale", v.rationale], ["Notes", v.notes]].filter(([, text]) => text);
     return {
       title: frameLabel(v),
@@ -241,7 +243,7 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
 
   const tidyBtn = h("button", { class: "zoom-btn", title: "Tidy (T)", "aria-label": "Tidy (T)", onclick: tidyNow }, "Tidy");
   const canvas = createCanvas(container, {
-    keymap, win, help: HELP, emptyNote: "No variants yet.", inspector, dragItems, pillExtras: [tidyBtn],
+    keymap, win, help: HELP, emptyNote: "No variants yet.", inspector, dragItems, onOpen: (id) => openVariant(variants.get(id)), pillExtras: [tidyBtn],
     onExit: () => navigate(`${entityType}s`),
     // Room for the lane labels that hang left of the bands (mock B fits with 170px of left pad).
     fitInset: entity.lanes ? 130 : 0,
@@ -265,7 +267,7 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
     }
     // Screen-type lanes show frames at exactly the type size (d-081); the
     // components pseudo-lane (key null) keeps growing to content height.
-    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", tools: { onEnter: () => canvas.focus(id), onDetails: () => { canvas.select(id); canvas.showSheet(); } }, onMeasured: () => measured(id) });
+    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", tools: { onOpen: () => openVariant(v), onDetails: () => { canvas.select(id); canvas.showSheet(); } }, onMeasured: () => measured(id) });
     f.setCaption(frameLabel(v), isChosen(v));
     f.variantId = v.id;
     frames.set(id, f);

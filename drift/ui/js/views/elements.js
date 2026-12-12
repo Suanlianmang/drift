@@ -26,10 +26,10 @@ const DETAIL_HELP = [
   ["F", "Fit all frames"],
   ["1", "Actual size (selected frame, or centre)"],
   ["I", "Show / hide details"],
-  ["Esc", "Leave frame, close sheet, deselect, then fit"],
+  ["Esc", "Close help, close sheet, deselect, then fit"],
   ["\u232b", "Back to the list"],
   ["Click", "Select a frame"],
-  ["Dbl-click, double-tap", "Focus a frame and interact"],
+  ["\u21b5, Dbl-click, double-tap", "Open the selected frame in a new tab"],
   ["Drag", "Pan the canvas"],
   ["Scroll", "Pan"],
   ["Ctrl/Cmd + scroll, pinch", "Zoom at the pointer"],
@@ -50,7 +50,7 @@ export async function elementsListView(container, { api, keymap, navigate }) {
     h("code", { "data-canvas-ignore": "" }, "drift elements add --role button --variant primary"),
   ]);
   const canvas = createCanvas(container, {
-    keymap, help: LIST_HELP, emptyNote, inspector: null, focusable: false,
+    keymap, help: LIST_HELP, emptyNote, inspector: null,
     onPick: (id) => navigate("element", { key: id.slice("element:".length) }),
   });
   const tiles = new Map(); // item id -> { tile, sig }
@@ -192,7 +192,9 @@ export async function elementDetailView(container, { api, params, keymap, rerend
     h("h2", {}, "Not used in any design file yet."),
     h("code", { "data-canvas-ignore": "" }, `data-drift="${key}"`),
   ]);
-  const canvas = createCanvas(container, { keymap, win, help: DETAIL_HELP, emptyNote, inspector, onExit: () => navigate("elements") });
+  const canvas = createCanvas(container, { keymap, win, help: DETAIL_HELP, emptyNote, inspector, onExit: () => navigate("elements"),
+    onOpen: (id) => win.open(`/design/${id.slice("file:".length)}`, "_blank", "noopener"),
+  });
 
   const captionOf = (file) => {
     const hosts = usage.filter((u) => u.file === file).map((u) => `${u.host_type} #${u.host_id}`);

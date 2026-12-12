@@ -158,8 +158,7 @@
   background: #fff;
 }
 
-.board-frame.selected .board-shot,
-.board-frame.focused .board-shot {
+.board-frame.selected .board-shot {
   outline: calc(3px / var(--s)) solid #0a64ff;
   outline-offset: calc(4px / var(--s));
 }
@@ -321,8 +320,7 @@
 
 /* Desktop: the sheet exists only while open (has-sheet). */
 @media (min-width: 601px) {
-  .board:not(.has-sheet) .board-inspector,
-  .board.is-focus .board-inspector {
+  .board:not(.has-sheet) .board-inspector {
     display: none;
   }
 }
@@ -961,8 +959,7 @@ path.conn {
 }
 
 .board-frame:hover .cap-tools,
-.board-frame.selected .cap-tools,
-.board-frame.focused .cap-tools {
+.board-frame.selected .cap-tools {
   opacity: 1;
 }
 
@@ -1028,7 +1025,6 @@ path.conn {
 
 /* ---- phone board (mock phone-board): desktop above 600px is untouched ---- */
 .sheet-grip,
-.zoom-done,
 .sheet-head {
   display: none;
 }
@@ -1062,7 +1058,7 @@ path.conn {
     display: none !important;
   }
 
-  /* Zoom pill: only Fit, or Done while a frame is live; hidden while the sheet is up. */
+  /* Zoom pill: only Fit; hidden while the sheet is up. */
   .board-zoom {
     bottom: calc(20px + env(safe-area-inset-bottom));
     padding: 4px;
@@ -1072,8 +1068,7 @@ path.conn {
     display: none;
   }
 
-  .board-zoom .zoom-fit,
-  .board.is-focus .zoom-done {
+  .board-zoom .zoom-fit {
     display: block;
     height: 44px;
     padding: 0 24px;
@@ -1082,16 +1077,7 @@ path.conn {
     font-weight: var(--weight-semibold);
   }
 
-  .board.is-focus .zoom-fit {
-    display: none;
-  }
-
-  .board.is-focus .zoom-done {
-    background: var(--color-accent);
-    color: #fff;
-  }
-
-  .board.has-sel:not(.is-focus) .board-zoom {
+  .board.has-sel .board-zoom {
     display: none;
   }
 
@@ -1110,8 +1096,7 @@ path.conn {
     transition: height 0.28s cubic-bezier(0.25, 0.1, 0.25, 1), transform 0.28s cubic-bezier(0.25, 0.1, 0.25, 1);
   }
 
-  .board:not(.has-sel) .board-inspector,
-  .board.is-focus .board-inspector {
+  .board:not(.has-sel) .board-inspector {
     transform: translateY(105%);
     box-shadow: none;
     pointer-events: none;

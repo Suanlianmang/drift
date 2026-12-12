@@ -16,10 +16,10 @@ const HELP = [
   ["F", "Fit all steps"],
   ["1", "Actual size (selected step, or centre)"],
   ["I", "Show / hide details"],
-  ["Esc", "Leave step, close sheet, deselect, then fit"],
+  ["Esc", "Close help, close sheet, deselect, then fit"],
   ["\u232b", "Back to the list"],
   ["Click", "Select a step"],
-  ["Double-click", "Focus a step and interact"],
+  ["\u21b5, Double-click", "Open the selected step in a new tab"],
   ["Drag", "Pan the canvas"],
   ["Scroll", "Pan"],
   ["Ctrl/Cmd + scroll", "Zoom at the pointer"],
@@ -108,6 +108,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
 
   const canvas = createCanvas(container, {
     keymap, win, help: HELP, emptyNote, inspector, onExit: () => navigate("flows"),
+    onOpen: (id) => { const screen = screens.get(id); if (screen?.selected_file) win.open(`/design/${screen.selected_file}`, "_blank", "noopener"); },
   });
 
   function layout() {
