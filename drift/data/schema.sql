@@ -54,6 +54,15 @@ CREATE TABLE IF NOT EXISTS flows (
     updated_at    TEXT DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS screen_types (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT    NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 40 AND name GLOB '[a-z0-9]*' AND name NOT GLOB '*[^a-z0-9-]*'),
+    width      INTEGER NOT NULL CHECK (width BETWEEN 1 AND 10000),
+    height     INTEGER NOT NULL CHECK (height BETWEEN 1 AND 10000),
+    created_at TEXT DEFAULT (datetime('now'))
+);
+INSERT INTO screen_types (name, width, height) VALUES ('desktop', 1280, 800);
+
 CREATE TABLE IF NOT EXISTS variants (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     screen_id      INTEGER REFERENCES screens(id) ON DELETE CASCADE,
@@ -68,11 +77,14 @@ CREATE TABLE IF NOT EXISTS variants (
     flag           TEXT,
     flag_reason    TEXT,
     created_at     TEXT DEFAULT (datetime('now')),
-    CHECK ((screen_id IS NOT NULL) + (component_id IS NOT NULL) + (flow_id IS NOT NULL) = 1)
+    screen_type_id INTEGER REFERENCES screen_types(id) ON DELETE RESTRICT,
+    CHECK ((screen_id IS NOT NULL) + (component_id IS NOT NULL) + (flow_id IS NOT NULL) = 1),
+    CHECK ((screen_type_id IS NULL) = (screen_id IS NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_variants_screen ON variants(screen_id);
 CREATE INDEX IF NOT EXISTS idx_variants_component ON variants(component_id);
 CREATE INDEX IF NOT EXISTS idx_variants_flow ON variants(flow_id);
+CREATE INDEX IF NOT EXISTS idx_variants_screen_type ON variants(screen_type_id);
 
 CREATE TABLE IF NOT EXISTS flow_screens (
     flow_id   INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,

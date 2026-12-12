@@ -12,6 +12,7 @@ from drift.analysis.variant_ids import parse_variant_id
 from drift.db import entities as entities_db
 from drift.db import variants as variants_db
 from drift.db import deltas as deltas_db
+from drift.db import screen_types as screen_types_db
 from drift.db.deltas import VALID_OUTCOME_TYPES
 
 def variant_id_arg(text: str) -> int:
@@ -86,6 +87,11 @@ def _resolve_id_or_name(entity_type: str, value: str) -> int:
     return item["id"]
 
 
+def _error(text: str) -> dict:
+    text = f"Error: {text}"
+    return {"kind": "error", "text": text, "data": {"error": text}}
+
+
 def _not_found(entity_type: str, entity_id) -> dict:
     text = f"Error: {entity_type.capitalize()} {entity_id} not found."
     return {"kind": "error", "text": text, "data": {"error": text}}
@@ -102,6 +108,9 @@ def build_entity_subparser(sub, group_name: str, entity_type: str) -> None:
     p.add_argument("--description")
     p.add_argument("--usage")
     p.add_argument("--file", help="First variant file (optional)")
+    if entity_type == "screen":
+        p.add_argument("--screen-type", default=None, dest="screen_type",
+                       help="Screen type name of the first variant (needed when the project has more than one)")
     if entity_type == "component":
         p.add_argument("--force", action="store_true", help="Skip late-extraction guard")
 
@@ -168,6 +177,11 @@ def build_entity_subparser(sub, group_name: str, entity_type: str) -> None:
     p.add_argument("--variant-id", type=variant_id_arg, required=True, dest="variant_id")
     p.add_argument("--to", type=int, required=True, dest="to_id")
 
+    if entity_type == "screen":
+        p = cmds.add_parser("set-variant-type", help="Give a screen variant another screen type")
+        p.add_argument("--variant-id", type=variant_id_arg, required=True, dest="variant_id")
+        p.add_argument("--screen-type", required=True, dest="screen_type")
+
     p = cmds.add_parser("change", help="Record a design change delta")
     p.add_argument("--id", type=int, required=True)
     p.add_argument("--type", required=True, choices=_DELTA_TYPE_CHOICES)
@@ -206,11 +220,18 @@ def dispatch_entity(entity_type: str, args: argparse.Namespace) -> dict:
                 text = ("Warning: fewer than 2 approved/finalised screens exist. Components should be "
                         "extracted only when the same UI is confirmed in 2+ screens. Use --force to register anyway.")
                 return {"kind": "error", "text": text, "data": {"error": text}}
+        first_file = getattr(args, "file", None)
+        screen_type_id = None
+        if first_file and entity_type == "screen":
+            try:
+                screen_type_id = screen_types_db.resolve(args.screen_type)
+            except ValueError as exc:
+                return _error(str(exc))
         item = entities_db.create_entity(entity_type, args.name, getattr(args, "description", None), getattr(args, "usage", None))
         lines = [f"Created {entity_type} #{item['id']}: {item['name']}"]
-        first_file = getattr(args, "file", None)
         if first_file:
-            variant = variants_db.create_variant(entity_type, item["id"], first_file, label="v1")
+            variant = variants_db.create_variant(entity_type, item["id"], first_file, label="v1",
+                                                 screen_type_id=screen_type_id)
             item = variants_db.select_variant(variant["id"])
             lines.append(f"  Added variant #{variant['id']}: {first_file}")
             lines.append(f"  Selected: {first_file}")
@@ -328,6 +349,17 @@ def dispatch_entity(entity_type: str, args: argparse.Namespace) -> dict:
             return own
         v = variants_db.move_variant(args.variant_id, args.to_id)
         return {"kind": "message", "text": f"{entity_type.capitalize()} variant #{v['id']} moved to #{args.to_id}.", "data": v}
+
+    if command == "set-variant-type":
+        own = _own_variant(entity_type, args.variant_id)
+        if "variant" not in own:
+            return own
+        try:
+            screen_type_id = screen_types_db.resolve(args.screen_type)
+        except ValueError as exc:
+            return _error(str(exc))
+        v = variants_db.set_screen_type(args.variant_id, screen_type_id)
+        return {"kind": "message", "text": f"Screen variant #{v['id']} is now {args.screen_type}.", "data": v}
 
     if command == "change":
         prior = deltas_db.list_deltas(entity_type, args.id)

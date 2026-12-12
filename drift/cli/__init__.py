@@ -17,6 +17,7 @@ from drift.cli.cmd_top import build_top_parsers, dispatch_top
 from drift.cli.cmd_elements import build_elements_subparser, dispatch_elements
 from drift.cli.cmd_quality import build_quality_parsers, dispatch_quality
 from drift.cli.cmd_colors import build_colors_subparser, dispatch_colors
+from drift.cli.cmd_screen_types import build_screen_types_subparser, dispatch_screen_types
 from drift.cli.cmd_checklist import build_checklist_subparser, dispatch_checklist
 
 
@@ -32,6 +33,7 @@ def _build_parser() -> argparse.ArgumentParser:
     build_elements_subparser(sub)
     build_quality_parsers(sub)
     build_colors_subparser(sub)
+    build_screen_types_subparser(sub)
     build_checklist_subparser(sub)
 
     return parser
@@ -63,6 +65,8 @@ def main(argv: list[str], out) -> int:
             result = dispatch_quality(args)
         elif args.group == "colors":
             result = dispatch_colors(args)
+        elif args.group == "screen-type":
+            result = dispatch_screen_types(args)
         elif args.group == "checklist":
             result = dispatch_checklist(args)
         else:

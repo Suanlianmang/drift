@@ -18,6 +18,7 @@ from drift.db import prefs as prefs_db
 from drift.db import colors as colors_db
 from drift.db import quality as quality_db
 from drift.db import positions as positions_db
+from drift.db import screen_types as screen_types_db
 
 Response = tuple[int, dict, bytes]
 
@@ -278,6 +279,9 @@ def handle(method: str, path: str, query: dict, body: bytes, db_path=None) -> Re
             result = _measurements.get(token)
             return _json_response(result) if result is not None else _error("no measurement yet", 404)
 
+    if path == "/api/screen-types" and method == "GET":
+        return _json_response(screen_types_db.list_types(db_path))
+
     if _RE_COLOR_COMBOS.match(path) and method == "GET":
         try:
             limit = _parse_limit(query)
@@ -292,17 +296,36 @@ def handle(method: str, path: str, query: dict, body: bytes, db_path=None) -> Re
 # Handlers with non-trivial bodies
 # ---------------------------------------------------------------------------
 
+def _body_screen_type(entity_type: str, data: dict, db_path) -> int | None:
+    """Screen type id for a new variant from the body's optional "screen_type" name. ValueError when invalid."""
+    name = data.get("screen_type")
+    if entity_type != "screen":
+        if name is not None:
+            raise ValueError("screen_type is for screen variants only.")
+        return None
+    if name is not None and not isinstance(name, str):
+        raise ValueError("screen_type must be a screen type name.")
+    return screen_types_db.resolve(name, db_path)
+
+
 def _create_entity(entity_type: str, data: dict, db_path) -> Response:
     name = data.get("name", "")
+    first_file = data.get("file")
+    screen_type_id = None
+    if first_file:
+        try:
+            screen_type_id = _body_screen_type(entity_type, data, db_path)
+        except ValueError as exc:
+            return _error(str(exc))
     try:
         entity = entities_db.create_entity(entity_type, name, data.get("description"), data.get("usage"), db_path)
     except (ValueError, AssertionError) as exc:
         return _error(str(exc))
 
-    first_file = data.get("file")
     if first_file:
         try:
-            variant = variants_db.create_variant(entity_type, entity["id"], first_file, label="v1", db_path=db_path)
+            variant = variants_db.create_variant(entity_type, entity["id"], first_file, label="v1", db_path=db_path,
+                                                 screen_type_id=screen_type_id)
             variants_db.select_variant(variant["id"], db_path)
             entity = entities_db.get_entity(entity_type, entity["id"], db_path)
         except (ValueError, AssertionError) as exc:
@@ -345,9 +368,11 @@ def _set_screen_parent(screen_id: int, data: dict, db_path) -> Response:
 
 def _create_variant(entity_type: str, entity_id: int, data: dict, db_path) -> Response:
     try:
+        screen_type_id = _body_screen_type(entity_type, data, db_path)
         variant = variants_db.create_variant(
             entity_type, entity_id, data.get("file", ""), data.get("label"),
             data.get("ui_description"), data.get("notes"), data.get("rationale"), db_path,
+            screen_type_id=screen_type_id,
         )
     except (ValueError, AssertionError) as exc:
         return _error(str(exc))

@@ -26,6 +26,7 @@ from drift.db import elements as elements_db
 from drift.db import entities as entities_db
 from drift.db import prefs as prefs_db
 from drift.db import quality as quality_db
+from drift.db import screen_types as screen_types_db
 from drift.db import variants as variants_db
 from drift.server import liveness
 
@@ -61,6 +62,8 @@ def build_top_parsers(sub) -> None:
     p_av.add_argument("--ui-description", dest="ui_description")
     p_av.add_argument("--notes")
     p_av.add_argument("--rationale", default=None)
+    p_av.add_argument("--screen-type", default=None, dest="screen_type",
+                      help="Screen type name (screen variants; needed when the project has more than one)")
 
     p_sc = sub.add_parser("screenshot", help="Screenshot the selected file, or a specific variant")
     p_sc.add_argument("--type", choices=_ENTITY_TYPES, default=None,
@@ -68,8 +71,11 @@ def build_top_parsers(sub) -> None:
     p_sc.add_argument("--id", type=int, default=None)
     p_sc.add_argument("--variant-id", type=variant_id_arg, default=None, dest="variant_id",
                        help="Capture this exact variant")
-    p_sc.add_argument("--width", type=int, default=1280)
-    p_sc.add_argument("--height", type=int, default=800, help="Ignored when --element is set (crop height is measured, not chosen)")
+    p_sc.add_argument("--width", type=int, default=None,
+                      help="Default: the screen variant's screen type width, else 1280")
+    p_sc.add_argument("--height", type=int, default=None,
+                      help="Default: the screen type height, else 800. Ignored when --element is set "
+                           "(crop height is measured, not chosen)")
     p_sc.add_argument("--js", default=None)
     p_sc.add_argument("--class", dest="classes", action="append", default=[], metavar="SELECTOR:CLASS")
     p_sc.add_argument("--element", default=None, metavar="SELECTOR",
@@ -173,6 +179,7 @@ _RE_VARIANT_SUFFIX = _re.compile(r"(-v\d+|_alt\d*|-option-[^.]+)$", _re.IGNORECA
 
 
 def _seed_from_design(html_files: list[str]) -> int:
+    screen_type_id = screen_types_db.resolve(None)  # a fresh project has only desktop
     groups: dict[str, list[str]] = {}
     for filename in html_files:
         stem = Path(filename).stem
@@ -183,7 +190,8 @@ def _seed_from_design(html_files: list[str]) -> int:
         name = base_stem.replace("-", " ").replace("_", " ").title()
         screen = entities_db.create_entity("screen", name)
         for index, filename in enumerate(files):
-            variants_db.create_variant("screen", screen["id"], filename, label=f"v{index + 1}")
+            variants_db.create_variant("screen", screen["id"], filename, label=f"v{index + 1}",
+                                       screen_type_id=screen_type_id)
         entities_db.update_entity("screen", screen["id"], selected_file=files[0])
     return len(groups)
 
@@ -461,12 +469,31 @@ def _copy_source_file(src_path: str) -> str:
     return destination.name
 
 
+def _variant_screen_type(args: argparse.Namespace, source_variant: dict | None) -> int | None:
+    """The screen type id for the new variant (None for components and flows). ValueError when unresolvable."""
+    screen_type = getattr(args, "screen_type", None)
+    if args.type != "screen":
+        if screen_type is not None:
+            raise ValueError("--screen-type is for screen variants only.")
+        return None
+    if screen_type is None and source_variant is not None and source_variant["entity_type"] == "screen":
+        return source_variant["screen_type_id"]
+    return screen_types_db.resolve(screen_type)
+
+
 def _cmd_add_variant(args: argparse.Namespace) -> dict:
+    source_variant = None
     if args.from_variant_id is not None:
         source_variant = variants_db.get_variant(args.from_variant_id)
         if source_variant is None:
             text = f"Error: variant #{args.from_variant_id} not found."
             return {"kind": "error", "text": text, "data": {"error": text}}
+    try:
+        screen_type_id = _variant_screen_type(args, source_variant)
+    except ValueError as exc:
+        return {"kind": "error", "text": f"Error: {exc}", "data": {"error": f"Error: {exc}"}}
+
+    if source_variant is not None:
 
         source_path = paths.DESIGN_DIR / source_variant["file"]
         if not source_path.exists():
@@ -481,6 +508,7 @@ def _cmd_add_variant(args: argparse.Namespace) -> dict:
             ui_description=getattr(args, "ui_description", None) or source_variant.get("ui_description"),
             notes=getattr(args, "notes", None),
             rationale=getattr(args, "rationale", None) or source_variant.get("rationale"),
+            screen_type_id=screen_type_id,
         )
         text = f"Created {args.type} variant #{variant['id']}: {variant['file']} (copied from #{args.from_variant_id})"
 
@@ -509,7 +537,7 @@ def _cmd_add_variant(args: argparse.Namespace) -> dict:
     variant = variants_db.create_variant(
         args.type, args.id, file, label=getattr(args, "label", None),
         ui_description=getattr(args, "ui_description", None), notes=getattr(args, "notes", None),
-        rationale=getattr(args, "rationale", None),
+        rationale=getattr(args, "rationale", None), screen_type_id=screen_type_id,
     )
     lines.append(f"Created {args.type} variant #{variant['id']}: {variant['file']}")
 
@@ -707,7 +735,8 @@ def _cmd_screenshot_route(args: argparse.Namespace, route: str) -> dict:
     out = paths.SCREENSHOTS_DIR / f"route-{slug}.png"
     out.unlink(missing_ok=True)  # a stale file from a previous failed run can't fake success
 
-    result = run_chrome(url, out, args.width, args.height, ["--virtual-time-budget=5000"])
+    result = run_chrome(url, out, args.width or _DEFAULT_WIDTH, args.height or _DEFAULT_HEIGHT,
+                        ["--virtual-time-budget=5000"])
     if not out.exists() or result.returncode not in (0, 124):
         text = f"Error: Chrome exited {result.returncode}. {result.stderr[:400] if result.stderr else ''}"
         return {"kind": "error", "text": text, "data": {"error": text}}
@@ -717,6 +746,20 @@ def _cmd_screenshot_route(args: argparse.Namespace, route: str) -> dict:
         lines.append("warning: Chrome timed out after writing the PNG — a long-lived connection may still be open.")
     data = {"path": str(out), "route": _normalize_route(route), "url": url}
     return {"kind": "lines", "lines": lines, "data": data}
+
+
+_DEFAULT_WIDTH, _DEFAULT_HEIGHT = 1280, 800
+
+
+def _capture_size(args: argparse.Namespace, variant: dict | None) -> tuple[int, int]:
+    """--width/--height when given, else the screen variant's screen type size, else 1280x800."""
+    width, height = _DEFAULT_WIDTH, _DEFAULT_HEIGHT
+    if variant is not None and variant.get("screen_type_id") is not None:
+        screen_type = screen_types_db.get_by_id(variant["screen_type_id"])
+        assert screen_type is not None, f"variant {variant['id']} has a missing screen type"
+        width, height = screen_type["width"], screen_type["height"]
+    return (args.width if args.width is not None else width,
+            args.height if args.height is not None else height)
 
 
 def _cmd_screenshot(args: argparse.Namespace) -> dict:
@@ -751,6 +794,8 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
             return {"kind": "error", "text": text, "data": {"error": text}}
         variant = next((v for v in item["variants"] if v["file"] == selected_file), None)
 
+    width, height = _capture_size(args, variant)
+
     if find_chrome() is None:
         text = "Error: Chrome/Chromium not found. Install Google Chrome and retry."
         return {"kind": "error", "text": text, "data": {"error": text}}
@@ -775,12 +820,12 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
     js_nonce = server_info["js_nonce"] if server_info else None
 
     if element_selector:
-        error = _capture_element(selected_file, element_selector, args.width, port, js_nonce, out)
+        error = _capture_element(selected_file, element_selector, width, port, js_nonce, out)
         if error:
             return {"kind": "error", "text": error, "data": {"error": error}}
     else:
         url, extra_args = _build_capture_url(selected_file, port, getattr(args, "js", None), getattr(args, "classes", []), js_nonce)
-        result = run_chrome(url, out, args.width, args.height, extra_args)
+        result = run_chrome(url, out, width, height, extra_args)
         if result.returncode != 0:
             text = f"Error: Chrome exited {result.returncode}. {result.stderr[:400] if result.stderr else ''}"
             return {"kind": "error", "text": text, "data": {"error": text}}
@@ -803,7 +848,8 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
             "so drift params are unresolved. Start `drift serve` and recapture."
         )
     lines.append(lint_line)
-    return {"kind": "lines", "lines": lines, "data": {"path": str(out), "lint": summary, "elements_css": port is not None}}
+    return {"kind": "lines", "lines": lines, "data": {"path": str(out), "lint": summary, "elements_css": port is not None,
+                     "width": width, "height": height}}
 
 
 def _cmd_compare(args: argparse.Namespace) -> dict:

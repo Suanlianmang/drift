@@ -305,10 +305,84 @@ def _v3_one_variants_table(conn: StepConn) -> None:
     _rebuild(conn, "component_usage", _COMPONENT_USAGE_SQL, None, map_usage)
 
 
+# Same text as the matching blocks of schema.sql (a test compares fresh and upgraded DBs).
+_SCREEN_TYPES_SQL = """
+CREATE TABLE IF NOT EXISTS screen_types (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT    NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 40 AND name GLOB '[a-z0-9]*' AND name NOT GLOB '*[^a-z0-9-]*'),
+    width      INTEGER NOT NULL CHECK (width BETWEEN 1 AND 10000),
+    height     INTEGER NOT NULL CHECK (height BETWEEN 1 AND 10000),
+    created_at TEXT DEFAULT (datetime('now'))
+);
+INSERT INTO screen_types (name, width, height) VALUES ('desktop', 1280, 800);
+"""
+
+_VARIANTS_V4_SQL = """
+CREATE TABLE IF NOT EXISTS variants (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    screen_id      INTEGER REFERENCES screens(id) ON DELETE CASCADE,
+    component_id   INTEGER REFERENCES components(id) ON DELETE CASCADE,
+    flow_id        INTEGER REFERENCES flows(id) ON DELETE CASCADE,
+    file           TEXT NOT NULL,
+    label          TEXT,
+    ui_description TEXT,
+    screenshot     TEXT,
+    notes          TEXT,
+    rationale      TEXT,
+    flag           TEXT,
+    flag_reason    TEXT,
+    created_at     TEXT DEFAULT (datetime('now')),
+    screen_type_id INTEGER REFERENCES screen_types(id) ON DELETE RESTRICT,
+    CHECK ((screen_id IS NOT NULL) + (component_id IS NOT NULL) + (flow_id IS NOT NULL) = 1),
+    CHECK ((screen_type_id IS NULL) = (screen_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_variants_screen ON variants(screen_id);
+CREATE INDEX IF NOT EXISTS idx_variants_component ON variants(component_id);
+CREATE INDEX IF NOT EXISTS idx_variants_flow ON variants(flow_id);
+CREATE INDEX IF NOT EXISTS idx_variants_screen_type ON variants(screen_type_id);
+"""
+
+_VARIANT_MOVE_TRIGGER_SQL = """
+CREATE TRIGGER IF NOT EXISTS board_positions_variant_move
+AFTER UPDATE OF screen_id, component_id, flow_id ON variants
+WHEN NEW.screen_id IS NOT OLD.screen_id OR NEW.component_id IS NOT OLD.component_id OR NEW.flow_id IS NOT OLD.flow_id
+BEGIN
+    DELETE FROM board_positions WHERE variant_id = OLD.id;
+END;
+"""
+
+_V4_COPY_COLUMNS = ("id", "screen_id", "component_id", "flow_id", *_COPY_COLUMNS)
+
+
+def _v4_screen_types(conn: StepConn) -> None:
+    for stmt in split_statements(_SCREEN_TYPES_SQL):
+        conn.execute(stmt)
+    desktop_id = conn.execute("SELECT id FROM screen_types WHERE name = 'desktop'").fetchone()[0]
+    seq = _seq(conn, "variants")
+    # legacy rename: the FKs in board_positions, deltas and component_usage keep naming "variants"
+    conn.execute("PRAGMA legacy_alter_table = ON")
+    conn.execute("ALTER TABLE variants RENAME TO _variants_v3")
+    conn.execute("DROP TRIGGER board_positions_variant_move")
+    for index in ("idx_variants_screen", "idx_variants_component", "idx_variants_flow"):
+        conn.execute(f"DROP INDEX {index}")
+    for stmt in split_statements(_VARIANTS_V4_SQL) + split_statements(_VARIANT_MOVE_TRIGGER_SQL):
+        conn.execute(stmt)
+    cols = ", ".join(_V4_COPY_COLUMNS)
+    conn.execute(
+        f"INSERT INTO variants ({cols}, screen_type_id) "
+        f"SELECT {cols}, CASE WHEN screen_id IS NOT NULL THEN ? END FROM _variants_v3",
+        (desktop_id,),
+    )
+    conn.execute("DROP TABLE _variants_v3")
+    _set_seq(conn, "variants", seq)
+    conn.execute("PRAGMA legacy_alter_table = OFF")
+
+
 MIGRATIONS: tuple[Step, ...] = (
     Step(1, "baseline", _v1_baseline),
     Step(2, "board_positions", _v2_board_positions),
     Step(3, "one_variants_table", _v3_one_variants_table),
+    Step(4, "screen_types", _v4_screen_types),
 )
 
 
