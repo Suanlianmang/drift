@@ -1,0 +1,59 @@
+<!doctype html>
+<html><head><link rel="stylesheet" href="/ui/css/reset.css"><link rel="stylesheet" href="/ui/css/tokens.css"><link rel="stylesheet" href="/ui/css/layout.css"><link rel="stylesheet" href="/ui/css/components.css"></head><body><div id="app" style="position:fixed;inset:0"></div><pre id="result">pending</pre>
+<script type="module">
+const out = document.getElementById("result");
+try {
+  // Fake clock: headless Chrome fires few real rAF frames, so drive the tween by hand.
+  let fakeNow = 0, nextId = 1;
+  const queue = new Map();
+  window.requestAnimationFrame = (cb) => { queue.set(nextId, cb); return nextId++; };
+  window.cancelAnimationFrame = (id) => { queue.delete(id); };
+  const stepFrames = (n = 40, dt = 16) => {
+    for (let i = 0; i < n; i++) {
+      fakeNow += dt;
+      const cbs = [...queue.values()];
+      queue.clear();
+      for (const cb of cbs) cb(fakeNow);
+    }
+  };
+  const { createCanvas } = await import("/ui/js/board/canvas.js");
+  const { createKeymap } = await import("/ui/js/keys.js");
+  const { h } = await import("/ui/js/dom.js");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // one 1440x900 step: height-bound at 1440x900, so it is wider than the left of the inspector
+  const N = Number(new URLSearchParams(location.search).get("steps") || 1);
+  const mk = () => Array.from({ length: N }, (_, i) => {
+    const el = h("div", { class: "board-frame board-item" }, "step " + i);
+    const x0 = i * 1540; // 1440-wide steps, 100 gap, like the flow row layout
+    return { id: "s" + i, el, rect: () => ({ x0, y0: 0, x1: x0 + 1440, y1: 900 }) };
+  });
+  // the card exists only while something is selected
+  const inspector = (selId) => (selId ? [h("div", { class: "inspector-section" }, "Selected " + selId)] : []);
+  const canvas = createCanvas(document.getElementById("app"), { keymap: createKeymap(), inspector });
+  canvas.setItems(mk());
+  const rects = () => [...canvas.items().values()].map((it) => it.el.getBoundingClientRect());
+  const box = (r) => ({ l: r.left, t: r.top, r: r.right, b: r.bottom });
+  const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  const insp = document.querySelector(".board-inspector");
+  const res = {};
+  res.vw = innerWidth; res.vh = innerHeight;
+
+  canvas.select("s" + (N - 1));
+  canvas.fit();
+  stepFrames();
+  const ir = insp.getBoundingClientRect();
+  res.sel = { insp: box(ir), frames: rects().map(box), hits: rects().map((r) => hit(r, ir)),
+    gaps: rects().map((r) => Math.max(r.left - ir.right, ir.left - r.right, r.top - ir.bottom, ir.top - r.bottom)) };
+
+  canvas.select(null);
+  canvas.fit();
+  stepFrames();
+  const all = rects();
+  const bd = document.querySelector(".board").getBoundingClientRect();
+  res.none = {
+    frameCentre: (Math.min(...all.map((r) => r.left)) + Math.max(...all.map((r) => r.right))) / 2,
+    boardCentre: (bd.left + bd.right) / 2,
+  };
+  out.textContent = JSON.stringify(res);
+} catch (e) { out.textContent = JSON.stringify({ error: String(e) }); }
+</script></body></html>

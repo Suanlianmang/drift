@@ -73,15 +73,17 @@ export function createCanvas(container, {
     };
   }
 
-  // Board-local viewport: the board minus the inspector on the right. Never below
+  // Board-local viewport: the board minus the inspector card on the right (when shown). Never below
   // MIN_VIEWPORT, so a tiny or not-yet-laid-out window cannot make fitView throw.
   function viewport() {
     const rect = board.getBoundingClientRect();
-    const inspectorW = inspectorEl ? inspectorEl.getBoundingClientRect().width : 0;
+    // Reserve the card only while it shows: its left edge, in board coordinates.
+    const shown = inspectorEl && inspectorEl.childElementCount > 0;
+    const reserved = shown ? rect.right - inspectorEl.getBoundingClientRect().left : 0;
     return {
       l: 0,
       t: PILL_CLEAR,
-      r: Math.max(rect.width - inspectorW, MIN_VIEWPORT),
+      r: Math.max(rect.width - reserved, MIN_VIEWPORT),
       b: Math.max(rect.height, MIN_VIEWPORT + PILL_CLEAR),
     };
   }
