@@ -754,6 +754,12 @@ path.conn {
   color: var(--color-text);
 }
 
+/* The empty frame's note stays on one line at screen size, like mock B's stub. */
+.board-frame-empty .frame-none {
+  font-size: calc(15px / var(--s));
+  white-space: nowrap;
+}
+
 .board-lane-size,
 .board-lane-count {
   font-size: 13px;
