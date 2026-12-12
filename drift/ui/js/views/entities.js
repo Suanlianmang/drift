@@ -15,6 +15,7 @@ const HELP = [
   ["- =", "Zoom out / in"],
   ["Esc", "Close help, then fit"],
   ["?", "Show / hide this help"],
+  "sep",
   ["Click", "Open the board"],
   ["Drag tile", "Reorder"],
   ["Drag background", "Pan the canvas"],

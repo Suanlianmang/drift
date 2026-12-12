@@ -103,9 +103,15 @@ export function createCanvas(container, {
     zoomBtn("100%", "Actual size", () => actualSize(), "", "1"),
     ...(pillExtras.length ? [h("span", { class: "zoom-sep" }), ...pillExtras] : []),
   ]);
+  // HELP lists keys, then "sep", then mouse gestures; gestures are plain text, not kbd chips.
+  const helpSep = help.indexOf("sep");
+  const helpKeys = helpSep < 0 ? help : help.slice(0, helpSep);
+  const helpMouse = helpSep < 0 ? [] : help.slice(helpSep + 1);
+  const helpGrid = (rows, cell) => h("div", { class: "help-grid" }, rows.flatMap(([label, what]) => [h(cell, {}, label), h("span", {}, what)]));
   const helpCard = h("div", { class: "board-help", hidden: true }, [
     h("div", { class: "help-title" }, "Board keys"),
-    ...help.map(([key, what]) => h("div", { class: "help-row" }, [h("kbd", {}, key), h("span", {}, what)])),
+    helpGrid(helpKeys, "kbd"),
+    ...(helpMouse.length ? [h("div", { class: "help-label" }, "Mouse"), helpGrid(helpMouse, "span")] : []),
   ]);
   const helpBtn = h("button", { class: "board-help-btn", "data-tip": "Board keys", "data-key": "?", "data-tip-place": "above", "aria-label": "Board keys", onclick: toggleHelp }, "?");
   function toggleHelp() { helpCard.hidden = !helpCard.hidden; }
