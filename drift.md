@@ -147,9 +147,9 @@ drift screens set-rationale --id N --rationale "why this variant won"
 drift screens set-status --id N --status approved
 ```
 
-Rationale is mandatory before `set-status approved`; if missing, ask the user first. `select-variant` carries the chosen variant's own rationale onto the parent when the parent has none yet — pass `--rationale` to override.
+Rationale is mandatory before `set-status approved` (drift refuses without one); if missing, ask the user first. `select-variant` carries the chosen variant's own rationale onto the parent when the parent has none yet — pass `--rationale` to override.
 
-**Finalising** — locked, no further changes (rationale must already exist):
+**Finalising** — locked: drift refuses new variants, selections, field edits, `log`/`change` and flow edits until the status is set back to `approved` or `exploring` (rationale must already exist):
 
 ```bash
 drift screens set-status --id N --status finalised
@@ -230,7 +230,7 @@ drift elements set --key role/variant --param P --value V
 drift elements unset --key role/variant --param P
 drift elements approve --key role/variant [--param P] [--scope element|role|global]
 drift elements unapprove --param P --scope element|role|global [--key role/variant]
-# --scope role also accepts a bare role for --key (e.g. --key button), not just role/variant
+# unapprove --scope role also accepts a bare role for --key (e.g. --key button); approve needs role/variant (it copies that element's value)
 drift elements fork --from role/variant --variant V --reason "..."
 drift elements usage --key role/variant
 drift elements resolve --file f.html [--line N] [--var x] [--unresolved]

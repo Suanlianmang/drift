@@ -5,17 +5,10 @@ from pathlib import Path
 from starlette.exceptions import HTTPException
 from starlette.responses import FileResponse, HTMLResponse, Response
 
-from drift.server.inline import inject_elements_css, resolve_components
+from drift.server.inline import inject_elements_css, resolve_components, resolve_within
 
 # Design files are edited in place, so the browser must revalidate on every load.
 _NO_CACHE = {"Cache-Control": "no-cache"}
-
-
-def resolve_within(base_dir: Path, raw: str) -> Path | None:
-    """base_dir/raw resolved, or None if it escapes base_dir (raw is untrusted, from the URL)."""
-    base = base_dir.resolve()
-    candidate = (base / raw).resolve()
-    return candidate if candidate.is_relative_to(base) else None
 
 
 def design_response(design_dir: Path, raw: str) -> Response:

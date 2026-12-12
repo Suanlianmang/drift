@@ -9,6 +9,7 @@ orders the rows of the board layout. Every write returns the flow's new graph.
 import sqlite3
 
 from drift.db import get_db, row_to_dict, screen_types
+from drift.db import entities as _entities
 
 ScreenFiles = dict[int, str | None]
 
@@ -71,10 +72,14 @@ def _step_flow(conn: sqlite3.Connection, step_id: int) -> int:
     return row["flow_id"]
 
 
-def _run(db_path, fn) -> dict:
+def _run(db_path, fn, in_flow: int | None = None) -> dict:
+    """Run a graph write. With in_flow, refuse (and roll back) when the step/arrow belongs to another flow."""
     conn = get_db(db_path)
     try:
         flow_id = fn(conn)
+        if in_flow is not None and flow_id != in_flow:
+            raise ValueError(f"Not in flow {in_flow}")
+        _entities.assert_open(conn, "flow", flow_id)  # a finalised flow is locked: roll the change back
         conn.commit()
         return graph_in(conn, flow_id)
     except BaseException:
@@ -132,7 +137,7 @@ def add_step(flow_id: int, screen_id: int, after: int | None = None, label: str 
     return {"step_id": made["step_id"], **graph}
 
 
-def remove_step(step_id: int, db_path=None) -> dict:
+def remove_step(step_id: int, db_path=None, in_flow: int | None = None) -> dict:
     """Take a step out of its flow (its arrows go with it)."""
     _assert_positive_id(step_id, "step_id")
 
@@ -142,10 +147,10 @@ def remove_step(step_id: int, db_path=None) -> dict:
         _compact(conn, flow_id)
         return flow_id
 
-    return _run(db_path, fn)
+    return _run(db_path, fn, in_flow)
 
 
-def move_step(step_id: int, position: int, db_path=None) -> dict:
+def move_step(step_id: int, position: int, db_path=None, in_flow: int | None = None) -> dict:
     """Put a step at `position` (0-based, clamped) in its flow's order."""
     _assert_positive_id(step_id, "step_id")
     if not isinstance(position, int) or isinstance(position, bool):
@@ -159,10 +164,10 @@ def move_step(step_id: int, position: int, db_path=None) -> dict:
         conn.executemany("UPDATE flow_steps SET position = ? WHERE id = ?", [(i, s) for i, s in enumerate(ids)])
         return flow_id
 
-    return _run(db_path, fn)
+    return _run(db_path, fn, in_flow)
 
 
-def add_edge(from_step: int, to_step: int, label: str | None = None, db_path=None) -> dict:
+def add_edge(from_step: int, to_step: int, label: str | None = None, db_path=None, in_flow: int | None = None) -> dict:
     """Draw an arrow between two steps of the same flow; an existing arrow just takes the label."""
     _assert_positive_id(from_step, "from_step")
     _assert_positive_id(to_step, "to_step")
@@ -181,7 +186,7 @@ def add_edge(from_step: int, to_step: int, label: str | None = None, db_path=Non
         )
         return flow_id
 
-    return _run(db_path, fn)
+    return _run(db_path, fn, in_flow)
 
 
 def _edge_flow(conn: sqlite3.Connection, edge_id: int) -> int:
@@ -191,7 +196,7 @@ def _edge_flow(conn: sqlite3.Connection, edge_id: int) -> int:
     return row["flow_id"]
 
 
-def set_edge_label(edge_id: int, label: str | None, db_path=None) -> dict:
+def set_edge_label(edge_id: int, label: str | None, db_path=None, in_flow: int | None = None) -> dict:
     _assert_positive_id(edge_id, "edge_id")
     label = _clean_label(label)
 
@@ -200,10 +205,10 @@ def set_edge_label(edge_id: int, label: str | None, db_path=None) -> dict:
         conn.execute("UPDATE flow_edges SET label = ? WHERE id = ?", (label, edge_id))
         return flow_id
 
-    return _run(db_path, fn)
+    return _run(db_path, fn, in_flow)
 
 
-def remove_edge(edge_id: int, db_path=None) -> dict:
+def remove_edge(edge_id: int, db_path=None, in_flow: int | None = None) -> dict:
     _assert_positive_id(edge_id, "edge_id")
 
     def fn(conn):
@@ -211,7 +216,7 @@ def remove_edge(edge_id: int, db_path=None) -> dict:
         conn.execute("DELETE FROM flow_edges WHERE id = ?", (edge_id,))
         return flow_id
 
-    return _run(db_path, fn)
+    return _run(db_path, fn, in_flow)
 
 
 def find_edge(from_step: int, to_step: int, db_path=None) -> int | None:

@@ -1,5 +1,66 @@
 # drift — todo
 
+## Review fixes (2026-12-12, from the four review agents) — priority order
+
+### P1 Enforce the approval gates (CLI + board)
+- [x] `set-status approved` refuses without a rationale (board Status menu asks for one)
+- [x] `finalised` locks: variants, fields, log/change, flow steps refused until status goes back
+
+### P2 Security
+- [x] `server/inline.py`: include hrefs resolved via `static.resolve_within`; parse with selectolax (unquoted href is missed today)
+- [x] `db/elements.py:140` `set_param`: names `[A-Za-z0-9_-]+`, reject `{};` in values (CSS injection into elements.css)
+
+### P3 Data and crash bugs
+- [x] Removing / moving the selected variant leaves `selected_file` dangling (`db/variants.py:158,173`); move also skips `clear_na_in`
+- [x] `sqlite3.IntegrityError` uncaught → traceback (`set-parent --parent 99`, `components link --screen 99`) and API 500 (`name: null`)
+- [x] Flow step/edge API ignores `{id}` in path (`api.py:208,223`)
+- [x] Unknown id: `screens change --id 999` writes an orphan delta; `add-variant` copies the file before the id check
+- [x] `sse.py:54` symlink outside design dir kills live reload silently
+- [x] `drift serve` runs a `-c` subprocess, ignores its exit code (server re-running migrate → P4 boundary work)
+- [x] `screenshot --class` splits on the first colon; no-colon spec silently ignored
+- [x] lint motion/weight regexes run over raw HTML, not CSS; banned "todo" matches "mastodon"
+- [x] `elements approve --scope role` with a bare role → "not found" (drift.md fixed: bare role is unapprove-only)
+- [x] Uninitialised `screens list` → raw traceback instead of "run drift init"
+
+### P4 Delete dead code (~880 lines)
+- [ ] Unused API routes (`/api/status`, `/api/screen-types`, POST `/api/{kind}`, variant PATCH/DELETE/POST, link-screen DELETE, deltas POST, `/system.md`, screenshot upload) + async/sync split helpers
+- [ ] elements.css cache; `:memory:` machinery; `rows_to_dicts`
+- [ ] Dead fns: `get_screen_tree`, `resolve_param`, `list_deltas_since`, `flows.get_graph`, `check_token_only`, `_file_hash`, `remove_variant` alias
+- [ ] Scan data never read: `shingle`, `structural_signature`, `text_tokens`, `tag_count`, `in_script`; `elements.status`; `variants.screenshot`
+- [ ] SQLite <3.35 RETURNING fallback; `analysis/variant_ids.py`; duplicate error helpers in `cmd_top.py`
+- [ ] `tests/test_list_order.py`: keep only the fresh-vs-migrated schema test
+- [ ] Boundary fixes: SQL outside `db/` (cmd_quality, api stamp); `var_scope` launching the browser; server `print()`; dead constants in `paths.py`; mixed timestamp formats
+
+### P5 UI overlaps
+- [ ] Components caption pill overlaps next name (`components.css:1418`)
+- [ ] Elements group heads overlap tiles with sheet open (`.kind-head` top)
+- [ ] Long tile titles overflow (`.tile-cap`)
+- [ ] Flow step names truncated by invisible `.cap-tools`
+- [ ] Help card covers top pill at 1024x768
+- [ ] Zoom pill slides under side sheet
+- [ ] Add-step menu covers its own pill
+
+### P6 UI: design rules and consistency
+- [ ] Destructive actions into ⋯ (remove arrow, arrow ✕, value ✕)
+- [ ] Element sheet ~10 controls; elements bottom pill 8 controls, labels wrap
+- [ ] Hide Tidy instead of disabling; step sheet buttons split left/right, drop "Open screen"
+- [ ] One status renderer (5 styles today); caption click opens sheet on both boards; "Used in" chips stretch
+- [ ] Empty flow: grey board, tile says "no variant", Play enabled
+- [ ] Arrow labels not clickable; `title=` on element sample chips; `1` missing from two help cards
+- [ ] button/primary sample text contrast; mobile flow lane has no names; diff rows repeat role
+
+### P7 drift.md ↔ code
+- [ ] `tree --full` promises variants + last 3 changes (only rationale today)
+- [ ] Inline `style="--x"` override: lint check promised, scan imports it instead
+- [ ] Lint list missing `no-raw-motion`, `weights`, `banned-phrase`; `serve --restart` blocks; `[speculative]` wording; reuse count
+- [ ] README says drift produces `system.md` decisions — it doesn't; `docs/notes/constraints-and-conditions.md` stale
+
+### P8 Feature cuts (owner decides)
+- [ ] Merge six `set-*` into one `set`; `change` into `log`; 3× `record-outcome` into one; `show` into `context`; `resolve` into `lint`
+- [ ] Cut: `list` ×3, `elements list/usage`, `tree --full`?, `context --new-screen`, `flag-variant`, `move-variant`, `set-parent`, `--usage`, `--ui-description`, `--notes`, flow hypothesis/focus
+- [ ] Component usage from scan only (drop manual link)
+- [ ] Gaps: board verdict/note per variant reaching Claude; "since last turn" in context; Differences/Styles on screens board
+
 ## Now
 - [x] Help card: keys and mouse sections, aligned columns (#41)
 

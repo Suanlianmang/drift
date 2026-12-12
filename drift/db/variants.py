@@ -7,7 +7,7 @@ plain id alone.
 """
 
 from drift.db import get_db, screen_types
-from drift.db.entities import FK_COLUMN, TABLE, VARIANT_TYPES, get_entity, variant_dict
+from drift.db.entities import FK_COLUMN, TABLE, VARIANT_TYPES, assert_open, get_entity, variant_dict
 
 _VALID_FIELDS = {"label", "ui_description", "notes", "rationale", "flag", "flag_reason"}
 _VALID_FLAGS = {None, "needs-revision"}
@@ -54,6 +54,11 @@ def create_variant(entity_type: str, entity_id: int, file: str, label: str | Non
     if exists is None:
         conn.close()
         raise ValueError(f"{entity_type.capitalize()} {entity_id} not found")
+    try:
+        assert_open(conn, entity_type, entity_id)
+    except ValueError:
+        conn.close()
+        raise
 
     if screen_type_id is not None and not _screen_type_exists(conn, screen_type_id):
         conn.close()
@@ -89,6 +94,7 @@ def set_screen_type(variant_id: int, screen_type_id: int, db_path=None) -> dict 
             return None
         if variant["entity_type"] != "screen":
             raise ValueError("only screen variants have a screen type.")
+        assert_open(conn, "screen", variant["screen_id"])
         if not _screen_type_exists(conn, screen_type_id):
             raise ValueError(f"screen type {screen_type_id} not found.")
         conn.execute("UPDATE variants SET screen_type_id = ? WHERE id = ?", (screen_type_id, variant_id))
@@ -122,9 +128,12 @@ def select_variant(variant_id: int, db_path=None) -> dict | None:
     assert variant["file"], "variant has empty file"
 
     conn = get_db(db_path)
-    conn.execute(f"UPDATE {TABLE[entity_type]} SET selected_file = ? WHERE id = ?", (variant["file"], entity_id))
-    conn.commit()
-    conn.close()
+    try:
+        assert_open(conn, entity_type, entity_id)
+        conn.execute(f"UPDATE {TABLE[entity_type]} SET selected_file = ? WHERE id = ?", (variant["file"], entity_id))
+        conn.commit()
+    finally:
+        conn.close()
     return get_entity(entity_type, entity_id, db_path)
 
 
@@ -145,25 +154,39 @@ def update_variant(variant_id: int, db_path=None, **fields) -> dict | None:
     values = list(fields.values()) + [variant_id]
 
     conn = get_db(db_path)
-    cursor = conn.execute(f"UPDATE variants SET {assignments} WHERE id = ?", values)
-    if cursor.rowcount == 0:
+    try:
+        variant = _fetch(conn, variant_id)
+        if variant is None:
+            return None
+        assert_open(conn, variant["entity_type"], variant["entity_id"])
+        conn.execute(f"UPDATE variants SET {assignments} WHERE id = ?", values)
+        conn.commit()
+        return _fetch(conn, variant_id)
+    finally:
         conn.close()
-        return None
-    conn.commit()
-    variant = _fetch(conn, variant_id)
-    conn.close()
-    return variant
+
+
+def _unselect(conn, variant: dict) -> None:
+    """The variant left its parent: the parent no longer has it selected."""
+    conn.execute(f"UPDATE {TABLE[variant['entity_type']]} SET selected_file = NULL WHERE id = ? AND selected_file = ?",
+                 (variant["entity_id"], variant["file"]))
 
 
 def delete_variant(variant_id: int, db_path=None) -> bool:
     """Delete a variant by id. Returns True if a row was deleted."""
     _assert_positive_id(variant_id, "variant_id")
     conn = get_db(db_path)
-    cursor = conn.execute("DELETE FROM variants WHERE id = ?", (variant_id,))
-    deleted = cursor.rowcount > 0
-    conn.commit()
-    conn.close()
-    return deleted
+    try:
+        variant = _fetch(conn, variant_id)
+        if variant is None:
+            return False
+        assert_open(conn, variant["entity_type"], variant["entity_id"])
+        conn.execute("DELETE FROM variants WHERE id = ?", (variant_id,))
+        _unselect(conn, variant)
+        conn.commit()
+        return True
+    finally:
+        conn.close()
 
 
 # Same operation under the CLI's verb (`remove-variant`).
@@ -185,8 +208,17 @@ def move_variant(variant_id: int, to_entity_id: int, db_path=None) -> dict | Non
     if exists is None:
         conn.close()
         raise ValueError(f"{entity_type.capitalize()} {to_entity_id} not found")
+    try:
+        assert_open(conn, entity_type, variant["entity_id"])
+        assert_open(conn, entity_type, to_entity_id)
+    except ValueError:
+        conn.close()
+        raise
 
     conn.execute(f"UPDATE variants SET {FK_COLUMN[entity_type]} = ? WHERE id = ?", (to_entity_id, variant_id))
+    _unselect(conn, variant)
+    if variant.get("screen_type_id") is not None:
+        screen_types.clear_na_in(conn, to_entity_id, variant["screen_type_id"])
     conn.commit()
     moved = _fetch(conn, variant_id)
     conn.close()

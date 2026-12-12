@@ -38,6 +38,30 @@ def _assert_positive_id(value: int, label: str) -> None:
     assert value > 0, f"{label} must be positive: {value}"
 
 
+def locked_message(entity_type: str, entity_id: int) -> str:
+    return (f"{entity_type.capitalize()} {entity_id} is finalised (locked). "
+            f"Set its status back to approved or exploring to change it.")
+
+
+def assert_open(conn, entity_type: str, entity_id: int) -> None:
+    """ValueError when the entity is missing or finalised (drift.md: finalised means locked, no further changes)."""
+    row = conn.execute(f"SELECT status FROM {TABLE[entity_type]} WHERE id = ?", (entity_id,)).fetchone()
+    if row is None:
+        raise ValueError(f"{entity_type.capitalize()} {entity_id} not found.")
+    if row["status"] == "finalised":
+        raise ValueError(locked_message(entity_type, entity_id))
+
+
+def require_open(entity_type: str, entity_id: int, db_path=None) -> None:
+    """assert_open on its own connection: for callers that must check before touching files."""
+    _assert_entity_type(entity_type)
+    conn = get_db(db_path)
+    try:
+        assert_open(conn, entity_type, entity_id)
+    finally:
+        conn.close()
+
+
 def variant_dict(row: sqlite3.Row) -> dict:
     """A variants row as a dict: the one set parent column stays, the NULL one goes; adds entity_type/entity_id."""
     d = row_to_dict(row)
@@ -261,16 +285,24 @@ def update_entity(entity_type: str, entity_id: int, db_path=None, **fields) -> d
     values = list(fields.values()) + [clock.now(), entity_id]
 
     conn = get_db(db_path)
-    exists = conn.execute(f"SELECT 1 FROM {table} WHERE id = ?", (entity_id,)).fetchone()
-    if exists is None:
+    try:
+        current = conn.execute(f"SELECT status, rationale FROM {table} WHERE id = ?", (entity_id,)).fetchone()
+        if current is None:
+            return None
+        # A finalised item only takes a status change (to reopen it).
+        if current["status"] == "finalised" and set(fields) - {"status"}:
+            raise ValueError(locked_message(entity_type, entity_id))
+        status = fields.get("status")
+        if status in ("approved", "finalised") and status != current["status"]:
+            rationale = fields["rationale"] if "rationale" in fields else current["rationale"]
+            if not (rationale or "").strip():
+                raise ValueError(f"{entity_type.capitalize()} {entity_id} has no rationale. "
+                                 f"Record why this design won before marking it {status}.")
+        conn.execute(f"UPDATE {table} SET {assignments}, updated_at = ? WHERE id = ?", values)
+        conn.commit()
+    finally:
         conn.close()
-        return None
-
-    conn.execute(f"UPDATE {table} SET {assignments}, updated_at = ? WHERE id = ?", values)
-    conn.commit()
-    result = get_entity(entity_type, entity_id, db_path)
-    conn.close()
-    return result
+    return get_entity(entity_type, entity_id, db_path)
 
 
 def delete_entity(entity_type: str, entity_id: int, db_path=None) -> bool:

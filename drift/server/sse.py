@@ -51,6 +51,6 @@ async def watch_design_dir() -> None:
     root = paths.DESIGN_DIR.resolve()
     root.mkdir(parents=True, exist_ok=True)
     async for changes in awatch(root):
-        files = sorted({Path(p).resolve().relative_to(root).as_posix() for _, p in changes})
+        files = sorted({Path(p).relative_to(root).as_posix() for _, p in changes if Path(p).is_relative_to(root)})
         if files:
             broadcast(design_message(files))

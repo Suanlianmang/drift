@@ -5,6 +5,7 @@ broadcast after successful mutations.
 """
 
 import json
+import sqlite3
 
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
@@ -196,7 +197,7 @@ async def add_flow_step(request: Request) -> JSONResponse:
     try:
         made = flows_db.add_step(flow_id, _int_field(data, "screen_id"), after=_int_field(data, "after", False),
                                  label=data.get("label"), link=data.get("link", True) is not False)
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _flow_result(flow_id, {"step_id": made["step_id"]})
 
@@ -205,14 +206,14 @@ async def edit_flow_step(request: Request) -> JSONResponse:
     flow_id, step_id = request.path_params["id"], request.path_params["step"]
     try:
         if request.method == "DELETE":
-            flows_db.remove_step(step_id)
+            flows_db.remove_step(step_id, in_flow=flow_id)
         else:
             data = await _body(request)
             position = data.get("position")
             if not isinstance(position, int) or isinstance(position, bool):
                 raise ValueError("position must be an integer")
-            flows_db.move_step(step_id, position)
-    except (ValueError, AssertionError) as exc:
+            flows_db.move_step(step_id, position, in_flow=flow_id)
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _flow_result(flow_id)
 
@@ -220,8 +221,8 @@ async def edit_flow_step(request: Request) -> JSONResponse:
 async def add_flow_edge(request: Request) -> JSONResponse:
     flow_id, data = request.path_params["id"], await _body(request)
     try:
-        flows_db.add_edge(_int_field(data, "from_step"), _int_field(data, "to_step"), data.get("label"))
-    except (ValueError, AssertionError) as exc:
+        flows_db.add_edge(_int_field(data, "from_step"), _int_field(data, "to_step"), data.get("label"), in_flow=flow_id)
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _flow_result(flow_id)
 
@@ -230,10 +231,10 @@ async def edit_flow_edge(request: Request) -> JSONResponse:
     flow_id, edge_id = request.path_params["id"], request.path_params["edge"]
     try:
         if request.method == "DELETE":
-            flows_db.remove_edge(edge_id)
+            flows_db.remove_edge(edge_id, in_flow=flow_id)
         else:
-            flows_db.set_edge_label(edge_id, (await _body(request)).get("label"))
-    except (ValueError, AssertionError) as exc:
+            flows_db.set_edge_label(edge_id, (await _body(request)).get("label"), in_flow=flow_id)
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _flow_result(flow_id)
 
@@ -300,7 +301,7 @@ async def element_history(request: Request) -> JSONResponse:
 async def unset_element_param(request: Request) -> JSONResponse:
     try:
         removed = elements_db.unset_param(request.path_params["id"], request.path_params["name"], None)
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc), 404)
     return _json_response(removed) if removed else _error("no such param", 404)
 
@@ -317,7 +318,7 @@ async def delete_pref(request: Request) -> JSONResponse:
         if scope not in prefs_db.VALID_SCOPES:
             raise ValueError(f"scope must be one of {', '.join(prefs_db.VALID_SCOPES)}")
         removed = prefs_db.delete_pref(scope, prefs_db.scope_key_for(scope, data.get("key")), param, None)
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _json_response(removed) if removed else _error("no such preferred value", 404)
 
@@ -394,7 +395,7 @@ def _create_entity(entity_type: str, data: dict, db_path) -> JSONResponse:
             return _error(str(exc))
     try:
         entity = entities_db.create_entity(entity_type, name, data.get("description"), data.get("usage"), db_path)
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
 
     if first_file:
@@ -403,7 +404,7 @@ def _create_entity(entity_type: str, data: dict, db_path) -> JSONResponse:
                                                  screen_type_id=screen_type_id)
             variants_db.select_variant(variant["id"], db_path)
             entity = entities_db.get_entity(entity_type, entity["id"], db_path)
-        except (ValueError, AssertionError) as exc:
+        except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
             return _error(str(exc))
     return _json_response(entity, 201)
 
@@ -415,7 +416,7 @@ def _update_entity(entity_type: str, entity_id: int, data: dict, db_path) -> JSO
         return _error("No fields provided")
     try:
         result = entities_db.update_entity(entity_type, entity_id, db_path, **fields)
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _json_response(result) if result else _error("not found", 404)
 
@@ -426,7 +427,7 @@ def _set_screen_parent(screen_id: int, data: dict, db_path) -> JSONResponse:
         return _error("parent_id must be a positive integer or null")
     try:
         result = entities_db.set_screen_parent(screen_id, parent_id, db_path)
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _json_response(result) if result else _error("not found", 404)
 
@@ -439,7 +440,7 @@ def _create_variant(entity_type: str, entity_id: int, data: dict, db_path) -> JS
             data.get("ui_description"), data.get("notes"), data.get("rationale"), db_path,
             screen_type_id=screen_type_id,
         )
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _json_response(variant, 201)
 
@@ -473,7 +474,7 @@ def _set_list_order(entity_type: str, data: dict, db_path) -> JSONResponse:
 def _save_positions(entity_type: str, entity_id: int, data: dict, db_path) -> JSONResponse:
     try:
         saved = positions_db.save_positions(entity_type, entity_id, _position_rows(data), db_path)
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     if not saved:
         return _error("not found", 404)
@@ -489,7 +490,7 @@ def _update_variant(variant_id: int, data: dict, db_path) -> JSONResponse:
         return _error("No allowed fields")
     try:
         result = variants_db.update_variant(variant_id, db_path, **clean)
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _json_response(result) if result else _error("not found", 404)
 
@@ -505,7 +506,7 @@ def _link_unlink(method: str, entity_id: int, data: dict, db_path) -> JSONRespon
         if method == "DELETE":
             removed = entities_db.unlink_component_screen(entity_id, screen_id, db_path)
             return _json_response({"deleted": removed})
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _error("method not supported", 405)
 
@@ -518,7 +519,7 @@ def _add_delta(entity_type: str, entity_id: int, data: dict, db_path) -> JSONRes
             reason=data.get("reason"), variant_id=data.get("variant_id"),
             outcome_type=data.get("outcome_type"), db_path=db_path,
         )
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _json_response(delta, 201)
 
@@ -528,7 +529,7 @@ def _create_element(data: dict, db_path) -> JSONResponse:
     variant = data.get("variant", "")
     try:
         element = elements_db.create_element(role, variant, db_path)
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _json_response(element, 201)
 
@@ -540,7 +541,7 @@ def _patch_element_params(element_id: int, data: dict, db_path) -> JSONResponse:
         result = None
         for name, value in data.items():
             result = elements_db.set_param(element_id, name, value, source="set", db_path=db_path)
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _json_response(result)
 
@@ -553,7 +554,7 @@ def _approve_element(element_id: int, data: dict, db_path) -> JSONResponse:
     param = data.get("param")
     try:
         result = prefs_db.approve_element(element["key"], param, scope, db_path)
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _json_response(result)
 
@@ -568,7 +569,7 @@ def _fork_element(element_id: int, data: dict, db_path) -> JSONResponse:
         resolved = prefs_db.resolve_all(element["key"], element["role"], db_path)
         resolved_values = {k: v[0] for k, v in resolved.items()}
         result = elements_db.fork_element(element["key"], variant, reason, resolved_values, db_path)
-    except (ValueError, AssertionError) as exc:
+    except (ValueError, AssertionError, sqlite3.IntegrityError) as exc:
         return _error(str(exc))
     return _json_response(result, 201)
 
@@ -635,6 +636,8 @@ def generate_elements_css(db_path=None, use_cache: bool = True) -> str:
         resolved = prefs_db.resolve_all(element["key"], element["role"], db_path)
         merged = {name: value for name, (value, scope) in resolved.items()}
         merged.update(element["params"])
+        # Rows written before set_param checked them are left out rather than break every block.
+        merged = {n: v for n, v in merged.items() if not elements_db.param_problem(n, str(v))}
         if not merged:
             continue
         declarations = "\n".join(f"  --{name}: {value};" for name, value in sorted(merged.items()))

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from drift.analysis import var_scope
-from drift.analysis.css import find_raw_hex, find_root_custom_properties
+from drift.analysis.css import find_raw_hex, find_root_custom_properties, regions
 from drift.analysis.scan import attribute_values
 from drift.analysis.var_scope import ParamsByKey, ScopeReport, VarScope
 
@@ -21,6 +21,11 @@ _MAX_CANDIDATE_KEYS = 6
 _RE_MOTION_DECL = re.compile(r'(?<![\w-])(?:transition|animation)(?:-[a-z-]+)?\s*:\s*([^;}]*)', re.IGNORECASE)
 _RE_RAW_BEZIER = re.compile(r'cubic-bezier\s*\(', re.IGNORECASE)
 _RE_RAW_DURATION = re.compile(r'(?<![\w.-])\d*\.?\d+(?:ms|s)\b', re.IGNORECASE)
+
+
+def _css_text(text: str) -> str:
+    """Only the file's CSS (<style> bodies and style="" values), so page copy and scripts are not linted as CSS."""
+    return "\n".join(region.css for region in regions(text))
 
 
 @dataclass
@@ -43,7 +48,7 @@ def check_no_raw_hex(text: str, file: str) -> list[LintIssue]:
 def check_no_raw_motion(text: str, file: str) -> list[LintIssue]:
     """Flag raw cubic-bezier() and ms/s duration literals in transition/animation declarations."""
     issues = []
-    for decl in _RE_MOTION_DECL.finditer(text):
+    for decl in _RE_MOTION_DECL.finditer(_css_text(text)):
         value = re.sub(r'var\([^)]*\)', '', decl.group(1))
         if _RE_RAW_BEZIER.search(value):
             issues.append(LintIssue("no-raw-motion", file, "raw cubic-bezier() in transition/animation — use var(--<name>-ease) from the motion element"))
@@ -245,7 +250,7 @@ def check_unregistered_param(file: str, defined_params: set[str], report: ScopeR
 
 def check_weights(text: str, file: str, max_weights: int = 2) -> list[LintIssue]:
     """Flag more than max_weights distinct font-weight values in one document."""
-    weights = {m.group(1).lower() for m in _RE_FONT_WEIGHT.finditer(text)}
+    weights = {m.group(1).lower() for m in _RE_FONT_WEIGHT.finditer(_css_text(text))}
     if len(weights) > max_weights:
         return [LintIssue("weights", file, f"{len(weights)} distinct font-weight values: {sorted(weights)}")]
     return []
@@ -253,10 +258,9 @@ def check_weights(text: str, file: str, max_weights: int = 2) -> list[LintIssue]
 
 def check_banned_phrase(text: str, file: str, phrases=_RE_BANNED_PHRASES_DEFAULT) -> list[LintIssue]:
     """Flag placeholder/banned phrases left in markup."""
-    lowered = text.lower()
     issues = []
     for phrase in phrases:
-        if phrase in lowered:
+        if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text, re.IGNORECASE):
             issues.append(LintIssue("banned-phrase", file, f"contains banned phrase {phrase!r}"))
     return issues
 

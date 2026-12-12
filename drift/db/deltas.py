@@ -1,7 +1,7 @@
 """db/deltas.py — the iteration log: what changed, why, and what happened."""
 
 from drift.db import get_db, row_to_dict
-from drift.db.entities import ENTITY_TYPES
+from drift.db.entities import ENTITY_TYPES, assert_open
 
 VALID_DELTA_TYPES = {"layout", "copy", "color", "spacing", "interaction", "other"}
 VALID_OUTCOME_TYPES = {"accepted", "rejected", "revised"}
@@ -20,6 +20,11 @@ def add_delta(entity_type: str, entity_id: int, type: str, target: str | None = 
         f"outcome_type must be one of {sorted(VALID_OUTCOME_TYPES)} or None: {outcome_type!r}"
 
     conn = get_db(db_path)
+    try:
+        assert_open(conn, entity_type, entity_id)
+    except ValueError:
+        conn.close()
+        raise
     cursor = conn.execute(
         """
         INSERT INTO deltas (entity_type, entity_id, variant_id, type, target, from_val, to_val, reason, outcome_type)

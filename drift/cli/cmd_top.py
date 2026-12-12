@@ -7,7 +7,6 @@ import os
 import shutil as _shutil
 import signal
 import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Callable
@@ -328,12 +327,8 @@ def serve(
     if create_db and not paths.DB_PATH.exists():
         init_db()
 
-    server_module = "drift.server.app"
-    os.environ["DRIFT_PORT"] = str(port)  # plain assignment: setdefault would silently ignore --port
-                                            # if DRIFT_PORT happened to already be exported in the shell
-    subprocess.run([sys.executable, "-c", f"import os; from drift import paths as p; from pathlib import Path; "
-                                            f"p.configure(Path.cwd()); from drift.server.app import serve; "
-                                            f"serve({SERVER_HOST!r}, int(os.environ.get('DRIFT_PORT', {port})))"])
+    from drift.server.app import serve as run_server
+    run_server(SERVER_HOST, port)  # blocks; a failed lock/bind exits non-zero with its reason
     return {"kind": "message", "text": "drift server stopped.", "data": {}}
 
 
@@ -361,6 +356,7 @@ def add_variant(
     screen_type: str | None = typer.Option(None, "--screen-type",
                                            help="Screen type name (screen variants; needed when the project has more than one)"),
 ) -> dict:
+    entities_db.require_open(type, id)  # before any file is copied into design/
     source_variant = None
     if from_variant_id is not None:
         source_variant = variants_db.get_variant(from_variant_id)

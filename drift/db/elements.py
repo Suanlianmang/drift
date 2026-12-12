@@ -23,6 +23,21 @@ VALID_STATUSES = {"exploring", "approved", "finalised"}
 # attribute value injecting CSS into the stylesheet served to every page.
 _RE_KEY_PART = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
+# A param becomes `--name: value;` inside its element's block in elements.css,
+# so the name must be a plain custom-property name and the value must not be
+# able to end the declaration or the block.
+_RE_PARAM_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+_PARAM_VALUE_BANNED = set("{};\n\r")
+
+
+def param_problem(name: str, value: str) -> str | None:
+    """Why this param cannot go into elements.css, or None when it can."""
+    if not _RE_PARAM_NAME.match(name):
+        return f"param name {name!r} may only use letters, digits, '-' and '_' (no leading '--')."
+    if _PARAM_VALUE_BANNED & set(value):
+        return f"param value for {name!r} may not contain {{, }}, ; or a line break."
+    return None
+
 # DELETE ... RETURNING needs SQLite >= 3.35 (Python's bundled sqlite3 varies
 # by platform/build) — unset_param uses it to make its read-then-remove one
 # atomic statement instead of a SELECT followed by a separate DELETE, which
@@ -146,6 +161,10 @@ def set_param(element_id: int, name: str, value: str, source: str = "set", db_pa
     assert name and name.strip(), "name must not be empty"
     assert value is not None and str(value).strip() != "", "value must not be empty"
     assert source in VALID_PARAM_SOURCES, f"Invalid source: {source!r}"
+    name, value = name.strip(), str(value)
+    problem = param_problem(name, value)
+    if problem:
+        raise ValueError(problem)
 
     conn = get_db(db_path)
     exists = conn.execute("SELECT 1 FROM elements WHERE id = ?", (element_id,)).fetchone()
@@ -253,6 +272,8 @@ def replace_scanned_params(element_id: int, params: dict[str, str], db_path=None
     for name, value in params.items():
         if current_sources[name] is not None and current_sources[name] != "scan":
             continue
+        if param_problem(name.strip(), str(value)):
+            continue  # a value that would break elements.css stays in the file only
         set_param(element_id, name, value, source="scan", db_path=db_path)
 
 

@@ -16,8 +16,15 @@ export function entityActions(type, entity, { api, win = window, navigate, onBoa
     }
   };
 
+  // Approving needs a rationale (drift.md); ask for it here instead of failing.
   async function setStatus(status) {
-    await api.updateEntity(type, id, { status });
+    const fields = { status };
+    if (status !== "exploring" && !(entity.rationale || "").trim()) {
+      const why = (win.prompt(`Why did this ${type} win?`, "") || "").trim();
+      if (!why) return;
+      fields.rationale = why;
+    }
+    await api.updateEntity(type, id, fields);
   }
 
   async function rename() {

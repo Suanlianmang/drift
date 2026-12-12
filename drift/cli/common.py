@@ -9,6 +9,7 @@ is the only place output is printed.
 
 import functools
 import shutil
+import sqlite3
 from pathlib import Path
 from typing import Callable, Literal, get_args
 
@@ -85,6 +86,12 @@ def _run(fn: Callable[..., dict], *args, **kwargs) -> None:
         result = error(f"{exc} — run 'drift init' first.")
     except (ValueError, AssertionError) as exc:
         result = error(str(exc))
+    except sqlite3.IntegrityError as exc:
+        result = error(f"a referenced item does not exist ({exc}).")
+    except sqlite3.OperationalError:
+        if paths.DB_PATH.exists():
+            raise
+        result = error("no drift project here — run 'drift init' first.")
 
     if upgraded is not None:
         result["upgrade_line"] = upgrade_line(upgraded)

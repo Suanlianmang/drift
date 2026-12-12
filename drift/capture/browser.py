@@ -110,8 +110,9 @@ def screenshot(url: str, out, width: int, height: int, *,
         return f"Error: {exc}"
     try:
         for spec in classes or []:
-            if ":" in spec:
-                page.evaluate(_ADD_CLASS, spec.split(":", 1))
+            if ":" not in spec:
+                return f"Error: --class {spec!r} needs the form selector:class."
+            page.evaluate(_ADD_CLASS, spec.rsplit(":", 1))
         if js:
             page.evaluate(js)
         if selector:
