@@ -1,0 +1,58 @@
+<!doctype html>
+<html><body><pre id="result">pending</pre>
+<script type="module">
+// Pure arrange.js drag API: termination and no-overlap under fuzzed real-size
+// drag sequences (small and huge steps, fractional zoom deltas).
+const out = document.getElementById("result");
+try {
+  const a = await import("/ui/js/board/arrange.js");
+  const R = (x0, y0, h = 900) => ({ x0, y0, x1: x0 + 1440, y1: y0 + h });
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const layouts = [
+    [R(0, 0), R(1550, 0), R(3100, 0), R(4650, 0), R(6200, 0), R(0, 1010), R(1550, 1010, 500), R(3100, 1010)],
+    [R(0, 0), R(1550, 0, 300), R(0, 1010, 700), R(1550, 1010), R(3100, 400, 1200)],
+    [R(0, 0), R(1550, 0)],
+  ];
+  let overlapAt = null;
+  let twoAxes = null;
+  let lagAt = null; // the dragged frame not where the pointer put it: a stalled step
+  let runs = 0;
+  for (const [li, base] of layouts.entries()) {
+    for (let run = 0; run < 200; run++) {
+      const i = Math.floor(rnd() * base.length);
+      const s = [0.1, 0.25, 0.3, 0.5, 1][run % 5];
+      let st = a.dragStart(base, i);
+      let px = 0, py = 0;
+      for (let k = 0; k < 60; k++) {
+        const big = rnd() < 0.15;
+        px += Math.round((rnd() - 0.5) * (big ? 2000 : 40));
+        py += Math.round((rnd() - 0.5) * (big ? 2000 : 40));
+        const w = a.worldDelta(px, py, s);
+        st = a.dragTo(st, w.dx, w.dy);
+        if (!overlapAt && a.anyOverlap(st.rects, 0)) overlapAt = { li, run, k };
+        const lag = Math.hypot(st.rects[i].x0 - base[i].x0 - w.dx, st.rects[i].y0 - base[i].y0 - w.dy);
+        if (!lagAt && lag > 1e-6) lagAt = { li, run, k, lag };
+        // a pushed frame is off its start along one axis only
+        const two = st.rects.findIndex((r, j) => j !== i && r.x0 !== base[j].x0 && r.y0 !== base[j].y0);
+        if (!twoAxes && two >= 0) twoAxes = { li, run, k, j: two };
+      }
+      runs++;
+    }
+  }
+  // exact t-044 case: 3px right + 7px down at zoom 0.3
+  const two = [R(0, 0), R(1550, 0)];
+  const w = a.worldDelta(3, 7, 0.3);
+  const one = a.dragTo(a.dragStart(two, 0), w.dx, w.dy).rects;
+  // inputs are never mutated
+  const frozen = JSON.stringify(two);
+  a.dragTo(a.dragStart(two, 0), 2000, 0);
+  // a drop may leave frames closer than the gap: a later resolve keeps them, but still parts overlaps
+  const near = a.resolve([R(4650, 0), R(5306, 901)]);
+  const over = a.resolve([R(0, 0), R(0, 800)]);
+  const resolveKeepsNear = near[1].y0 === 901, resolveParts = over[1].y0 === 1010;
+  out.textContent = JSON.stringify({ resolveKeepsNear, resolveParts, runs, overlapAt, twoAxes, lagAt, t044Overlap: a.anyOverlap(one, 0), mutated: JSON.stringify(two) !== frozen });
+} catch (e) {
+  out.textContent = JSON.stringify({ error: String(e && e.stack || e) });
+}
+</script></body></html>

@@ -7,7 +7,7 @@ import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
 import { deltaLog, entitySection } from "/ui/js/board/inspector-parts.js";
-import { laneBounds, orderByX, placeAfter, push, resolve, tidy } from "/ui/js/board/arrange.js";
+import { dragStart, dragTo, laneBounds, orderByX, placeAfter, resolve, tidy } from "/ui/js/board/arrange.js";
 import { FRAME_W } from "/ui/js/board/layout.js";
 import { openMenu } from "/ui/js/board/menu.js";
 
@@ -35,7 +35,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   const variants = new Map(); // item id -> variant
   let rects = [];
   const pos = new Map(); // item id -> {x, y}, lane-relative world px
-  let dragging = null; // {base: Rect[]} while a frame is being dragged
+  let dragging = null; // arrange.js drag state while a frame is being dragged
   let lane = null;
   const laneEl = h("div", { class: "board-lane" });
 
@@ -89,13 +89,12 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   }
 
   const dragItems = {
-    start() {
-      dragging = { base: rects.map((r) => ({ ...r })) };
+    start(id) {
+      dragging = dragStart(rects, order.findIndex((f) => f.id === id));
     },
     move(id, dx, dy) {
-      const i = order.findIndex((f) => f.id === id);
-      const b = dragging.base[i];
-      apply(push(dragging.base, i, { x: b.x0 + dx, y: b.y0 + dy }), true);
+      dragging = dragTo(dragging, dx, dy);
+      apply(dragging.rects, true);
       placeAll();
     },
     async end() {
