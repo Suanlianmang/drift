@@ -355,11 +355,7 @@ export function createCanvas(container, {
 
   function fit() {
     const all = allRect();
-    if (focusId || !all) return;
-    // Fit snaps and paints at once: the frames must clear the inspector card
-    // the moment Fit returns, not after a tween that needs live animation frames.
-    jumpTo(fitView(all, viewport()));
-    paint();
+    if (!focusId && all) animateTo(fitView(all, viewport()));
   }
 
   function actualSize() {

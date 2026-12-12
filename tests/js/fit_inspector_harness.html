@@ -3,6 +3,19 @@
 <script type="module">
 const out = document.getElementById("result");
 try {
+  // Fake clock: headless Chrome fires few real rAF frames, so drive the tween by hand.
+  let fakeNow = 0, nextId = 1;
+  const queue = new Map();
+  window.requestAnimationFrame = (cb) => { queue.set(nextId, cb); return nextId++; };
+  window.cancelAnimationFrame = (id) => { queue.delete(id); };
+  const stepFrames = (n = 40, dt = 16) => {
+    for (let i = 0; i < n; i++) {
+      fakeNow += dt;
+      const cbs = [...queue.values()];
+      queue.clear();
+      for (const cb of cbs) cb(fakeNow);
+    }
+  };
   const { createCanvas } = await import("/ui/js/board/canvas.js");
   const { createKeymap } = await import("/ui/js/keys.js");
   const { h } = await import("/ui/js/dom.js");
@@ -27,14 +40,14 @@ try {
 
   canvas.select("s" + (N - 1));
   canvas.fit();
-  await wait(700);
+  stepFrames();
   const ir = insp.getBoundingClientRect();
   res.sel = { insp: box(ir), frames: rects().map(box), hits: rects().map((r) => hit(r, ir)),
     gaps: rects().map((r) => Math.max(r.left - ir.right, ir.left - r.right, r.top - ir.bottom, ir.top - r.bottom)) };
 
   canvas.select(null);
   canvas.fit();
-  await wait(700);
+  stepFrames();
   const all = rects();
   const bd = document.querySelector(".board").getBoundingClientRect();
   res.none = {
