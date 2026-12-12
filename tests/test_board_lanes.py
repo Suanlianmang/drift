@@ -75,7 +75,7 @@ class _Harness(unittest.TestCase):
 
     def _run(self, page):
         url = f"http://127.0.0.1:{self.srv.server_address[1]}/{page}"
-        res = chrome.dump_dom(url)
+        res = chrome.dump_dom(url, extra=["--virtual-time-budget=8000"])
         m = re.search(r'<pre id="result">(.*?)</pre>', res.stdout, re.S)
         self.assertIsNotNone(m, res.stdout[:300])
         data = json.loads(html.unescape(m.group(1)))
