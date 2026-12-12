@@ -405,6 +405,15 @@ def _v6_screen_type_na(conn: StepConn) -> None:
         conn.execute(stmt)
 
 
+_LIST_ORDER_TABLES = ("screens", "components", "flows")
+
+
+def _v7_list_order(conn: StepConn) -> None:
+    """Manual list-board order: NULL sort_order means "not placed yet" and sorts last."""
+    for table in _LIST_ORDER_TABLES:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN sort_order INTEGER")
+
+
 MIGRATIONS: tuple[Step, ...] = (
     Step(1, "baseline", _v1_baseline),
     Step(2, "board_positions", _v2_board_positions),
@@ -412,6 +421,7 @@ MIGRATIONS: tuple[Step, ...] = (
     Step(4, "screen_types", _v4_screen_types),
     Step(5, "drop_dead_tables", _v5_drop_dead_tables),
     Step(6, "screen_type_na", _v6_screen_type_na),
+    Step(7, "list_order", _v7_list_order),
 )
 
 

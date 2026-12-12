@@ -119,6 +119,10 @@ async def list_entities(request: Request) -> JSONResponse:
     return _json_response(entities_db.list_entities(_kind(request), None))
 
 
+async def set_list_order(request: Request) -> JSONResponse:
+    return _set_list_order(_kind(request), await _body(request), None)
+
+
 async def create_entity(request: Request) -> JSONResponse:
     return _create_entity(_kind(request), await _body(request), None)
 
@@ -239,6 +243,7 @@ ROUTES = [
     Route("/api/variants/{id:int}", update_variant, methods=["PATCH"]),
     Route("/api/variants/{id:int}", delete_variant, methods=["DELETE"]),
     Route("/api/screens/{id:int}/parent", set_screen_parent, methods=["PUT"]),
+    Route("/api/{kind}/order", set_list_order, methods=["PUT"]),
     Route("/api/{kind}", list_entities, methods=["GET"]),
     Route("/api/{kind}", create_entity, methods=["POST"]),
     Route("/api/{kind}/{id:int}", get_entity, methods=["GET"]),
@@ -343,6 +348,17 @@ def _position_rows(data: dict) -> list[tuple[int, float, float]]:
             raise ValueError("variant_id must be a positive integer")
         rows.append((vid, item["x"], item["y"]))
     return rows
+
+
+def _set_list_order(entity_type: str, data: dict, db_path) -> JSONResponse:
+    ids = data.get("ids")
+    if not isinstance(ids, list):
+        return _error("ids must be a list")
+    try:
+        entities_db.set_list_order(entity_type, ids, db_path)
+    except ValueError as exc:
+        return _error(str(exc))
+    return _json_response({"ok": True})
 
 
 def _save_positions(entity_type: str, entity_id: int, data: dict, db_path) -> JSONResponse:

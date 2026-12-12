@@ -5,7 +5,7 @@
 import { h } from "/ui/js/dom.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
-import { gridLayout } from "/ui/js/board/layout.js";
+import { gridLayout, gridSlotAt } from "/ui/js/board/layout.js";
 import { openMenu } from "/ui/js/board/menu.js";
 import { createTile, entityThumb } from "/ui/js/board/tiles.js";
 
@@ -13,11 +13,15 @@ const HELP = [
   ["F", "Fit all tiles"],
   ["Esc", "Close help, then fit"],
   ["Click", "Open the board"],
-  ["Drag", "Pan the canvas"],
+  ["Drag tile", "Reorder"],
+  ["Drag background", "Pan the canvas"],
   ["Scroll", "Pan"],
   ["Ctrl/Cmd + scroll", "Zoom at the pointer"],
 ];
 
+// Same query as the canvas's phone layout: a one-finger drag pans there, so tiles do not reorder.
+const PHONE_QUERY = "(max-width: 600px)";
+const KIND = { screen: "screens", component: "components", flow: "flows" };
 const LIST = { screen: "listScreens", component: "listComponents", flow: "listFlows" };
 const EXAMPLE = {
   screen: 'drift screens add --name "Home"',
@@ -36,45 +40,136 @@ export function entityListView(entityType, label) {
       h("p", {}, "Create the first one from the terminal."),
       h("code", { "data-canvas-ignore": "" }, EXAMPLE[entityType]),
     ]);
+    const tiles = new Map(); // item id -> { tile, file, entity, rect }
+    let order = []; // entity ids, in saved list order (the order the tiles sit in the grid)
+    let lift = null; // while a tile is dragged: {id, entityId, from, slot, dx, dy}
+    let saving = 0; // order saves in flight
+    let stale = false; // a live refresh arrived while dragging or saving
+    const itemId = (entityId) => `${entityType}:${entityId}`;
+    const fetchList = async () => api[LIST[entityType]]();
+
+    const phone = window.matchMedia(PHONE_QUERY).matches;
     const canvas = createCanvas(container, {
       keymap, help: HELP, emptyNote,
       onPick: (id) => navigate(entityType, { id: Number(id.split(":")[1]) }),
+      dragItems: phone ? null : { start: liftStart, move: liftMove, end: liftEnd },
     });
-    const tiles = new Map(); // item id -> { tile, file, entity }
-    const fetchList = async () => (await api[LIST[entityType]]()).slice().sort((a, b) => a.id - b.id);
 
-    function tileFor(e, rect) {
-      const id = `${entityType}:${e.id}`;
+    function tileFor(e) {
+      const id = itemId(e.id);
       const old = tiles.get(id);
       if (old && old.file === e.selected_file) {
         old.entity = e;
         old.tile.update(fieldsOf(e));
-        old.tile.rect = () => rect;
         return old.tile;
       }
-      const rec = { file: e.selected_file, entity: e };
+      const rec = { file: e.selected_file, entity: e, rect: null };
       rec.tile = createTile({
         id, ...fieldsOf(e), thumb: entityThumb(e.selected_file),
         // Reads rec.entity at click time: data() swaps in the fresh entity.
         onMore: (anchor) => openMenu({ anchor, keymap, items: entityActions(entityType, rec.entity, { api, navigate, onBoard: false }) }),
       });
-      rec.tile.rect = () => rect;
+      rec.tile.rect = () => rec.rect;
       tiles.set(id, rec);
       return rec.tile;
     }
 
+    // Every tile at its grid slot; the lifted tile (if any) follows the pointer instead.
+    function layout(slotOrder) {
+      const rects = gridLayout(slotOrder.length);
+      slotOrder.forEach((entityId, i) => { tiles.get(itemId(entityId)).rect = rects[i]; });
+      if (lift) {
+        const base = gridLayout(order.length)[lift.from];
+        tiles.get(lift.id).rect = {
+          x0: base.x0 + lift.dx, y0: base.y0 + lift.dy, x1: base.x1 + lift.dx, y1: base.y1 + lift.dy,
+        };
+      }
+      canvas.setItems(slotOrder.map((entityId) => tiles.get(itemId(entityId)).tile));
+    }
+
     function show(list) {
-      const rects = gridLayout(list.length);
-      const items = list.map((e, i) => tileFor(e, rects[i]));
+      const items = list.map(tileFor);
       const ids = new Set(items.map((t) => t.id));
       for (const id of tiles.keys()) if (!ids.has(id)) tiles.delete(id);
-      canvas.setItems(items);
+      order = list.map((e) => e.id);
+      layout(order);
+    }
+
+    // The order the grid shows while dragging: the lifted tile moved to the slot under its centre.
+    function liftedOrder() {
+      const rest = order.filter((entityId) => entityId !== lift.entityId);
+      const base = gridLayout(order.length)[lift.from];
+      const cx = (base.x0 + base.x1) / 2 + lift.dx;
+      const cy = (base.y0 + base.y1) / 2 + lift.dy;
+      lift.slot = gridSlotAt(cx, cy, order.length);
+      rest.splice(lift.slot, 0, lift.entityId);
+      return rest;
+    }
+
+    function liftStart(id) {
+      const entityId = Number(id.split(":")[1]);
+      lift = { id, entityId, from: order.indexOf(entityId), slot: order.indexOf(entityId), dx: 0, dy: 0 };
+      tiles.get(id).tile.el.classList.add("lifted");
+    }
+
+    function liftMove(id, dx, dy) {
+      if (!lift) return;
+      lift.dx = dx;
+      lift.dy = dy;
+      layout(liftedOrder());
+    }
+
+    function liftEnd() {
+      if (!lift) return;
+      const done = lift;
+      const next = liftedOrder();
+      lift = null;
+      tiles.get(done.id).tile.el.classList.remove("lifted");
+      const previous = order;
+      order = next;
+      layout(order);
+      if (next.every((entityId, i) => entityId === previous[i])) return refreshIfStale();
+      saveOrder(previous, next);
+    }
+
+    async function saveOrder(previous, next) {
+      saving += 1;
+      try {
+        await api.saveListOrder(KIND[entityType], next);
+      } catch (err) {
+        order = previous;
+        layout(order);
+        window.alert(`Failed to save the order: ${err.message}`);
+      } finally {
+        saving -= 1;
+      }
+      await refreshIfStale();
+    }
+
+    async function refreshIfStale() {
+      if (!stale || lift || saving) return;
+      stale = false;
+      await refresh();
+    }
+
+    // A live refresh never lands mid-drag or mid-save: it would put the old order back.
+    async function refresh() {
+      if (lift || saving) {
+        stale = true;
+        return;
+      }
+      const list = await fetchList();
+      if (lift || saving) {
+        stale = true;
+        return;
+      }
+      show(list);
     }
 
     show(await fetchList());
 
     return {
-      data: async () => show(await fetchList()),
+      data: refresh,
       design(files) {
         for (const { tile, file } of tiles.values()) {
           const frame = tile.el.querySelector("iframe");

@@ -155,18 +155,47 @@ def _fetch_lanes(conn: sqlite3.Connection, screen_id: int, variants: list[dict])
     return lanes
 
 
+# Manually ordered entities first (sort_order), then the rest in creation order.
+_LIST_ORDER = "sort_order IS NULL, sort_order, created_at, id"
+
+
 def list_entities(entity_type: str, db_path=None) -> list[dict]:
     """Return all entities of a type, each with variants and its extra fields."""
     _assert_entity_type(entity_type)
     table = TABLE[entity_type]
 
     conn = get_db(db_path)
-    rows = conn.execute(f"SELECT * FROM {table} ORDER BY created_at, id").fetchall()
+    rows = conn.execute(f"SELECT * FROM {table} ORDER BY {_LIST_ORDER}").fetchall()
     result = [_attach_extras(conn, entity_type, row_to_dict(r)) for r in rows]
     conn.close()
 
     assert isinstance(result, list), "list_entities must return a list"
     return result
+
+
+def set_list_order(entity_type: str, ids: list[int], db_path=None) -> None:
+    """Save the list-board order: `ids` must be exactly every id of the type, each once."""
+    _assert_entity_type(entity_type)
+    assert isinstance(ids, list), "ids must be a list"
+    table = TABLE[entity_type]
+    if not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        raise ValueError("ids must be integers")
+
+    conn = get_db(db_path)
+    conn.isolation_level = None
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        existing = {r["id"] for r in conn.execute(f"SELECT id FROM {table}")}
+        if len(ids) != len(set(ids)) or set(ids) != existing:
+            raise ValueError(f"ids must list every {entity_type} exactly once")
+        conn.executemany(f"UPDATE {table} SET sort_order = ? WHERE id = ?", [(n, i) for n, i in enumerate(ids)])
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.close()
 
 
 def get_entity(entity_type: str, entity_id: int, db_path=None) -> dict | None:
