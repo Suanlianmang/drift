@@ -88,7 +88,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     return h("div", { class: "variant-row" }, [
       h("span", { class: "variant-label" }, v.label || v.file),
       isSelected ? h("span", { class: "badge status-approved" }, "selected") : null,
-      isSelected ? null : h("button", { class: "btn", onclick: () => run("select variant", () => api.selectVariant("flow", v.id)) }, "Select"),
+      isSelected ? null : h("button", { class: "btn", onclick: () => run("select variant", () => api.selectVariant(v.id)) }, "Select"),
       h("button", { class: "btn", onclick: () => win.open(`/design/${v.file}`, "_blank", "noopener") }, "Open"),
     ]);
   }

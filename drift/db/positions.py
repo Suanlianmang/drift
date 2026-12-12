@@ -1,8 +1,8 @@
 """
 db/positions.py — where each variant frame sits on its entity's board.
 
-Positions are lane-relative world px, keyed (entity_type, variant_id). Rows are
-deleted with their variant by triggers (see schema.sql). Reads ride along on
+Positions are lane-relative world px, keyed by variant id. Rows go with
+their variant (FK cascade) and when it moves parent (trigger; see schema.sql). Reads ride along on
 entities._fetch_variants as each variant's "pos".
 """
 
@@ -10,7 +10,7 @@ import math
 from typing import Sequence
 
 from drift.db import get_db
-from drift.db.entities import FK_COLUMN, TABLE, VARIANT_TABLE
+from drift.db.entities import FK_COLUMN, TABLE
 
 ENTITY_TYPES = ("screen", "component")
 
@@ -27,9 +27,9 @@ def _is_finite(v) -> bool:
 
 def _clear(conn, entity_type: str, entity_id: int) -> None:
     conn.execute(
-        f"DELETE FROM board_positions WHERE entity_type = ? AND variant_id IN "
-        f"(SELECT id FROM {VARIANT_TABLE[entity_type]} WHERE {FK_COLUMN[entity_type]} = ?)",
-        (entity_type, entity_id),
+        f"DELETE FROM board_positions WHERE variant_id IN "
+        f"(SELECT id FROM variants WHERE {FK_COLUMN[entity_type]} = ?)",
+        (entity_id,),
     )
 
 
@@ -50,7 +50,7 @@ def save_positions(entity_type: str, entity_id: int,
             conn.execute("ROLLBACK")
             return False
         own = {r["id"] for r in conn.execute(
-            f"SELECT id FROM {VARIANT_TABLE[entity_type]} WHERE {FK_COLUMN[entity_type]} = ?", (entity_id,))}
+            f"SELECT id FROM variants WHERE {FK_COLUMN[entity_type]} = ?", (entity_id,))}
         seen: set[int] = set()
         for variant_id, x, y in positions:
             if not (_is_finite(x) and _is_finite(y)):
@@ -62,8 +62,8 @@ def save_positions(entity_type: str, entity_id: int,
             seen.add(variant_id)
         _clear(conn, entity_type, entity_id)
         conn.executemany(
-            "INSERT INTO board_positions (entity_type, variant_id, x, y) VALUES (?, ?, ?, ?)",
-            [(entity_type, v, float(x), float(y)) for v, x, y in positions],
+            "INSERT INTO board_positions (variant_id, x, y) VALUES (?, ?, ?)",
+            [(v, float(x), float(y)) for v, x, y in positions],
         )
         conn.execute("COMMIT")
         return True

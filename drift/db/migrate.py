@@ -141,9 +141,174 @@ def _v2_board_positions(conn: StepConn) -> None:
         conn.execute(stmt)
 
 
+# Same text as the matching blocks of schema.sql (a test compares fresh and upgraded DBs).
+_VARIANTS_SQL = """
+CREATE TABLE IF NOT EXISTS variants (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    screen_id      INTEGER REFERENCES screens(id) ON DELETE CASCADE,
+    component_id   INTEGER REFERENCES components(id) ON DELETE CASCADE,
+    flow_id        INTEGER REFERENCES flows(id) ON DELETE CASCADE,
+    file           TEXT NOT NULL,
+    label          TEXT,
+    ui_description TEXT,
+    screenshot     TEXT,
+    notes          TEXT,
+    rationale      TEXT,
+    flag           TEXT,
+    flag_reason    TEXT,
+    created_at     TEXT DEFAULT (datetime('now')),
+    CHECK ((screen_id IS NOT NULL) + (component_id IS NOT NULL) + (flow_id IS NOT NULL) = 1)
+);
+CREATE INDEX IF NOT EXISTS idx_variants_screen ON variants(screen_id);
+CREATE INDEX IF NOT EXISTS idx_variants_component ON variants(component_id);
+CREATE INDEX IF NOT EXISTS idx_variants_flow ON variants(flow_id);
+"""
+
+_BOARD_POSITIONS_V3_SQL = """
+-- ---------------------------------------------------------------------------
+-- Board positions (g-016): where a variant frame sits on its entity's board.
+-- Keyed by variant id; a row goes with its variant (FK) or when it moves parent (trigger).
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS board_positions (
+    variant_id INTEGER PRIMARY KEY REFERENCES variants(id) ON DELETE CASCADE,
+    x          REAL    NOT NULL CHECK (x BETWEEN -1e9 AND 1e9),
+    y          REAL    NOT NULL CHECK (y BETWEEN -1e9 AND 1e9)
+) WITHOUT ROWID;
+
+CREATE TRIGGER IF NOT EXISTS board_positions_variant_move
+AFTER UPDATE OF screen_id, component_id, flow_id ON variants
+WHEN NEW.screen_id IS NOT OLD.screen_id OR NEW.component_id IS NOT OLD.component_id OR NEW.flow_id IS NOT OLD.flow_id
+BEGIN
+    DELETE FROM board_positions WHERE variant_id = OLD.id;
+END;
+"""
+
+_COMPONENT_USAGE_SQL = """
+-- component_usage: manual links (origin='manual', file NULL) and
+-- scanner-derived links (origin='scanned', file/variant_id set) coexist.
+-- A surrogate key lets both kinds of row exist for the same pair.
+CREATE TABLE IF NOT EXISTS component_usage (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    component_id INTEGER NOT NULL REFERENCES components(id) ON DELETE CASCADE,
+    screen_id    INTEGER NOT NULL REFERENCES screens(id) ON DELETE CASCADE,
+    origin       TEXT NOT NULL DEFAULT 'manual' CHECK(origin IN ('manual','scanned')),
+    variant_id   INTEGER REFERENCES variants(id) ON DELETE SET NULL,
+    file         TEXT,
+    UNIQUE(component_id, screen_id, origin, file)
+);
+"""
+
+_DELTAS_SQL = """
+CREATE TABLE IF NOT EXISTS deltas (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    entity_type  TEXT NOT NULL CHECK(entity_type IN ('screen','component','flow')),
+    entity_id    INTEGER NOT NULL,
+    variant_id   INTEGER REFERENCES variants(id) ON DELETE SET NULL,
+    type         TEXT NOT NULL,
+    target       TEXT,
+    from_val     TEXT,
+    to_val       TEXT,
+    reason       TEXT,
+    outcome_type TEXT CHECK(outcome_type IS NULL OR outcome_type IN ('accepted','rejected','revised')),
+    created_at   TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_deltas_entity ON deltas(entity_type, entity_id);
+"""
+
+_OLD_VARIANT_TABLES = (("screen", "screen_variants", "screen_id"),
+                       ("component", "component_variants", "component_id"),
+                       ("flow", "flow_variants", "flow_id"))
+_COPY_COLUMNS = ("file", "label", "ui_description", "screenshot", "notes", "rationale", "flag", "flag_reason", "created_at")
+
+
+def _seq(conn: StepConn, table: str) -> int:
+    row = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = ?", (table,)).fetchone()
+    return row[0] if row else 0
+
+
+def _set_seq(conn: StepConn, table: str, seq: int) -> None:
+    if seq == 0:
+        return
+    if conn.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = ?", (seq, table)).rowcount == 0:
+        conn.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (table, seq))
+
+
+def _rebuild(conn: StepConn, table: str, create_sql: str, old_index: str | None, map_row: Callable[[tuple], tuple]) -> None:
+    """Rebuild `table` under its final name with a variant_id FK; map_row rewrites each old row."""
+    seq = _seq(conn, table)
+    aside = f"_{table}_v2"
+    conn.execute(f"ALTER TABLE {table} RENAME TO {aside}")
+    if old_index:
+        conn.execute(f"DROP INDEX {old_index}")
+    for stmt in split_statements(create_sql):
+        conn.execute(stmt)
+    rows = conn.execute(f"SELECT * FROM {aside}").fetchall()
+    marks = ", ".join("?" * len(rows[0])) if rows else ""
+    for row in rows:
+        conn.execute(f"INSERT INTO {table} VALUES ({marks})", map_row(tuple(row)))
+    conn.execute(f"DROP TABLE {aside}")
+    _set_seq(conn, table, seq)
+
+
+def _v3_one_variants_table(conn: StepConn) -> None:
+    floor = 0
+    old: list[tuple] = []
+    for kind, table, fk in _OLD_VARIANT_TABLES:
+        floor = max(floor, _seq(conn, table), conn.execute(f"SELECT COALESCE(MAX(id), 0) FROM {table}").fetchone()[0])
+        cols = ", ".join(_COPY_COLUMNS)
+        for r in conn.execute(f"SELECT id, {fk}, {cols} FROM {table}").fetchall():
+            old.append((kind, *r))
+    rank = {kind: i for i, (kind, _, _) in enumerate(_OLD_VARIANT_TABLES)}
+    old.sort(key=lambda r: (r[-1] or "", rank[r[0]], r[1]))  # created_at is the last column
+    for stmt in split_statements(_VARIANTS_SQL):
+        conn.execute(stmt)
+    fk_column = {kind: fk for kind, _, fk in _OLD_VARIANT_TABLES}
+    idmap: dict[tuple[str, int], int] = {}
+    parents: dict[int, int] = {}
+    cols = ", ".join(_COPY_COLUMNS)
+    for i, (kind, old_id, parent, *rest) in enumerate(old, start=1):
+        new_id = floor + i
+        idmap[(kind, old_id)] = new_id
+        if kind == "screen":
+            parents[old_id] = parent
+        conn.execute(
+            f"INSERT INTO variants (id, {fk_column[kind]}, {cols}) VALUES (?, ?{', ?' * len(_COPY_COLUMNS)})",
+            (new_id, parent, *rest),
+        )
+    _set_seq(conn, "variants", floor + len(old))
+
+    positions = conn.execute("SELECT entity_type, variant_id, x, y FROM board_positions").fetchall()
+    conn.execute("DROP TABLE screen_variants")
+    conn.execute("DROP TABLE component_variants")
+    conn.execute("DROP TABLE flow_variants")
+    conn.execute("DROP TABLE board_positions")
+    for stmt in split_statements(_BOARD_POSITIONS_V3_SQL):
+        conn.execute(stmt)
+    for kind, old_id, x, y in positions:
+        if (kind, old_id) in idmap:
+            conn.execute("INSERT INTO board_positions (variant_id, x, y) VALUES (?, ?, ?)", (idmap[(kind, old_id)], x, y))
+
+    # deltas columns: id, entity_type, entity_id, variant_id, ...
+    def map_delta(row: tuple) -> tuple:
+        return (*row[:3], idmap.get((row[1], row[3])), *row[4:])
+
+    # component_usage columns: id, component_id, screen_id, origin, variant_id, file
+    def map_usage(row: tuple) -> tuple:
+        new = idmap.get(("screen", row[4]))
+        if new is not None and parents.get(row[4]) != row[2]:
+            new = None
+        return (*row[:4], new, *row[5:])
+
+    _rebuild(conn, "deltas", _DELTAS_SQL, "idx_deltas_entity", map_delta)
+    _rebuild(conn, "component_usage", _COMPONENT_USAGE_SQL, None, map_usage)
+
+
 MIGRATIONS: tuple[Step, ...] = (
     Step(1, "baseline", _v1_baseline),
     Step(2, "board_positions", _v2_board_positions),
+    Step(3, "one_variants_table", _v3_one_variants_table),
 )
 
 

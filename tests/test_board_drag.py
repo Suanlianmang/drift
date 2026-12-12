@@ -33,13 +33,13 @@ class PositionsSchema(unittest.TestCase):
         migrate.upgrade(db, migrate.MIGRATIONS[:1])
         res = migrate.upgrade(db)
         self.assertIsNotNone(res)
-        self.assertEqual((res.old_version, res.new_version), (1, 2))
+        self.assertEqual((res.old_version, res.new_version), (1, 3))
         self.assertTrue(res.backup.name.startswith("design.db.bak-v1"))
         self.assertTrue(res.backup.exists())
         fresh = d / "fresh.db"
         c = sqlite3.connect(fresh, isolation_level=None)
         migrate.create_fresh(c)
-        self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0], 2)
+        self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0], 3)
         self.assertEqual(c.execute("SELECT count(*) FROM board_positions").fetchone()[0], 0)
         c.close()
 
@@ -47,13 +47,13 @@ class PositionsSchema(unittest.TestCase):
         c.execute("PRAGMA foreign_keys = ON")
         c.execute("INSERT INTO screens (name) VALUES ('S')")
         for f in ("a.html", "b.html"):
-            c.execute("INSERT INTO screen_variants (screen_id, file) VALUES (1, ?)", (f,))
-        for vid in (1, 2):
-            c.execute("INSERT INTO board_positions VALUES ('screen', ?, 10, 20)", (vid,))
-        for bad in (("flow", 1, 0, 0), ("screen", 0, 0, 0), ("screen", 3, float("inf"), 0)):
+            c.execute("INSERT INTO variants (screen_id, file) VALUES (1, ?)", (f,))
+        for bad in ((99, 0, 0), (1, float("inf"), 0), (1, 0, 1e10)):  # no such variant; x, y out of range
             with self.assertRaises(sqlite3.IntegrityError):
-                c.execute("INSERT INTO board_positions VALUES (?, ?, ?, ?)", bad)
-        c.execute("DELETE FROM screen_variants WHERE id = 1")
+                c.execute("INSERT INTO board_positions VALUES (?, ?, ?)", bad)
+        for vid in (1, 2):
+            c.execute("INSERT INTO board_positions VALUES (?, 10, 20)", (vid,))
+        c.execute("DELETE FROM variants WHERE id = 1")
         self.assertEqual(c.execute("SELECT variant_id FROM board_positions").fetchall(), [(2,)])
         c.execute("DELETE FROM screens WHERE id = 1")  # cascades to variant 2
         self.assertEqual(c.execute("SELECT count(*) FROM board_positions").fetchone()[0], 0)

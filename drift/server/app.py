@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from drift import ids, paths
+from drift.analysis.variant_ids import parse_variant_ids
 from drift.db import entities as entities_db
 from drift.db import variants as variants_db
 from drift.capture.sheet import render_compare_sheet
@@ -30,7 +31,7 @@ _RE_UI = re.compile(r"^/ui/([\w./\-]+)$")
 _RE_DESIGN = re.compile(r"^/design/(.+)$")
 _RE_SCREENSHOTS = re.compile(r"^/screenshots/(.+)$")
 _RE_SCREEN_BY_ID = re.compile(r"^/screen/(\d+)$")
-_RE_VARIANT_SCREENSHOT_UPLOAD = re.compile(r"^/variants/(screen|component|flow)/(\d+)/screenshot$")
+_RE_VARIANT_SCREENSHOT_UPLOAD = re.compile(r"^/variants/(\d+)/screenshot$")
 
 # Per-process nonce gating ?js= execution on /design/*, set once in serve().
 # See static._build_injection_script — a bare ?js= without a matching
@@ -201,7 +202,7 @@ class DriftHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         match = _RE_VARIANT_SCREENSHOT_UPLOAD.match(urlparse(self.path).path)
         if match:
-            self._upload_screenshot(match.group(1), int(match.group(2)))
+            self._upload_screenshot(int(match.group(1)))
             return
         self._delegate("POST")
 
@@ -284,28 +285,16 @@ class DriftHandler(BaseHTTPRequestHandler):
         qs = parse_qs(query)
         raw_ids = qs.get("ids", [""])[0]
         try:
-            # "type:id" pairs, e.g. "screen:24,component:5" — variant ids are
-            # only unique per entity-type table, so the type is required to
-            # look up the right row (see _find_variant_entry).
-            keys = [item for item in raw_ids.split(",") if item.strip()]
-            variant_keys = []
-            for item in keys:
-                entity_type, _, id_str = item.partition(":")
-                if entity_type not in ("screen", "component", "flow") or not id_str:
-                    raise ValueError(item)
-                variant_keys.append((entity_type, int(id_str)))
-        except ValueError:
-            _json_error(self, "ids must be a comma-separated list of type:id pairs, e.g. screen:24,component:5", 400)
-            return
-        if not (1 <= len(variant_keys) <= 4):
-            _json_error(self, "compare supports 1-4 ids", 400)
+            variant_ids = parse_variant_ids(raw_ids)
+        except ValueError as exc:
+            _json_error(self, str(exc), 400)
             return
 
         entries = []
-        for entity_type, variant_id in variant_keys:
-            entry = self._find_variant_entry(entity_type, variant_id)
+        for variant_id in variant_ids:
+            entry = self._find_variant_entry(variant_id)
             if entry is None:
-                _json_error(self, f"{entity_type} variant {variant_id} not found", 404)
+                _json_error(self, f"variant {variant_id} not found", 404)
                 return
             entries.append(entry)
 
@@ -313,13 +302,13 @@ class DriftHandler(BaseHTTPRequestHandler):
         _send(self, 200, {"Content-Type": "text/html; charset=utf-8"}, html.encode("utf-8"))
 
     @staticmethod
-    def _find_variant_entry(entity_type: str, variant_id: int) -> dict | None:
-        for entity in entities_db.list_entities(entity_type, None):
-            for variant in entity.get("variants", []):
-                if variant["id"] == variant_id:
-                    label = variant.get("label") or variant["file"]
-                    return {"src": f"/design/{variant['file']}", "label": f"{entity['name']} — {label}"}
-        return None
+    def _find_variant_entry(variant_id: int) -> dict | None:
+        variant = variants_db.get_variant(variant_id)
+        if variant is None:
+            return None
+        entity = entities_db.get_entity(variant["entity_type"], variant["entity_id"])
+        label = variant.get("label") or variant["file"]
+        return {"src": f"/design/{variant['file']}", "label": f"{entity['name']} — {label}"}
 
     def _serve_sse(self) -> None:
         self.send_response(200)
@@ -342,7 +331,7 @@ class DriftHandler(BaseHTTPRequestHandler):
         finally:
             sse.unregister(self.wfile)
 
-    def _upload_screenshot(self, entity_type: str, variant_id: int) -> None:
+    def _upload_screenshot(self, variant_id: int) -> None:
         if not self._origin_allowed():
             _json_error(self, "cross-origin request rejected", 403)
             return
@@ -357,11 +346,11 @@ class DriftHandler(BaseHTTPRequestHandler):
         # Bare filename, not an absolute path — matches how /screenshots/<name>
         # resolves names relative to SCREENSHOTS_DIR (see cli/cmd_top.py's
         # _cmd_screenshot, which stores the same bare-filename shape).
-        safe_name = f"{entity_type}_variant_{variant_id}.png"
+        safe_name = f"variant_{variant_id}.png"
         (paths.SCREENSHOTS_DIR / safe_name).write_bytes(file_bytes)
-        updated = variants_db.update_variant_screenshot(entity_type, variant_id, safe_name)
+        updated = variants_db.update_variant_screenshot(variant_id, safe_name)
         if not updated:
-            _json_error(self, f"{entity_type} variant {variant_id} not found", 404)
+            _json_error(self, f"variant {variant_id} not found", 404)
             return
         _send(self, 200, {"Content-Type": "application/json"}, json.dumps({"screenshot": safe_name}).encode("utf-8"))
 

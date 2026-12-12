@@ -17,6 +17,8 @@ from typing import Callable
 import difflib
 
 from drift import clock, ids, paths
+from drift.analysis.variant_ids import parse_variant_ids
+from drift.cli.cmd_entities import variant_id_arg
 from drift.capture.chrome import find_chrome, run_chrome
 from drift.db import init_db
 from drift.db import deltas as deltas_db
@@ -53,7 +55,7 @@ def build_top_parsers(sub) -> None:
     p_av.add_argument("--type", required=True, choices=_ENTITY_TYPES)
     p_av.add_argument("--id", type=int, required=True)
     p_av.add_argument("--file", default=None, help="Source file (path or filename already in .drift/design/)")
-    p_av.add_argument("--from-variant-id", type=int, default=None, dest="from_variant_id",
+    p_av.add_argument("--from-variant-id", type=variant_id_arg, default=None, dest="from_variant_id",
                        help="Copy an existing variant's file instead of --file")
     p_av.add_argument("--label")
     p_av.add_argument("--ui-description", dest="ui_description")
@@ -62,10 +64,10 @@ def build_top_parsers(sub) -> None:
 
     p_sc = sub.add_parser("screenshot", help="Screenshot the selected file, or a specific variant")
     p_sc.add_argument("--type", choices=_ENTITY_TYPES, default=None,
-                       help="Only needed with --variant-id when that id exists in more than one type")
+                       help="With --id: capture that item's selected variant")
     p_sc.add_argument("--id", type=int, default=None)
-    p_sc.add_argument("--variant-id", type=int, default=None, dest="variant_id",
-                       help="Capture this exact variant. --type only needed if the id is ambiguous.")
+    p_sc.add_argument("--variant-id", type=variant_id_arg, default=None, dest="variant_id",
+                       help="Capture this exact variant")
     p_sc.add_argument("--width", type=int, default=1280)
     p_sc.add_argument("--height", type=int, default=800, help="Ignored when --element is set (crop height is measured, not chosen)")
     p_sc.add_argument("--js", default=None)
@@ -91,15 +93,14 @@ def build_top_parsers(sub) -> None:
 
     p_cmp = sub.add_parser("compare", help="Capture a contact-sheet PNG of 1-4 variants (server must be running)")
     p_cmp.add_argument("--variant-ids", required=True, dest="variant_ids",
-                        help="Comma-separated type:id pairs, e.g. screen:24,component:5 "
-                             "(variant ids are only unique per entity type, so the type is required)")
+                        help="Comma-separated plain variant ids, e.g. 24,31")
     p_cmp.add_argument("--width", type=int, default=1200)
     p_cmp.add_argument("--height", type=int, default=900)
 
     p_log = sub.add_parser("log", help="Log a one-line iteration note")
     p_log.add_argument("--type", required=True, choices=_ENTITY_TYPES)
     p_log.add_argument("--id", type=int, required=True)
-    p_log.add_argument("--variant-id", type=int, default=None, dest="variant_id")
+    p_log.add_argument("--variant-id", type=variant_id_arg, default=None, dest="variant_id")
     p_log.add_argument("--outcome", choices=["accepted", "rejected", "revised"], default=None)
     p_log.add_argument("message")
 
@@ -462,11 +463,7 @@ def _copy_source_file(src_path: str) -> str:
 
 def _cmd_add_variant(args: argparse.Namespace) -> dict:
     if args.from_variant_id is not None:
-        source_variant = None
-        for entity in entities_db.list_entities(args.type):
-            source_variant = next((v for v in entity["variants"] if v["id"] == args.from_variant_id), None)
-            if source_variant:
-                break
+        source_variant = variants_db.get_variant(args.from_variant_id)
         if source_variant is None:
             text = f"Error: variant #{args.from_variant_id} not found."
             return {"kind": "error", "text": text, "data": {"error": text}}
@@ -732,40 +729,14 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
     entity_id = args.id
 
     if args.variant_id is not None:
-        # Variant ids are only unique per entity-type table (screen_variants /
-        # component_variants / flow_variants each have their own AUTOINCREMENT
-        # space), so id 3 in screen_variants can collide with id 3 in
-        # component_variants — --type disambiguates when that happens, but
-        # isn't required up front: search every type (or just the given one)
-        # and only demand --type when more than one type actually matches.
-        types = [entity_type] if entity_type else list(_ENTITY_TYPES)
-        matches = [
-            (t, entity["id"], v)
-            for t in types
-            for entity in entities_db.list_entities(t)
-            for v in entity["variants"]
-            if v["id"] == args.variant_id
-        ]
-        if not matches:
-            if entity_type:
-                text = f"Error: {entity_type} variant #{args.variant_id} not found."
-            else:
-                text = f"Error: variant #{args.variant_id} not found."
+        if args.type is not None or args.id is not None:
+            text = "Error: --variant-id takes no --type/--id; variant ids are plain."
             return {"kind": "error", "text": text, "data": {"error": text}}
-        if len(matches) > 1:
-            found_types = [t for t in _ENTITY_TYPES if t in {m[0] for m in matches}]
-            text = (
-                f"Error: variant #{args.variant_id} exists as {', '.join(found_types)} "
-                f"— add --type {'|'.join(found_types)}."
-            )
-            return {"kind": "error", "text": text, "data": {"error": text, "types": found_types}}
-        entity_type, entity_id, variant = matches[0]
-        if args.id is not None and args.id != entity_id:
-            text = (
-                f"Error: --id {args.id} does not match #{entity_id}, the entity that owns "
-                f"variant #{args.variant_id} — pass just --variant-id, or an --id that agrees with it."
-            )
+        variant = variants_db.get_variant(args.variant_id)
+        if variant is None:
+            text = f"Error: variant #{args.variant_id} not found."
             return {"kind": "error", "text": text, "data": {"error": text}}
+        entity_type, entity_id = variant["entity_type"], variant["entity_id"]
         selected_file = variant["file"]
     else:
         if entity_type is None or entity_id is None:
@@ -790,7 +761,7 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
         return {"kind": "error", "text": text, "data": {"error": text}}
 
     paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
-    out = paths.SCREENSHOTS_DIR / f"{entity_type}-{entity_id}-{variant['id'] if variant else 'x'}.png"
+    out = paths.SCREENSHOTS_DIR / (f"variant_{variant['id']}.png" if variant else f"{entity_type}-{entity_id}-x.png")
 
     server_info = _running_server_info()
     element_selector = getattr(args, "element", None)
@@ -822,7 +793,7 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
         # Bare filename, not the absolute path — matches how /screenshots/<name>
         # (server/app.py) resolves names relative to SCREENSHOTS_DIR, and how
         # the server's own upload path (_upload_screenshot) stores screenshots.
-        variants_db.update_variant_screenshot(entity_type, variant["id"], out.name)
+        variants_db.update_variant_screenshot(variant["id"], out.name)
 
     summary, lint_line = _safe_lint_summary(selected_file)
     lines = [f"Screenshot saved: {out}"]
@@ -842,23 +813,15 @@ def _cmd_compare(args: argparse.Namespace) -> dict:
     port = int(server_info["port"])
 
     try:
-        # "type:id" pairs — variant ids are only unique per entity-type table.
-        pairs = [item for item in args.variant_ids.split(",") if item.strip()]
-        for item in pairs:
-            entity_type, _, id_str = item.partition(":")
-            if entity_type not in _ENTITY_TYPES or not id_str.isdigit():
-                raise ValueError(item)
-    except ValueError:
-        text = "Error: --variant-ids must be a comma-separated list of type:id pairs, e.g. screen:24,component:5."
-        return {"kind": "error", "text": text, "data": {"error": text}}
-    if not (1 <= len(pairs) <= 4):
-        text = "Error: compare supports 1-4 variant ids."
+        variant_ids = parse_variant_ids(args.variant_ids)
+    except ValueError as exc:
+        text = f"Error: {exc}"
         return {"kind": "error", "text": text, "data": {"error": text}}
 
     paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
-    slug = "-".join(item.replace(":", "") for item in pairs)
+    slug = "-".join(str(i) for i in variant_ids)
     out = paths.SCREENSHOTS_DIR / f"compare-{slug}-{ids.suffix()}.png"
-    url = f"http://localhost:{port}/compare?ids={args.variant_ids}"
+    url = f"http://localhost:{port}/compare?ids={','.join(str(i) for i in variant_ids)}"
 
     result = run_chrome(url, out, args.width, args.height, ["--virtual-time-budget=5000"])
     if result.returncode != 0:

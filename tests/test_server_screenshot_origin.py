@@ -18,14 +18,14 @@ class ScreenshotOrigin(ServerCase):
         super().setUp()
         screen = entities_db.create_entity("screen", "home")
         self.variant = variants_db.create_variant("screen", screen["id"], "a.html")
-        self.path = f"/variants/screen/{self.variant['id']}/screenshot"
-        self.shot = paths.SCREENSHOTS_DIR / f"screen_variant_{self.variant['id']}.png"
+        self.path = f"/variants/{self.variant['id']}/screenshot"
+        self.shot = paths.SCREENSHOTS_DIR / f"variant_{self.variant['id']}.png"
 
     def _stored(self):
         from drift.db import get_db
         conn = get_db()
         try:
-            return conn.execute("SELECT screenshot FROM screen_variants WHERE id = ?",
+            return conn.execute("SELECT screenshot FROM variants WHERE id = ?",
                                 (self.variant["id"],)).fetchone()[0]
         finally:
             conn.close()
