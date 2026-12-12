@@ -50,3 +50,18 @@ class PushKeepsAhead(_core.ZoomHarness):
         for r in d["res"].values():
             self.assertGreaterEqual(r["b"]["x0"], 1550)
             self.assertFalse(r["overlap"])
+
+    def test_swept_past_frame_stays_ahead_and_sweep_keeps_sides(self):
+        d = self._run()
+        for dx in ("3100", "5000"):
+            r = d["res"][dx]
+            self.assertGreaterEqual(r["b"]["x0"], r["a"]["x1"] + GAP, f"swept past {dx}: B not ahead of A")
+            self.assertFalse(r["overlap"])
+        for dx, r in d["mirror"].items():  # frame 1 dragged left past frame 0
+            self.assertGreaterEqual(r["b"]["x0"], r["a"]["x1"] + GAP, f"mirror {dx}: frame 0 not ahead")
+            self.assertFalse(r["overlap"])
+        v = d["vsweep"]
+        self.assertGreaterEqual(v["b"]["y0"], v["a"]["y1"] + GAP, "y swept past: B not ahead of A")
+        self.assertFalse(v["overlap"])
+        self.assertEqual(d["sideChanges"], 0)
+        self.assertFalse(d["sweepOverlap"])
