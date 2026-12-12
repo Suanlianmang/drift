@@ -34,11 +34,12 @@ function shifted(r, axis, to) {
 
 // Move frame `i` of `out` along `axis` in direction t until it clears every settled frame.
 function clear(out, i, settled, axis, t, gap) {
-  let hit = settled.find((j) => overlaps(out[i], out[j], gap));
+  const near = (j) => overlaps(out[i], out[j], gap - 1e-6);
+  let hit = settled.find(near);
   while (hit !== undefined) {
     const s = out[hit];
     out[i] = t > 0 ? shifted(out[i], axis, hi(s, axis) + gap) : shifted(out[i], axis, lo(s, axis) - gap - (hi(out[i], axis) - lo(out[i], axis)));
-    hit = settled.find((j) => overlaps(out[i], out[j], gap));
+    hit = settled.find(near);
   }
 }
 
@@ -78,10 +79,11 @@ export function resolve(rects, { gap = GAP } = {}) {
   const order = rects.map((_, i) => i).sort((a, b) => rects[a].y0 - rects[b].y0 || rects[a].x0 - rects[b].x0 || a - b);
   const taken = [];
   for (const i of order) {
-    let hit = taken.find((j) => overlaps(out[i], out[j], gap));
+    const near = (j) => overlaps(out[i], out[j], gap - 1e-6);
+    let hit = taken.find(near);
     while (hit !== undefined) {
       out[i] = shifted(out[i], "y", out[hit].y1 + gap);
-      hit = taken.find((j) => overlaps(out[i], out[j], gap));
+      hit = taken.find(near);
     }
     taken.push(i);
   }
