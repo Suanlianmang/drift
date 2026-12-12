@@ -116,13 +116,13 @@ export function createPill({ api, keymap, route, params }) {
   const closeMenu = (e) => { if (!e.target.closest(".pill-menu, .pill-tabs")) el.classList.remove("menu-open"); };
   document.addEventListener("pointerdown", closeMenu, true);
   const slot = h("span", { class: "pill-step" });
-  const findBtn = h("button", { class: "pill-find", type: "button", "aria-label": "Find", "data-tip": "Find  /", onclick: () => openFind() }, searchIcon());
+  const findBtn = h("button", { class: "pill-find", type: "button", "aria-label": "Find", "data-tip": "Find", "data-key": "/", onclick: () => openFind() }, searchIcon());
   const backLabel = TABS.find((t) => t.name === listTab)?.label || "list";
   const backBtn = onBoard
-    ? h("a", { class: "pill-back", href: `#/${listTab}`, "aria-label": `Back to ${backLabel}`, "data-tip": `Back to ${backLabel}  \u232b` }, gridIcon())
+    ? h("a", { class: "pill-back", href: `#/${listTab}`, "aria-label": `Back to ${backLabel}`, "data-tip": `Back to ${backLabel}`, "data-key": "\u232b" }, gridIcon())
     : null;
   const infoBtn = onBoard
-    ? h("button", { class: "pill-info", type: "button", "aria-label": "Info", "aria-pressed": "false", "data-tip": "Info  I", onclick: () => document.dispatchEvent(new CustomEvent("drift:info-toggle")) }, infoIcon())
+    ? h("button", { class: "pill-info", type: "button", "aria-label": "Info", "aria-pressed": "false", "data-tip": "Info", "data-key": "I", onclick: () => document.dispatchEvent(new CustomEvent("drift:info-toggle")) }, infoIcon())
     : null;
   const onInfoState = (e) => infoBtn.setAttribute("aria-pressed", String(e.detail.open));
   if (infoBtn) document.addEventListener("drift:info-state", onInfoState);
@@ -176,16 +176,16 @@ export function createPill({ api, keymap, route, params }) {
     if (at < 0) return;
     const step = (d) => `${siblings[(at + d + siblings.length) % siblings.length].hash}`;
     const go = (d) => () => { if (siblings.length > 1) location.hash = step(d); };
-    nameBtn = h("button", { class: "pill-name", type: "button", onclick: () => (picker ? closePicker() : openSwitcher()) }, [
+    nameBtn = h("button", { class: "pill-name", type: "button", "aria-label": "Switch board", "data-tip": "Switch board", "data-key": "S", onclick: () => (picker ? closePicker() : openSwitcher()) }, [
       h("span", { class: "pill-name-text" }, siblings[at].label),
       h("span", { class: "cnt" }, `${at + 1} / ${siblings.length}`),
       chevronUpDown(),
     ]);
     slot.replaceChildren(
       h("span", { class: "sep" }),
-      h("button", { class: "stp", type: "button", title: "Previous", "aria-label": "Previous", onclick: go(-1) }, chevronLeft()),
+      h("button", { class: "stp", type: "button", "aria-label": "Previous", "data-tip": "Previous", onclick: go(-1) }, chevronLeft()),
       nameBtn,
-      h("button", { class: "stp", type: "button", title: "Next", "aria-label": "Next", onclick: go(1) }, chevronRight()),
+      h("button", { class: "stp", type: "button", "aria-label": "Next", "data-tip": "Next", onclick: go(1) }, chevronRight()),
     );
   }
 

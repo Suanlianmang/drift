@@ -2,6 +2,7 @@
 
 import { api } from "/ui/js/api.js";
 import { h, mount } from "/ui/js/dom.js";
+import { installHints } from "/ui/js/hint.js";
 import { createKeymap } from "/ui/js/keys.js";
 import { createPill } from "/ui/js/pill.js";
 import { createRouter } from "/ui/js/router.js";
@@ -27,6 +28,7 @@ let router;
 // The current route's live handlers ({design, data, elements, dispose}), if its view returned any.
 let current = null;
 let pill = null;
+installHints();
 const keymap = createKeymap();
 document.addEventListener("keydown", (e) => keymap.handle(e));
 

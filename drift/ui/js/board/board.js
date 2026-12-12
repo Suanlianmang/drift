@@ -27,6 +27,8 @@ const HELP = [
   ["Drag frame", "Move it; others are pushed"],
   ["T", "Tidy: one row per lane"],
   ["Shift+T", "Creation order"],
+  ["/", "Find"],
+  ["S", "Switch board"],
   ["Drag background", "Pan the canvas"],
   ["Scroll", "Pan"],
   ["Ctrl/Cmd + scroll, pinch", "Zoom at the pointer"],
@@ -193,7 +195,7 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
   function variantSheet(v) {
     const isSelected = v.file === current.selected_file;
     const lane = (current.lanes || []).find((l) => l.variant_ids.includes(v.id));
-    const open = h("button", { type: "button", class: "sheet-btn", title: "Open in new tab", "aria-label": "Open in new tab", onclick: () => openVariant(v) }, externalIcon());
+    const open = h("button", { type: "button", class: "sheet-btn", "data-tip": "Open in new tab", "data-key": "\u21b5", "aria-label": "Open in new tab", onclick: () => openVariant(v) }, externalIcon());
     const about = [["Rationale", v.rationale], ["Notes", v.notes]].filter(([, text]) => text);
     return {
       title: frameLabel(v),
@@ -242,7 +244,7 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
     return { ...entityHead(current, { onMore }), sections: [aboutSection(current), variantsSection(), structureSection(current, screenNames), deltaLog(log)] };
   }
 
-  const tidyBtn = h("button", { class: "zoom-btn", title: "Tidy (T)", "aria-label": "Tidy (T)", onclick: tidyNow }, "Tidy");
+  const tidyBtn = h("button", { class: "zoom-btn", "data-tip": "Tidy", "data-key": "T", "data-tip-place": "above", "aria-label": "Tidy", onclick: tidyNow }, "Tidy");
   const canvas = createCanvas(container, {
     keymap, win, help: HELP, emptyNote: "No variants yet.", inspector, dragItems, onOpen: (id) => openVariant(variants.get(id)), pillExtras: [tidyBtn],
     onExit: () => navigate(`${entityType}s`),

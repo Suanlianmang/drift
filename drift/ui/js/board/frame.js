@@ -33,8 +33,8 @@ export function createFrame({
     const pill = h("span", { class: "cap-pill" }, "Chosen");
     // data-canvas-ignore: a press on the buttons neither drags the frame nor pans the board.
     const toolBox = tools && h("span", { class: "cap-tools", "data-canvas-ignore": "" }, [
-      h("button", { type: "button", class: "cap-tool", "data-tip": "Open in new tab  \u21b5", "aria-label": "Open in new tab", onclick: tools.onOpen }, externalIcon()),
-      h("button", { type: "button", class: "cap-tool", "data-tip": "Details", "aria-label": "Details", onclick: tools.onDetails }, infoIcon()),
+      h("button", { type: "button", class: "cap-tool", "data-tip": "Open in new tab", "data-key": "\u21b5", "data-tip-place": "above", "aria-label": "Open in new tab", onclick: tools.onOpen }, externalIcon()),
+      h("button", { type: "button", class: "cap-tool", "data-tip": "Details", "data-tip-place": "above", "aria-label": "Details", onclick: tools.onDetails }, infoIcon()),
     ]);
     cap.replaceChildren(...(sizeNote === "" ? [name] : [name, h("span", { class: "cap-size" }, sizeNote)]), ...(toolBox ? [toolBox] : []));
     // The pill is in the caption only while chosen, so an unchosen caption reads as its name.
