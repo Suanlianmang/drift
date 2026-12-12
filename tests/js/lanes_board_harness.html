@@ -1,0 +1,60 @@
+<!doctype html>
+<html><head><link rel="stylesheet" href="/ui/css/reset.css"><link rel="stylesheet" href="/ui/css/tokens.css"><link rel="stylesheet" href="/ui/css/layout.css"><link rel="stylesheet" href="/ui/css/components.css"></head><body><div id="app"></div><pre id="result">pending</pre>
+<script type="module">
+const out = document.getElementById("result");
+try {
+  const v = (id, label, file, type, pos) => ({ id, file, label, is_selected: 0, status: "exploring", screen_type_id: type, pos });
+  const ent = { id: 1, name: "Home", status: "exploring", hypothesis: "H", focus: "F", rationale: "R",
+    variants: [v(1, "A", "el_a.html", 1, null), v(2, "B", "el_b.html", 1, null), v(3, "C", "el_a.html", 2, null)],
+    lanes: [
+      { type_id: 1, name: "desktop", width: 1280, height: 800, variant_ids: [1, 2] },
+      { type_id: 2, name: "mobile", width: 375, height: 667, variant_ids: [3] },
+      { type_id: 3, name: "tablet", width: 768, height: 1024, variant_ids: [] },
+    ] };
+  const writes = [];
+  window.fetch = async (url, opts = {}) => {
+    if ((opts.method || "GET") !== "GET") writes.push({ m: opts.method, url, body: opts.body ? JSON.parse(opts.body) : null });
+    const body = /deltas/.test(url) ? [] : /\/api\/screens\/1$/.test(url) ? JSON.parse(JSON.stringify(ent)) : {};
+    return { ok: true, status: 200, json: async () => body };
+  };
+  window.EventSource = class { close() {} };
+  window.requestAnimationFrame = (cb) => setTimeout(cb, 16);
+  window.cancelAnimationFrame = (id) => clearTimeout(id);
+  Element.prototype.setPointerCapture = () => {};
+  location.hash = "#/screen?id=1";
+  await import("/ui/js/main.js");
+  await new Promise((r) => setTimeout(r, 1500));
+  const frames = () => [...document.querySelectorAll(".board-frame")].map((el) => ({
+    caption: el.querySelector(".board-caption")?.textContent, empty: el.classList.contains("board-frame-empty"),
+    iframeW: el.querySelector("iframe") ? el.querySelector("iframe").style.width : null,
+    x0: parseFloat(el.style.left), y0: parseFloat(el.style.top), w: parseFloat(el.style.width), h: parseFloat(el.style.height),
+  }));
+  const lanes = [...document.querySelectorAll(".board-lane")].map((el) => ({ top: el.getBoundingClientRect().top }));
+  const labels = [...document.querySelectorAll(".board-lane-label")].map((el) => el.textContent.replace(/\s+/g, " ").trim());
+  const rendered = { laneCount: lanes.length, laneTops: lanes.map((l) => l.top), labels, frames: frames() };
+  const scale = parseFloat(getComputedStyle(document.querySelector(".board-world")).getPropertyValue("--s"));
+  const board = document.querySelector(".board");
+  const ev = (type, x, y, target = board) => target.dispatchEvent(new PointerEvent(type,
+    { bubbles: true, button: 0, pointerId: 1, isPrimary: true, clientX: x, clientY: y }));
+  const drag = async (el, dx, dy) => {
+    const box = el.getBoundingClientRect();
+    const x0 = box.left + box.width / 2, y0 = box.top + Math.min(box.height / 2, 20);
+    ev("pointerdown", x0, y0, el);
+    for (let k = 1; k <= 30; k++) { ev("pointermove", x0 + dx * scale * k / 30, y0 + dy * scale * k / 30); await new Promise((r) => setTimeout(r, 20)); }
+    ev("pointerup", x0 + dx * scale, y0 + dy * scale);
+    await new Promise((r) => setTimeout(r, 1500));
+  };
+  // 1. the empty frame is inert
+  const emptyEl = document.querySelector(".board-frame-empty");
+  const emptyBefore = frames();
+  if (emptyEl) await drag(emptyEl, 300, 300);
+  const emptyAfter = frames();
+  const emptyWrites = writes.splice(0);
+  // 2. drag desktop frame A far down, through the mobile lane's space
+  const aEl = [...document.querySelectorAll(".board-frame")].find((el) => el.querySelector(".board-caption")?.textContent === "A");
+  await drag(aEl, 200, 2500);
+  const afterDrag = frames();
+  const dragWrites = writes.splice(0);
+  out.textContent = JSON.stringify({ rendered, emptyBefore, emptyAfter, emptyWrites, afterDrag, dragWrites });
+} catch (e) { out.textContent = JSON.stringify({ error: String(e) }); }
+</script></body></html>
