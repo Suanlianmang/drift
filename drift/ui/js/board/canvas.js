@@ -11,7 +11,9 @@
 // "drift:info-toggle" (pill to canvas) and "drift:info-state" {open} (canvas to pill).
 // On a desktop the board slides to make room: when the sheet shows or hides and the view
 // is still the last fit (atFit), it fits again into the new free width; if the user has
-// moved the view it only pans a selected frame out from under the sheet. Esc steps back: leave focus, close help, close info, deselect, then onExit (else fit).
+// moved the view it only pans a selected frame out from under the sheet. The sheet hides
+// while a frame is focused (the focus fit uses the full width) and returns on leaving focus.
+// Esc steps back: leave focus, close help, close info, deselect, then onExit (else fit).
 
 import { h } from "/ui/js/dom.js";
 import { closeIcon } from "/ui/js/icons.js";
@@ -122,7 +124,7 @@ export function createCanvas(container, {
     const rect = board.getBoundingClientRect();
     if (phone()) return phoneViewport(rect);
     // Reserve the card only while it shows: its left edge, in board coordinates.
-    const shown = inspectorEl && (selId !== null || infoOpen);
+    const shown = inspectorEl && !focusId && (selId !== null || infoOpen);
     const reserved = shown ? rect.right - inspectorEl.getBoundingClientRect().left : 0;
     // The zoom pill floats over the board's bottom edge: the viewport ends ZOOM_CLEAR above its top.
     const pillTop = zoomPill.offsetHeight > 0 ? zoomPill.getBoundingClientRect().top - rect.top : rect.height;
@@ -261,7 +263,7 @@ export function createCanvas(container, {
     }
   }
 
-  const sheetWanted = () => Boolean(inspectorEl) && !phone() && (selId !== null || infoOpen);
+  const sheetWanted = () => Boolean(inspectorEl) && !phone() && !focusId && (selId !== null || infoOpen);
 
   // Call after any change of selection or info: slide the board (see the header) when the sheet
   // went hidden <-> shown, or keep a newly selected frame clear of a sheet that stays up.
@@ -331,6 +333,11 @@ export function createCanvas(container, {
     it.el.classList.remove("focused");
     it.iframe.style.pointerEvents = "";
     win.focus();
+    // The sheet comes back (desktop): fit the frame into the space left of it.
+    if (sheetWanted()) {
+      sheetShown = true;
+      animateTo(fitView(it.rect(), viewport(), fitPad()));
+    }
   }
 
   function attachForward(it) {

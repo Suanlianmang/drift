@@ -321,7 +321,8 @@
 
 /* Desktop: the card exists only for a selection or the Info toggle. */
 @media (min-width: 601px) {
-  .board:not(.has-sel):not(.has-info) .board-inspector {
+  .board:not(.has-sel):not(.has-info) .board-inspector,
+  .board.is-focus .board-inspector {
     display: none;
   }
 }
