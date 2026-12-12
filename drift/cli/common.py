@@ -1,0 +1,103 @@
+"""
+cli/common.py — what every command shares: the result-command decorator
+(paths, schema upgrade, error mapping, render, exit code), the global
+--json flag, and option types.
+
+A command function returns a result dict {"kind", "data", ...}; render.py
+is the only place output is printed.
+"""
+
+import functools
+from pathlib import Path
+from typing import Callable, Literal, get_args
+
+import typer
+
+from drift import paths
+from drift.analysis.variant_ids import parse_variant_id
+from drift.cli import render
+from drift.db import migrate
+
+EntityType = Literal["screen", "component", "flow"]
+ENTITY_TYPES = get_args(EntityType)
+
+_state = {"json": False}
+
+
+def set_json(value: bool) -> None:
+    _state["json"] = value
+
+
+def upgrade_line(up: migrate.UpgradeResult) -> str:
+    return f"Upgraded .drift/design.db v{up.old_version} → v{up.new_version} (backup: {up.backup.name})."
+
+
+def error(text: str, **extra) -> dict:
+    """An error result; "Error: " is prefixed unless the text already says it."""
+    if not text.startswith(("Error:", "Warning:")):
+        text = f"Error: {text}"
+    return {"kind": "error", "text": text, "data": {"error": text, **extra}}
+
+
+def message(text: str, data) -> dict:
+    return {"kind": "message", "text": text, "data": data}
+
+
+def lines(lines: list[str], data) -> dict:
+    return {"kind": "lines", "lines": lines, "data": data}
+
+
+def _run(fn: Callable[..., dict], *args, **kwargs) -> None:
+    paths.configure(Path.cwd())
+    upgraded = None
+    try:
+        upgraded = migrate.upgrade(paths.DB_PATH) if paths.DB_PATH.exists() else None
+        result = fn(*args, **kwargs)
+    except migrate.SchemaError as exc:
+        result, upgraded = error(str(exc)), None
+    except FileNotFoundError as exc:
+        result = error(f"{exc} — run 'drift init' first.")
+    except (ValueError, AssertionError) as exc:
+        result = error(str(exc))
+
+    if upgraded is not None:
+        result["upgrade_line"] = upgrade_line(upgraded)
+        if isinstance(result.get("data"), dict):
+            result["data"]["schema_upgrade"] = {
+                "from": upgraded.old_version, "to": upgraded.new_version, "backup": str(upgraded.backup),
+            }
+
+    render.render(result, json_mode=_state["json"])
+    if result.get("kind") == "error":
+        raise typer.Exit(1)
+
+
+def command(app: typer.Typer, name: str | None = None, **kwargs):
+    """Register `fn` (which returns a result dict) as a command of `app` that renders its result."""
+    def decorate(fn: Callable[..., dict]):
+        @functools.wraps(fn)
+        def wrapper(*args, **kw):
+            _run(fn, *args, **kw)
+        app.command(name, **kwargs)(wrapper)
+        return fn
+    return decorate
+
+
+def group(name: str | None, help: str) -> typer.Typer:
+    return typer.Typer(name=name, help=help, no_args_is_help=True, add_completion=False,
+                       pretty_exceptions_show_locals=False)
+
+
+root = group(None, "drift design exploration tracker CLI")
+
+
+def _variant_id(text: str) -> int:
+    try:
+        return parse_variant_id(text)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
+def variant_id_option(required: bool = False, help: str | None = None, name: str = "--variant-id"):
+    return typer.Option(... if required else None, name, parser=_variant_id, help=help, show_default=False)
+

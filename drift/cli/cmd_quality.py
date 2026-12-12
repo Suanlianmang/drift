@@ -5,26 +5,20 @@ Scan orchestration lives here (not in analysis/) because it does file I/O
 and DB writes; analysis/scan.py stays a pure str -> ScanResult function.
 """
 
-import argparse
 import hashlib
 from typing import Iterable
+
+import typer
 
 from drift import paths
 from drift.analysis import lint as lint_analysis
 from drift.analysis.css import parse_custom_properties
 from drift.analysis.scan import scan_html, shingle, structural_signature
+from drift.cli.common import command, message, root
 from drift.db import elements as elements_db
 from drift.db import entities as entities_db
 from drift.db import prefs as prefs_db
 from drift.db import quality as quality_db
-
-
-def build_quality_parsers(sub) -> None:
-    p_scan = sub.add_parser("scan", help="Scan .drift/design/ for data-drift identities and includes")
-    p_scan.add_argument("--force", action="store_true", help="Rescan every file, ignoring the mtime/size cache")
-
-    p_lint = sub.add_parser("lint", help="Run lint checks across .drift/design/")
-    p_lint.add_argument("--file", default=None, help="Lint one file instead of every file")
 
 
 def _file_hash(text: str) -> str:
@@ -127,10 +121,11 @@ def _rebuild_scanned_component_usage(include_file: str, screen_id: int, screen_f
     conn.close()
 
 
-def _cmd_scan(args: argparse.Namespace) -> dict:
-    summary = run_scan(force=getattr(args, "force", False))
+@command(root, "scan", help="Scan .drift/design/ for data-drift identities and includes")
+def scan(force: bool = typer.Option(False, "--force", help="Rescan every file, ignoring the mtime/size cache")) -> dict:
+    summary = run_scan(force=force)
     text = f"Scanned {summary['scanned']} file(s), skipped {summary['skipped']} (cached), {summary['elements_seen']} element identities touched."
-    return {"kind": "message", "text": text, "data": summary}
+    return message(text, summary)
 
 
 _PREF_SOURCE_BY_SCOPE = {"element": "element-pref", "role": "role-pref", "global": "global-pref"}
@@ -233,8 +228,8 @@ def lint_summary_line(summary: dict) -> str:
     return f"lint: {summary['total']} issue(s) in {summary['file']} — {breakdown} → run `drift lint --file {summary['file']}`"
 
 
-def _cmd_lint(args: argparse.Namespace) -> dict:
-    file_arg = getattr(args, "file", None)
+@command(root, "lint", help="Run lint checks across .drift/design/")
+def lint(file_arg: str | None = typer.Option(None, "--file", help="Lint one file instead of every file")) -> dict:
     skipped: list[str] = []
 
     if file_arg:
@@ -272,12 +267,3 @@ def _cmd_lint(args: argparse.Namespace) -> dict:
         "skipped": skipped,
     }
     return {"kind": "lines", "lines": lines, "data": data}
-
-
-def dispatch_quality(args: argparse.Namespace) -> dict:
-    if args.group == "scan":
-        return _cmd_scan(args)
-    if args.group == "lint":
-        return _cmd_lint(args)
-    text = f"Error: Unknown group: {args.group!r}"
-    return {"kind": "error", "text": text, "data": {"error": text}}

@@ -220,8 +220,7 @@ drift elements unapprove --param P --scope element|role|global [--key role/varia
 drift elements fork --from role/variant --variant V --reason "..."
 drift elements usage --key role/variant
 drift elements resolve --file f.html [--line N] [--var x] [--unresolved]
-# --var takes the bare name ("radius"); for the dashed form use --var=--radius
-# (argparse treats a bare "--radius" after --var as another flag, not its value)
+# --var takes the bare name ("radius") or the dashed form ("--radius")
 drift elements delete --id N
 
 # Scan and lint

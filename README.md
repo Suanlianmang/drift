@@ -69,7 +69,7 @@ drift/
   capture/         browser.py — every headless-browser job (screenshots, lint matching), through Playwright
   server/          app.py (router/socket glue), api.py (pure handle(method,path,query,body)),
                    static.py, inline.py, sse.py
-  cli/             __init__.py (main(argv, out)), cmd_*.py per command group, render.py
+  cli/             Typer app: common.py (command wrapper), cmd_*.py per command group, render.py (Rich)
                    (owns all terminal output)
   ui/              index.html, css/, js/ — native ES modules, hash router, no build step
 ```

@@ -3,7 +3,6 @@ cli/cmd_top.py — top-level commands: init, context, tree, log, serve,
 add-variant, screenshot, update.
 """
 
-import argparse
 import os
 import shutil as _shutil
 import signal
@@ -15,8 +14,11 @@ from typing import Callable
 
 import difflib
 
-from drift import clock, ids, paths
-from drift.cli.cmd_entities import variant_id_arg
+import typer
+
+from drift import ids, paths
+from drift.cli.cmd_entities import Outcome
+from drift.cli.common import ENTITY_TYPES, EntityType, command, root, variant_id_option
 from drift.capture.browser import screenshot as browser_screenshot
 from drift.db import init_db
 from drift.db import deltas as deltas_db
@@ -27,73 +29,12 @@ from drift.db import screen_types as screen_types_db
 from drift.db import variants as variants_db
 from drift.server import liveness
 
-_ENTITY_TYPES = ("screen", "component", "flow")
+_ENTITY_TYPES = ENTITY_TYPES
+_TYPE = typer.Option(..., "--type")
 SERVER_HOST = "127.0.0.1"
 STOP_POLL_TRIES = 30
 STOP_POLL_SECONDS = 0.1
 _UPDATE_BASE_URL = "https://raw.githubusercontent.com/Suanlianmang/drift/main"
-
-
-def build_top_parsers(sub) -> None:
-    sub.add_parser("init", help="Init DB, copy system.md, seed from design/")
-    sub.add_parser("update", help="Update the drift CLI to the latest version")
-
-    p_serve = sub.add_parser("serve", help="Start the drift server")
-    p_serve.add_argument("--port", type=int, default=7842)
-    serve_action = p_serve.add_mutually_exclusive_group()
-    serve_action.add_argument("--stop", action="store_true")
-    serve_action.add_argument("--restart", action="store_true")
-    serve_action.add_argument("--status", action="store_true",
-                              help="Print this project's drift server URL, or that it is not running")
-    p_serve.add_argument("--create-db", action="store_true", help="Create the DB schema and .drift/ dirs first if they don't exist yet")
-
-    p_av = sub.add_parser("add-variant", help="Add a variant to any item type")
-    p_av.add_argument("--type", required=True, choices=_ENTITY_TYPES)
-    p_av.add_argument("--id", type=int, required=True)
-    p_av.add_argument("--file", default=None, help="Source file (path or filename already in .drift/design/)")
-    p_av.add_argument("--from-variant-id", type=variant_id_arg, default=None, dest="from_variant_id",
-                       help="Copy an existing variant's file instead of --file")
-    p_av.add_argument("--label")
-    p_av.add_argument("--ui-description", dest="ui_description")
-    p_av.add_argument("--notes")
-    p_av.add_argument("--rationale", default=None)
-    p_av.add_argument("--screen-type", default=None, dest="screen_type",
-                      help="Screen type name (screen variants; needed when the project has more than one)")
-
-    p_sc = sub.add_parser("screenshot", help="Screenshot the selected file, or a specific variant")
-    p_sc.add_argument("--type", choices=_ENTITY_TYPES, default=None,
-                       help="With --id: capture that item's selected variant")
-    p_sc.add_argument("--id", type=int, default=None)
-    p_sc.add_argument("--variant-id", type=variant_id_arg, default=None, dest="variant_id",
-                       help="Capture this exact variant")
-    p_sc.add_argument("--width", type=int, default=None,
-                      help="Default: the screen variant's screen type width, else 1280")
-    p_sc.add_argument("--height", type=int, default=None,
-                      help="Default: the screen type height, else 800. With --element: the viewport height only")
-    p_sc.add_argument("--js", default=None, help="Run this JS in the page before capture")
-    p_sc.add_argument("--class", dest="classes", action="append", default=[], metavar="SELECTOR:CLASS",
-                      help="Add CLASS to the first SELECTOR match before capture (repeatable)")
-    p_sc.add_argument("--element", default=None, metavar="SELECTOR",
-                       help="Capture just this element's box")
-    p_sc.add_argument("--route", default=None, metavar="ROUTE",
-                       help='Capture a dashboard route instead of a design file, e.g. "elements", '
-                            '"#/element?key=button/primary". Server must be running.')
-
-    p_ctx = sub.add_parser("context", help="Show context: per-entity with --type/--id, project-wide otherwise")
-    p_ctx.add_argument("--type", choices=_ENTITY_TYPES, default=None)
-    p_ctx.add_argument("--id", type=int, default=None)
-    p_ctx.add_argument("--new-screen", dest="new_screen", default=None,
-                        help="Rank existing components as reuse candidates for this description")
-
-    p_tree = sub.add_parser("tree", help="Show project tree")
-    p_tree.add_argument("--full", action="store_true")
-
-    p_log = sub.add_parser("log", help="Log a one-line iteration note")
-    p_log.add_argument("--type", required=True, choices=_ENTITY_TYPES)
-    p_log.add_argument("--id", type=int, required=True)
-    p_log.add_argument("--variant-id", type=variant_id_arg, default=None, dest="variant_id")
-    p_log.add_argument("--outcome", choices=["accepted", "rejected", "revised"], default=None)
-    p_log.add_argument("message")
 
 
 def _get_item(entity_type: str, entity_id: int) -> dict | None:
@@ -128,7 +69,8 @@ def _safe_lint_summary(file_name: str) -> tuple[dict | None, str]:
     return summary, lint_summary_line(summary)
 
 
-def _cmd_init(_args: argparse.Namespace) -> dict:
+@command(root, "init", help="Init DB, copy system.md, seed from design/")
+def init() -> dict:
     init_db()
     lines = ["Initialized: DB schema created, screenshots dir ready."]
 
@@ -181,13 +123,19 @@ def _seed_from_design(html_files: list[str]) -> int:
     return len(groups)
 
 
-def _cmd_context(args: argparse.Namespace) -> dict:
-    if args.type is None or args.id is None:
-        return _cmd_context_global(args)
+@command(root, "context", help="Show context: per-entity with --type/--id, project-wide otherwise")
+def context(
+    type: EntityType | None = typer.Option(None, "--type"),
+    id: int | None = typer.Option(None, "--id"),
+    new_screen: str | None = typer.Option(None, "--new-screen",
+                                          help="Rank existing components as reuse candidates for this description"),
+) -> dict:
+    if type is None or id is None:
+        return _context_global(new_screen)
 
-    item = _get_item(args.type, args.id)
+    item = _get_item(type, id)
     if item is None:
-        return _not_found(args.type, args.id)
+        return _not_found(type, id)
 
     rules_text = None
     if paths.SYSTEM_MD_PATH.exists():
@@ -197,12 +145,12 @@ def _cmd_context(args: argparse.Namespace) -> dict:
             text = content[content.index(start_marker) + len(start_marker):content.index(end_marker)].strip()
             rules_text = text or None
 
-    deltas = deltas_db.list_deltas(args.type, args.id)
-    result = {"item": item, "entity_type": args.type, "rules_text": rules_text, "deltas": deltas}
+    deltas = deltas_db.list_deltas(type, id)
+    result = {"item": item, "entity_type": type, "rules_text": rules_text, "deltas": deltas}
     return {"kind": "context", **result, "data": {"item": item, "deltas": deltas}}
 
 
-def _cmd_context_global(args: argparse.Namespace) -> dict:
+def _context_global(new_screen: str | None) -> dict:
     """Project-wide reuse briefing: preferred defaults, existing
     elements/components, recent outcomes — in that order, so Claude sees
     what exists before proposing anything new."""
@@ -234,12 +182,12 @@ def _cmd_context_global(args: argparse.Namespace) -> dict:
     if not components:
         lines.append("  (none)")
 
-    if args.new_screen:
-        lines += ["", f"REUSE CANDIDATES for \"{args.new_screen}\":"]
+    if new_screen:
+        lines += ["", f"REUSE CANDIDATES for \"{new_screen}\":"]
         scored = []
         for c in components:
             haystack = f"{c['name']} {c.get('description') or ''}"
-            score = difflib.SequenceMatcher(None, args.new_screen.lower(), haystack.lower()).ratio()
+            score = difflib.SequenceMatcher(None, new_screen.lower(), haystack.lower()).ratio()
             scored.append((score, c))
         scored.sort(key=lambda t: t[0], reverse=True)
         for score, c in scored[:5]:
@@ -262,33 +210,41 @@ def _cmd_context_global(args: argparse.Namespace) -> dict:
     return {"kind": "lines", "lines": lines, "data": data}
 
 
-def _cmd_tree(args: argparse.Namespace) -> dict:
+@command(root, "tree", help="Show project tree")
+def tree(full: bool = typer.Option(False, "--full")) -> dict:
     screens = entities_db.list_entities("screen")
     components = entities_db.list_entities("component")
     flows = entities_db.list_entities("flow")
     data = {"screens": screens, "components": components, "flows": flows}
-    return {"kind": "tree", "full": getattr(args, "full", False), **data, "data": data}
+    return {"kind": "tree", "full": full, **data, "data": data}
 
 
-def _cmd_log(args: argparse.Namespace) -> dict:
-    item = _get_item(args.type, args.id)
+@command(root, "log", help="Log a one-line iteration note")
+def log(
+    message: str,
+    type: EntityType = _TYPE,
+    id: int = typer.Option(..., "--id"),
+    variant_id: int | None = variant_id_option(),
+    outcome: Outcome | None = typer.Option(None, "--outcome"),
+) -> dict:
+    item = _get_item(type, id)
     if item is None:
-        return _not_found(args.type, args.id)
+        return _not_found(type, id)
 
     variant = None
-    if args.variant_id is not None:
-        variant = next((v for v in item["variants"] if v["id"] == args.variant_id), None)
+    if variant_id is not None:
+        variant = next((v for v in item["variants"] if v["id"] == variant_id), None)
         if variant is None:
-            text = f"Error: variant #{args.variant_id} not found on {args.type} #{args.id}."
+            text = f"Error: variant #{variant_id} not found on {type} #{id}."
             return {"kind": "error", "text": text, "data": {"error": text}}
 
     delta = deltas_db.add_delta(
-        entity_type=args.type, entity_id=args.id, type="other", reason=args.message,
-        variant_id=args.variant_id, outcome_type=args.outcome,
+        entity_type=type, entity_id=id, type="other", reason=message,
+        variant_id=variant_id, outcome_type=outcome,
     )
-    outcome_suffix = f"  outcome: {args.outcome}" if args.outcome else ""
-    variant_suffix = f" variant #{args.variant_id}" if args.variant_id is not None else ""
-    text = f"Logged on {args.type} #{args.id}{variant_suffix} (delta #{delta['id']}): {args.message}{outcome_suffix}"
+    outcome_suffix = f"  outcome: {outcome}" if outcome else ""
+    variant_suffix = f" variant #{variant_id}" if variant_id is not None else ""
+    text = f"Logged on {type} #{id}{variant_suffix} (delta #{delta['id']}): {message}{outcome_suffix}"
 
     lint_target_file = variant["file"] if variant is not None else item.get("selected_file")
     lines = [text]
@@ -327,12 +283,21 @@ def _plain_error(text: str, data: dict) -> dict:
     return {"kind": "error", "text": text, "data": data}
 
 
-def _cmd_serve(args: argparse.Namespace) -> dict:
+@command(root, "serve", help="Start the drift server")
+def serve(
+    port: int = typer.Option(7842, "--port"),
+    stop: bool = typer.Option(False, "--stop"),
+    restart: bool = typer.Option(False, "--restart"),
+    status: bool = typer.Option(False, "--status", help="Print this project's drift server URL, or that it is not running"),
+    create_db: bool = typer.Option(False, "--create-db", help="Create the DB schema and .drift/ dirs first if they don't exist yet"),
+) -> dict:
+    if stop + restart + status > 1:
+        return _plain_error("Error: --stop, --restart and --status are mutually exclusive.", {})
     live = liveness.live_server()
     stopped = live is None
     starting = live is not None and (live.pid is None or live.port is None)
 
-    if getattr(args, "status", False):
+    if status:
         if stopped:
             return _plain_error("drift server not running.", {"state": "stopped", "port": None, "pid": None})
         if starting:
@@ -340,8 +305,6 @@ def _cmd_serve(args: argparse.Namespace) -> dict:
         return _message(f"drift server running at http://{SERVER_HOST}:{live.port} (PID {live.pid}).",
                         {"state": "running", "port": live.port, "pid": live.pid})
 
-    stop = getattr(args, "stop", False)
-    restart = getattr(args, "restart", False)
     if stop and stopped:
         return _message("drift server not running.", {"stopped": False, "pid": None})
     if (stop or restart) and starting:
@@ -359,11 +322,10 @@ def _cmd_serve(args: argparse.Namespace) -> dict:
         text = f"drift server already running at http://{SERVER_HOST}:{live.port} (PID {live.pid}). Use --stop to stop it."
         return _message(text, {"already_running": True, "port": live.port, "pid": live.pid})
 
-    if getattr(args, "create_db", False) and not paths.DB_PATH.exists():
+    if create_db and not paths.DB_PATH.exists():
         init_db()
 
     server_module = "drift.server.app"
-    port = getattr(args, "port", 7842)
     os.environ["DRIFT_PORT"] = str(port)  # plain assignment: setdefault would silently ignore --port
                                             # if DRIFT_PORT happened to already be exported in the shell
     subprocess.run([sys.executable, "-c", f"import os; from drift import paths as p; from pathlib import Path; "
@@ -386,10 +348,9 @@ def _copy_source_file(src_path: str) -> str:
     return destination.name
 
 
-def _variant_screen_type(args: argparse.Namespace, source_variant: dict | None) -> int | None:
+def _variant_screen_type(entity_type: str, screen_type: str | None, source_variant: dict | None) -> int | None:
     """The screen type id for the new variant (None for components and flows). ValueError when unresolvable."""
-    screen_type = getattr(args, "screen_type", None)
-    if args.type != "screen":
+    if entity_type != "screen":
         if screen_type is not None:
             raise ValueError("--screen-type is for screen variants only.")
         return None
@@ -398,15 +359,27 @@ def _variant_screen_type(args: argparse.Namespace, source_variant: dict | None) 
     return screen_types_db.resolve(screen_type)
 
 
-def _cmd_add_variant(args: argparse.Namespace) -> dict:
+@command(root, "add-variant", help="Add a variant to any item type")
+def add_variant(
+    type: EntityType = _TYPE,
+    id: int = typer.Option(..., "--id"),
+    file: str | None = typer.Option(None, "--file", help="Source file (path or filename already in .drift/design/)"),
+    from_variant_id: int | None = variant_id_option(name="--from-variant-id", help="Copy an existing variant's file instead of --file"),
+    label: str | None = typer.Option(None, "--label"),
+    ui_description: str | None = typer.Option(None, "--ui-description"),
+    notes: str | None = typer.Option(None, "--notes"),
+    rationale: str | None = typer.Option(None, "--rationale"),
+    screen_type: str | None = typer.Option(None, "--screen-type",
+                                           help="Screen type name (screen variants; needed when the project has more than one)"),
+) -> dict:
     source_variant = None
-    if args.from_variant_id is not None:
-        source_variant = variants_db.get_variant(args.from_variant_id)
+    if from_variant_id is not None:
+        source_variant = variants_db.get_variant(from_variant_id)
         if source_variant is None:
-            text = f"Error: variant #{args.from_variant_id} not found."
+            text = f"Error: variant #{from_variant_id} not found."
             return {"kind": "error", "text": text, "data": {"error": text}}
     try:
-        screen_type_id = _variant_screen_type(args, source_variant)
+        screen_type_id = _variant_screen_type(type, screen_type, source_variant)
     except ValueError as exc:
         return {"kind": "error", "text": f"Error: {exc}", "data": {"error": f"Error: {exc}"}}
 
@@ -420,43 +393,44 @@ def _cmd_add_variant(args: argparse.Namespace) -> dict:
         _shutil.copy2(source_path, paths.DESIGN_DIR / new_name)
 
         variant = variants_db.create_variant(
-            args.type, args.id, new_name,
-            label=getattr(args, "label", None),
-            ui_description=getattr(args, "ui_description", None) or source_variant.get("ui_description"),
-            notes=getattr(args, "notes", None),
-            rationale=getattr(args, "rationale", None) or source_variant.get("rationale"),
+            type, id, new_name,
+            label=label,
+            ui_description=ui_description or source_variant.get("ui_description"),
+            notes=notes,
+            rationale=rationale or source_variant.get("rationale"),
             screen_type_id=screen_type_id,
         )
-        text = f"Created {args.type} variant #{variant['id']}: {variant['file']} (copied from #{args.from_variant_id})"
+        text = f"Created {type} variant #{variant['id']}: {variant['file']} (copied from #{from_variant_id})"
 
         from drift.cli.cmd_quality import run_scan
         run_scan()
 
         return {"kind": "message", "text": text, "data": variant}
 
-    if not args.file:
+    file_arg = file
+    if not file_arg:
         text = "Error: provide --file or --from-variant-id."
         return {"kind": "error", "text": text, "data": {"error": text}}
 
-    src = Path(args.file)
+    src = Path(file_arg)
     lines = []
     if src.is_absolute() or src.parent != Path("."):
         try:
-            file = _copy_source_file(args.file)
+            stored = _copy_source_file(file_arg)
         except ValueError as exc:
             return {"kind": "error", "text": f"Error: {exc}", "data": {"error": str(exc)}}
-        lines.append(f"Copied {file} into .drift/design/")
+        lines.append(f"Copied {stored} into .drift/design/")
     else:
-        file = args.file
-        if not (paths.DESIGN_DIR / file).exists():
+        stored = file_arg
+        if not (paths.DESIGN_DIR / stored).exists():
             lines.append("Warning: file not found in .drift/design/ — the server will 404. Copy the file there first.")
 
     variant = variants_db.create_variant(
-        args.type, args.id, file, label=getattr(args, "label", None),
-        ui_description=getattr(args, "ui_description", None), notes=getattr(args, "notes", None),
-        rationale=getattr(args, "rationale", None), screen_type_id=screen_type_id,
+        type, id, stored, label=label,
+        ui_description=ui_description, notes=notes,
+        rationale=rationale, screen_type_id=screen_type_id,
     )
-    lines.append(f"Created {args.type} variant #{variant['id']}: {variant['file']}")
+    lines.append(f"Created {type} variant #{variant['id']}: {variant['file']}")
 
     from drift.cli.cmd_quality import run_scan
     run_scan()
@@ -539,21 +513,8 @@ def _design_url(selected_file: str, port: int | None) -> str:
     return f"http://localhost:{port}/design/{selected_file}"
 
 
-def _cmd_screenshot_route(args: argparse.Namespace, route: str) -> dict:
+def _screenshot_route(route: str, width: int | None, height: int | None, conflicts: bool) -> dict:
     """Capture a dashboard route (e.g. "elements") instead of a design file."""
-    conflicts = []
-    if args.type is not None:
-        conflicts.append("--type")
-    if args.id is not None:
-        conflicts.append("--id")
-    if args.variant_id is not None:
-        conflicts.append("--variant-id")
-    if getattr(args, "element", None):
-        conflicts.append("--element")
-    if getattr(args, "js", None):
-        conflicts.append("--js")
-    if getattr(args, "classes", []):
-        conflicts.append("--class")
     if conflicts:
         text = "Error: --route can't be combined with --type/--id/--variant-id/--element/--js/--class."
         return {"kind": "error", "text": text, "data": {"error": text}}
@@ -577,7 +538,7 @@ def _cmd_screenshot_route(args: argparse.Namespace, route: str) -> dict:
     out = paths.SCREENSHOTS_DIR / f"route-{slug}.png"
     out.unlink(missing_ok=True)  # a stale file from a previous failed run can't fake success
 
-    error = browser_screenshot(url, out, args.width or _DEFAULT_WIDTH, args.height or _DEFAULT_HEIGHT)
+    error = browser_screenshot(url, out, width or _DEFAULT_WIDTH, height or _DEFAULT_HEIGHT)
     if error or not out.exists():
         text = error or "Error: screenshot not created."
         return {"kind": "error", "text": text, "data": {"error": text}}
@@ -590,33 +551,49 @@ def _cmd_screenshot_route(args: argparse.Namespace, route: str) -> dict:
 _DEFAULT_WIDTH, _DEFAULT_HEIGHT = 1280, 800
 
 
-def _capture_size(args: argparse.Namespace, variant: dict | None) -> tuple[int, int]:
+def _capture_size(width_arg: int | None, height_arg: int | None, variant: dict | None) -> tuple[int, int]:
     """--width/--height when given, else the screen variant's screen type size, else 1280x800."""
     width, height = _DEFAULT_WIDTH, _DEFAULT_HEIGHT
     if variant is not None and variant.get("screen_type_id") is not None:
         screen_type = screen_types_db.get_by_id(variant["screen_type_id"])
         assert screen_type is not None, f"variant {variant['id']} has a missing screen type"
         width, height = screen_type["width"], screen_type["height"]
-    return (args.width if args.width is not None else width,
-            args.height if args.height is not None else height)
+    return (width_arg if width_arg is not None else width,
+            height_arg if height_arg is not None else height)
 
 
-def _cmd_screenshot(args: argparse.Namespace) -> dict:
-    route = getattr(args, "route", None)
+@command(root, "screenshot", help="Screenshot the selected file, or a specific variant")
+def screenshot(
+    type: EntityType | None = typer.Option(None, "--type",
+                                    help="With --id: capture that item's selected variant"),
+    id: int | None = typer.Option(None, "--id"),
+    variant_id: int | None = variant_id_option(help="Capture this exact variant"),
+    width: int | None = typer.Option(None, "--width", help="Default: the screen variant's screen type width, else 1280"),
+    height: int | None = typer.Option(None, "--height",
+                                      help="Default: the screen type height, else 800. With --element: the viewport height only"),
+    js: str | None = typer.Option(None, "--js", help="Run this JS in the page before capture"),
+    classes: list[str] = typer.Option([], "--class", metavar="SELECTOR:CLASS",
+                                      help="Add CLASS to the first SELECTOR match before capture (repeatable)"),
+    element: str | None = typer.Option(None, "--element", metavar="SELECTOR", help="Capture just this element's box"),
+    route: str | None = typer.Option(None, "--route", metavar="ROUTE",
+                                     help='Capture a dashboard route instead of a design file, e.g. "elements", '
+                                          '"#/element?key=button/primary". Server must be running.'),
+) -> dict:
     if route is not None:
-        return _cmd_screenshot_route(args, route)
+        conflicts = type is not None or id is not None or variant_id is not None or bool(element or js or classes)
+        return _screenshot_route(route, width, height, conflicts)
 
     variant = None
-    entity_type = args.type
-    entity_id = args.id
+    entity_type = type
+    entity_id = id
 
-    if args.variant_id is not None:
-        if args.type is not None or args.id is not None:
+    if variant_id is not None:
+        if type is not None or id is not None:
             text = "Error: --variant-id takes no --type/--id; variant ids are plain."
             return {"kind": "error", "text": text, "data": {"error": text}}
-        variant = variants_db.get_variant(args.variant_id)
+        variant = variants_db.get_variant(variant_id)
         if variant is None:
-            text = f"Error: variant #{args.variant_id} not found."
+            text = f"Error: variant #{variant_id} not found."
             return {"kind": "error", "text": text, "data": {"error": text}}
         entity_type, entity_id = variant["entity_type"], variant["entity_id"]
         selected_file = variant["file"]
@@ -633,7 +610,7 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
             return {"kind": "error", "text": text, "data": {"error": text}}
         variant = next((v for v in item["variants"] if v["file"] == selected_file), None)
 
-    width, height = _capture_size(args, variant)
+    width, height = _capture_size(width, height, variant)
 
     design_file = paths.DESIGN_DIR / selected_file
     if not design_file.exists():
@@ -646,8 +623,7 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
     server_info = _running_server_info()
     port = int(server_info["port"]) if server_info else None
     error = browser_screenshot(_design_url(selected_file, port), out, width, height,
-                               selector=getattr(args, "element", None), js=getattr(args, "js", None),
-                               classes=getattr(args, "classes", []))
+                               selector=element, js=js, classes=classes)
     if error:
         return {"kind": "error", "text": error, "data": {"error": error}}
 
@@ -673,7 +649,8 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
                      "width": width, "height": height}}
 
 
-def _cmd_update(_args: argparse.Namespace) -> dict:
+@command(root, "update", help="Update the drift CLI to the latest version")
+def update() -> dict:
     r1 = subprocess.run(f"curl -fsSL {_UPDATE_BASE_URL}/get.sh | bash", shell=True)
     if r1.returncode != 0:
         text = "Error: CLI update failed."
@@ -683,18 +660,3 @@ def _cmd_update(_args: argparse.Namespace) -> dict:
         text = "Error: skill update failed."
         return {"kind": "error", "text": text, "data": {"error": text}}
     return {"kind": "message", "text": "drift updated.", "data": {"updated": True}}
-
-
-_DISPATCH = {
-    "init": _cmd_init, "serve": _cmd_serve,
-    "add-variant": _cmd_add_variant, "screenshot": _cmd_screenshot, "update": _cmd_update,
-    "context": _cmd_context, "tree": _cmd_tree, "log": _cmd_log,
-}
-
-
-def dispatch_top(args: argparse.Namespace) -> dict:
-    handler = _DISPATCH.get(args.group)
-    if handler is None:
-        text = f"Error: Unknown group: {args.group!r}"
-        return {"kind": "error", "text": text, "data": {"error": text}}
-    return handler(args)
