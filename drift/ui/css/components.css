@@ -83,6 +83,59 @@
 }
 .param-row.drift .preferred { color: var(--color-warn); }
 
+/* Elements sheet (views/elements.js): a value row with its approve / remove buttons, the add row,
+   the approve bar, forms, defaults and "Used in" rows. */
+.param-row-edit { grid-template-columns: 72px minmax(0, 1fr) auto; }
+.param-row-edit .preferred { grid-column: 2 / 4; }
+.param-acts { display: flex; gap: 2px; }
+.param-acts .sheet-btn { width: 28px; height: 28px; }
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.param-add,
+.param-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+}
+.param-form { grid-template-columns: 1fr; }
+.param-add input,
+.param-form input,
+.scope-select {
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+.approve-bar label { display: flex; align-items: center; gap: var(--space-2); }
+.pref-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--font-size-sm);
+}
+.pref-row .name { color: var(--color-text-muted); }
+.pref-group + .pref-group { margin-top: var(--space-3); }
+.used-rows {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  margin-bottom: var(--space-3);
+}
 /* Styles section of a live variant's sheet (board/variant-styles.js): one block per element it uses. */
 .style-element + .style-element { margin-top: var(--space-4); }
 .style-key {
@@ -638,7 +691,11 @@ a.sheet-chip:hover {
   background: #fff;
 }
 
-.board-tile:hover .tile-shot,
+/* Hover is a quiet grey ring, selection the blue one, so the tile under the pointer never reads as selected. */
+.board-tile:hover .tile-shot {
+  box-shadow: 0 0 0 calc(2px / var(--s)) #0002, 0 calc(4px / var(--s)) calc(12px / var(--s)) #0002;
+}
+
 .board-tile.selected .tile-shot {
   box-shadow: 0 0 0 calc(2px / var(--s)) #0a64ff;
 }
@@ -987,6 +1044,19 @@ path.conn {
 @keyframes drift-sample {
   from { transform: translateX(-40px); }
   to { transform: translateX(40px); }
+}
+
+/* A mixed element drawn as itself (element-sample.js specimen): a box with its params applied. */
+.sample-specimen {
+  display: inline-block;
+  max-width: 100%;
+  padding: 8px 14px;
+  font: 600 14px system-ui, sans-serif;
+  color: var(--color-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 0 0 1px #0000000f;
 }
 
 .sample-row {

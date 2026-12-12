@@ -345,6 +345,23 @@ def clear_usage_for_file(file: str, db_path=None) -> None:
     conn.close()
 
 
+def usage_hosts_for_file(file: str, db_path=None) -> set[tuple[str, int]]:
+    """The (host_type, host_id) pairs element_usage records for a file."""
+    assert file and file.strip(), "file must not be empty"
+    conn = get_db(db_path)
+    rows = conn.execute("SELECT DISTINCT host_type, host_id FROM element_usage WHERE file = ?", (file,)).fetchall()
+    conn.close()
+    return {(r["host_type"], r["host_id"]) for r in rows}
+
+
+def list_all_usage(db_path=None) -> list[dict]:
+    """Every element_usage row, ordered by element, host type and host id."""
+    conn = get_db(db_path)
+    rows = conn.execute("SELECT * FROM element_usage ORDER BY element_id, host_type, host_id").fetchall()
+    conn.close()
+    return [row_to_dict(r) for r in rows]
+
+
 def list_usage(element_id: int, db_path=None) -> list[dict]:
     """Return every (host_type, host_id, file) referencing an element."""
     assert isinstance(element_id, int) and element_id > 0, f"element_id must be positive int: {element_id!r}"

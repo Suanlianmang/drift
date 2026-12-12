@@ -190,7 +190,8 @@ async def add_delta(request: Request) -> JSONResponse:
 
 
 async def list_elements(_request: Request) -> JSONResponse:
-    return _json_response([_with_review(e) for e in elements_db.list_elements(None)])
+    usage = _usage_by_element(elements_db.list_all_usage(None))
+    return _json_response([{**_with_review(e), "usage": usage.get(e["id"], [])} for e in elements_db.list_elements(None)])
 
 
 async def create_element(request: Request) -> JSONResponse:
@@ -220,7 +221,36 @@ async def fork_element(request: Request) -> JSONResponse:
 
 
 async def element_usage(request: Request) -> JSONResponse:
-    return _json_response(elements_db.list_usage(request.path_params["id"], None))
+    return _json_response(_named_usage(elements_db.list_usage(request.path_params["id"], None)))
+
+
+async def element_history(request: Request) -> JSONResponse:
+    return _json_response(elements_db.param_history(request.path_params["id"], None, None))
+
+
+async def unset_element_param(request: Request) -> JSONResponse:
+    try:
+        removed = elements_db.unset_param(request.path_params["id"], request.path_params["name"], None)
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc), 404)
+    return _json_response(removed) if removed else _error("no such param", 404)
+
+
+async def list_prefs(_request: Request) -> JSONResponse:
+    return _json_response(prefs_db.list_prefs(None))
+
+
+async def delete_pref(request: Request) -> JSONResponse:
+    data = await _body(request)
+    scope = data.get("scope", "")
+    param = data.get("param", "")
+    try:
+        if scope not in prefs_db.VALID_SCOPES:
+            raise ValueError(f"scope must be one of {', '.join(prefs_db.VALID_SCOPES)}")
+        removed = prefs_db.delete_pref(scope, prefs_db.scope_key_for(scope, data.get("key")), param, None)
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    return _json_response(removed) if removed else _error("no such preferred value", 404)
 
 
 async def list_screen_types(_request: Request) -> JSONResponse:
@@ -239,6 +269,10 @@ ROUTES = [
     Route("/api/elements/{id:int}/approve", approve_element, methods=["POST"]),
     Route("/api/elements/{id:int}/fork", fork_element, methods=["POST"]),
     Route("/api/elements/{id:int}/usage", element_usage, methods=["GET"]),
+    Route("/api/elements/{id:int}/history", element_history, methods=["GET"]),
+    Route("/api/elements/{id:int}/params/{name}", unset_element_param, methods=["DELETE"]),
+    Route("/api/elements/prefs", list_prefs, methods=["GET"]),
+    Route("/api/elements/prefs", delete_pref, methods=["DELETE"]),
     Route("/api/variants/{id:int}/select", select_variant, methods=["PUT"]),
     Route("/api/variants/{id:int}", update_variant, methods=["PATCH"]),
     Route("/api/variants/{id:int}", delete_variant, methods=["DELETE"]),
@@ -464,6 +498,28 @@ def _fork_element(element_id: int, data: dict, db_path) -> JSONResponse:
     except (ValueError, AssertionError) as exc:
         return _error(str(exc))
     return _json_response(result, 201)
+
+
+def _host_names(db_path=None) -> dict[tuple[str, int], str]:
+    """(host_type, host_id) -> name, for every screen, component and flow."""
+    return {
+        (t, e["id"]): e["name"]
+        for t in ("screen", "component", "flow")
+        for e in entities_db.list_entities(t, db_path)
+    }
+
+
+def _named_usage(rows: list[dict], names: dict | None = None) -> list[dict]:
+    """Usage rows with the host's name added as host_name (None if the host is gone)."""
+    names = _host_names() if names is None else names
+    return [{**r, "host_name": names.get((r["host_type"], r["host_id"]))} for r in rows]
+
+
+def _usage_by_element(rows: list[dict]) -> dict[int, list[dict]]:
+    out: dict[int, list[dict]] = {}
+    for r in _named_usage(rows):
+        out.setdefault(r["element_id"], []).append(r)
+    return out
 
 
 def _with_review(element: dict, db_path=None) -> dict:

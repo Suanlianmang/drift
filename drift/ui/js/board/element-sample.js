@@ -41,7 +41,36 @@ function body(params, kind) {
     if (e !== undefined) box.style.setProperty("--e", e);
     return [box];
   }
-  return rows(params);
+  return [];
+}
+
+// What a mixed element (colours and sizes together, kind "other") looks like: a specimen box with
+// its params applied by name (bg -> background, fg -> colour, radius, pad, border, shadow, type),
+// labelled with its role. Null when no param name maps to a property: then the raw rows show.
+const SPECIMEN = [
+  ["background", /^(bg|background|surface|fill)$/],
+  ["color", /^(fg|color|colour|text|ink)$/],
+  ["borderRadius", /^(radius|corner|rounded)$/],
+  ["padding", /^(pad|padding|inset)$/],
+  ["border", /^border$/],
+  ["borderColor", /^(border-color|stroke|outline)$/],
+  ["boxShadow", /^(shadow|elevation)$/],
+  ["fontSize", /^(size|font-size)$/],
+  ["fontWeight", /^(weight|font-weight)$/],
+  ["fontFamily", /^(family|font-family)$/],
+];
+
+function specimen(params, role) {
+  const box = h("span", { class: "sample-specimen" }, role ? role[0].toUpperCase() + role.slice(1) : "Aa");
+  let mapped = 0;
+  for (const [prop, re] of SPECIMEN) {
+    const value = Object.entries(params).find(([name]) => re.test(name))?.[1];
+    if (value === undefined) continue;
+    box.style[prop] = value;
+    mapped += 1;
+  }
+  if (params.border === undefined && Object.keys(params).some((n) => /^(border-color|stroke|outline)$/.test(n))) box.style.borderStyle = "solid";
+  return mapped ? box : null;
 }
 
 const rows = (params) => Object.entries(params).slice(0, 4).map(([name, v]) => h("span", { class: "sample-row" }, `${name} ${v}`));
@@ -57,7 +86,9 @@ function nonEmpty(nodes, params) {
 }
 
 export function elementSample(el, kind) {
-  const root = h("div", { class: `element-sample sample-${kind}` }, nonEmpty(body(el.params, kind), el.params));
+  const special = kind === "other" ? specimen(el.params, el.role) : null;
+  const nodes = special ? [special] : nonEmpty(body(el.params, kind), el.params);
+  const root = h("div", { class: `element-sample sample-${special ? "specimen" : kind}` }, nodes);
   for (const [name, value] of Object.entries(el.params)) root.style.setProperty(`--${name}`, value);
   return root;
 }

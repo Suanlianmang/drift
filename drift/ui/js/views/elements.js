@@ -1,23 +1,32 @@
-// views/elements.js — #/elements: every element as a tile, grouped by kind, on one board. A click
-// selects a tile and opens the side sheet right there: the editable params, the preferred values,
-// and where the element is used. #/elements?key=K opens K's sheet; #/element?key=K redirects here.
+// views/elements.js — #/elements: every element as a tile, grouped by kind, on one board.
 //
-// Typing a param repaints the element's sample (tile and sheet) from the typed values, with no
-// network cost; committing (change) sends one PATCH.
+// A click selects a tile and opens the side sheet right there: the element's values (edit, add,
+// remove, approve one or all at a chosen scope, undo an approval), Fork and Delete, where it is
+// used (each host by name, and live previews of the files) and its value history. With nothing
+// selected (I, or the nav), the sheet shows the defaults every element inherits (role and global
+// approvals) and a form for a new element. The pill filters the tiles: all, drifted, proposed,
+// unused. #/elements?key=K opens K's sheet; #/element?key=K redirects here.
+//
+// Typing a value repaints the element's sample (tile and sheet) and its previews from the typed
+// values, with no network cost; committing (change) sends one PATCH. Every write is followed by the
+// server's "elements" event, which refreshes the board.
 
 import { h } from "/ui/js/dom.js";
+import { checkIcon, closeIcon, dotsIcon } from "/ui/js/icons.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
 import { elementSample } from "/ui/js/board/element-sample.js";
 import { factList, sheetSection } from "/ui/js/board/inspector-parts.js";
 import { columnsLayout } from "/ui/js/board/layout.js";
+import { openMenu } from "/ui/js/board/menu.js";
 import { createTile } from "/ui/js/board/tiles.js";
+import { preview } from "/ui/js/board/variant-review.js";
 import { elementKind, KIND_LABEL, KINDS } from "/ui/js/elements-model.js";
 
 const LIST_HELP = [
   ["/", "Find"],
   ["F", "Fit all tiles"],
   ["- =", "Zoom out / in"],
-  ["I", "Show / hide element details"],
+  ["I", "Defaults and new element"],
   ["Esc", "Close help, close sheet, deselect, then fit"],
   ["?", "Show / hide this help"],
   "sep",
@@ -28,8 +37,24 @@ const LIST_HELP = [
 ];
 
 const TILE = { w: 240, h: 120, colGap: 40, rowGap: 70 };
+// Live previews of the files that use the element, at most this many.
+const MAX_PREVIEWS = 6;
+const SHEET_W = 372;
+const HISTORY_ROWS = 12;
 
-const metaOf = (el) => Object.values(el.params).join(" · ") || "no params";
+const FILTERS = [
+  ["all", "All", () => true],
+  ["drifted", "Drifted", (el) => el.state === "drifted"],
+  ["proposed", "Proposed", (el) => el.state === "proposed"],
+  ["unused", "Unused", (el) => !(el.usage || []).length],
+];
+
+const SCOPES = [["element", "This element"], ["role", "Its role"], ["global", "Global"]];
+
+const metaOf = (el) => {
+  const values = Object.values(el.params).join(" · ") || "no params";
+  return (el.usage || []).length ? values : `unused · ${values}`;
+};
 const tileFields = (el) => ({ title: el.key, status: el.state, needsReview: false, meta: metaOf(el) });
 const tileData = (el, kind) => ({ kind, state: el.state });
 
@@ -39,38 +64,98 @@ const hostHash = {
   flow: (id) => `#/flow?id=${id}`,
 };
 
-// "Used in": one row per design file, a link to each screen, component or flow that holds it.
-function usedInSection(usage) {
-  const hostsByFile = new Map();
-  for (const u of usage) hostsByFile.set(u.file, [...(hostsByFile.get(u.file) || []), u]);
-  if (!hostsByFile.size) return sheetSection("Used in", h("div", { class: "card-meta" }, "Not used in any design file yet."));
-  const rows = [...hostsByFile].map(([file, hosts]) => [
-    file,
-    h("span", {}, hosts.map((u) => h("a", { class: "sheet-chip", href: hostHash[u.host_type]?.(u.host_id) ?? "#/elements" }, `${u.host_type} #${u.host_id}`))),
-  ]);
-  return sheetSection(`Used in · ${hostsByFile.size}`, factList(rows));
+// History and defaults are extras: one failing (an older server without the route) leaves them empty
+// instead of blanking the whole board.
+const optional = (promise) => promise.catch(() => []);
+
+const cssString = (value) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\n\r]/g, "");
+
+// "Used in": one row per host (its name, a link to its board) with the files it uses the element in,
+// then live previews of those files.
+function usedInSection(usage, previews) {
+  if (!usage.length) return sheetSection("Used in", h("div", { class: "card-meta" }, "Not used in any design file yet."));
+  const byHost = new Map();
+  for (const u of usage) {
+    const k = `${u.host_type}:${u.host_id}`;
+    byHost.set(k, [...(byHost.get(k) || []), u]);
+  }
+  const rows = [...byHost.values()].map((list) => {
+    const u = list[0];
+    const name = u.host_name || `${u.host_type} #${u.host_id}`;
+    return [
+      h("a", { class: "sheet-chip", href: hostHash[u.host_type]?.(u.host_id) ?? "#/elements" }, name),
+      h("span", { class: "card-meta" }, `${u.host_type} \u00b7 ${list.map((x) => x.file).join(", ")}`),
+    ];
+  });
+  return sheetSection(
+    `Used in \u00b7 ${byHost.size}`,
+    h("div", { class: "used-rows" }, rows.flat()),
+    previews.length ? h("div", { class: "pv-stack" }, previews.map((p) => p.el)) : null,
+  );
+}
+
+function historySection(history) {
+  if (!history.length) return null;
+  const rows = history.slice(0, HISTORY_ROWS).map((r) => h("div", { class: "delta-row" }, [
+    h("span", { class: "delta-time" }, r.created_at.slice(5, 16).replace("T", " ")),
+    h("span", {}, [h("b", {}, r.name), ` ${r.value}`, h("span", { class: "card-meta" }, ` \u00b7 ${r.source}`)]),
+  ]));
+  return sheetSection(`History \u00b7 ${history.length}`, h("div", { class: "delta-list" }, rows));
+}
+
+// Rebuild the sheet without losing the input being typed in (and its caret).
+function keepingFocus(root, rebuild) {
+  const active = root.ownerDocument.activeElement;
+  const id = active?.dataset?.focus;
+  const caret = id ? [active.selectionStart, active.selectionEnd] : null;
+  rebuild();
+  if (!id) return;
+  const input = root.querySelector(`[data-focus="${CSS.escape(id)}"]`);
+  if (!input) return;
+  input.focus();
+  try { input.setSelectionRange(...caret); } catch (_err) { /* not a text input */ }
 }
 
 export async function elementsListView(container, { api, params, keymap, rerender, win = window }) {
   container.classList.add("main-board");
   const emptyNote = h("div", { class: "board-empty-hint" }, [
     h("h2", {}, "No elements yet"),
-    h("p", {}, "Tag markup with data-drift=\"role/variant\" or add one from the terminal."),
+    h("p", {}, "Tag markup with data-drift=\"role/variant\", or press I to add one."),
     h("code", { "data-canvas-ignore": "" }, "drift elements add --role button --variant primary"),
   ]);
   const tiles = new Map(); // item id -> { tile, sig }
   let list = [];
-  // The selected (or last selected) element in full: {key, id, element, usage}; `draft` holds its params as typed.
+  let prefs = [];
+  let filter = "all";
+  let scope = "element"; // where Approve puts values
+  // The selected (or last selected) element in full: {key, id, element, usage, history}; `draft` holds its params as typed.
   let detail = null;
   let draft = {};
   let swatch = null; // the sheet's sample of the draft
+  let previews = []; // live previews of the files that use the selected element
+  let forking = false; // the Fork form is open
+  let shownKey = null; // the element the Fork form belongs to
+  let wanted = null; // the key the user last picked: what a refresh reloads
+  let loads = 0; // loadDetail calls so far: only the newest one lands
 
-  // ---- side sheet ----------------------------------------------------------------
+  const fail = async (what, err) => {
+    win.alert(`${what}: ${err.message}`);
+    await rerender();
+  };
+
+  // ---- side sheet: the selected element ------------------------------------------------
+  // Load an element in full. A refresh and a pick can overlap: a load overtaken by a newer one is dropped.
   async function loadDetail(key) {
     const found = list.find((e) => e.key === key);
     if (!found) return false;
-    const [element, usage] = await Promise.all([api.getElement(found.id), api.elementUsage(found.id)]);
-    detail = { key, id: found.id, element, usage };
+    const mine = ++loads;
+    const [element, usage, history] = await Promise.all([api.getElement(found.id), api.elementUsage(found.id), optional(api.elementHistory(found.id))]);
+    if (mine !== loads) return detail?.key === key;
+    if (key !== shownKey) {
+      forking = false;
+      shownKey = key;
+    }
+    detail = { key, id: found.id, element, usage, history };
     draft = { ...element.params };
     return true;
   }
@@ -79,9 +164,24 @@ export async function elementsListView(container, { api, params, keymap, rerende
   function paintTile() {
     const rec = tiles.get(`element:${detail.key}`);
     if (!rec) return;
-    const view = { ...detail.element, params: draft };
+    const view = { ...detail.element, usage: detail.usage, params: draft };
     rec.tile.update(tileFields(view));
     rec.tile.el.querySelector(".tile-shot").replaceChildren(elementSample(view, elementKind(detail.element)));
+  }
+
+  // Put the draft into a preview's page: the element's selector with the typed values, after elements.css.
+  function paintPreview(p) {
+    const doc = p.iframe.contentDocument;
+    if (!doc || !doc.head || !detail) return;
+    let style = doc.getElementById("drift-element-draft");
+    if (!style) {
+      style = doc.createElement("style");
+      style.id = "drift-element-draft";
+    }
+    doc.head.appendChild(style);
+    const decls = Object.entries(draft).map(([n, v]) => `--${n}: ${v};`).join(" ");
+    style.textContent = `[data-drift="${cssString(detail.key)}"] { ${decls} }`;
+    p.measure();
   }
 
   function livePreview(name, value) {
@@ -90,6 +190,7 @@ export async function elementsListView(container, { api, params, keymap, rerende
     swatch.replaceWith(next);
     swatch = next;
     paintTile();
+    for (const p of previews) paintPreview(p);
   }
 
   async function commit(name, value) {
@@ -97,57 +198,211 @@ export async function elementsListView(container, { api, params, keymap, rerende
       await api.patchElementParams(detail.id, { [name]: value });
     } catch (err) {
       livePreview(name, detail.element.params[name] || "");
-      win.alert(`Failed to save ${name}: ${err.message}`);
-      await rerender();
+      await fail(`Failed to save ${name}`, err);
     }
   }
 
-  async function approve() {
+  const act = (what, fn) => async () => {
     try {
-      await api.approveElement(detail.id, { scope: "element" });
+      await fn();
     } catch (err) {
-      win.alert(`Failed to approve: ${err.message}`);
-      await rerender();
+      await fail(what, err);
     }
+  };
+
+  const scopeKey = () => (scope === "role" ? detail.element.role : detail.key);
+
+  function preferredLine(name, diffRow) {
+    if (!diffRow || diffRow.preferred == null) return h("span", { class: "preferred" }, "no preferred value yet");
+    const drifted = Boolean(diffRow.drifted);
+    const undo = h("button", {
+      type: "button", class: "link-btn",
+      onclick: act("Failed to undo the approval", () => api.deletePref(diffRow.scope, diffRow.scope === "role" ? detail.element.role : detail.key, name)),
+    }, "Undo");
+    return h("span", { class: "preferred" }, [`preferred: ${diffRow.preferred} (${diffRow.scope})${drifted ? " \u00b7 drifted" : ""} \u00b7 `, undo]);
   }
 
   function paramRow(name, diffRow) {
+    const has = Object.prototype.hasOwnProperty.call(detail.element.params, name);
     const drifted = Boolean(diffRow && diffRow.drifted);
-    const preferred = diffRow && diffRow.preferred != null
-      ? `preferred: ${diffRow.preferred} (${diffRow.scope})${drifted ? " · drifted" : ""}`
-      : "no preferred value yet";
-    return h("div", { class: `param-row${drifted ? " drift" : ""}` }, [
+    return h("div", { class: `param-row param-row-edit${drifted ? " drift" : ""}` }, [
       h("span", { class: "name" }, name),
       h("input", {
-        value: draft[name] ?? "", "data-param": name,
+        value: draft[name] ?? "", placeholder: has ? "" : "not set here", "data-param": name, "data-focus": `param:${name}`, spellcheck: false,
         oninput: (e) => livePreview(name, e.target.value),
         onchange: (e) => commit(name, e.target.value),
       }),
-      h("span", { class: "preferred" }, preferred),
+      h("span", { class: "param-acts" }, [
+        has ? h("button", {
+          type: "button", class: "sheet-btn", "data-tip": "Approve this value", "aria-label": `Approve ${name}`,
+          onclick: act(`Failed to approve ${name}`, () => api.approveElement(detail.id, { param: name, scope })),
+        }, checkIcon()) : null,
+        has ? h("button", {
+          type: "button", class: "sheet-btn", "data-tip": "Remove this value", "aria-label": `Remove ${name}`,
+          onclick: act(`Failed to remove ${name}`, () => api.unsetElementParam(detail.id, name)),
+        }, closeIcon()) : null,
+      ]),
+      preferredLine(name, diffRow),
     ]);
   }
 
-  function sheetForElement({ element, usage }) {
+  function addRow() {
+    const name = h("input", { placeholder: "name", "data-focus": "add:name", spellcheck: false });
+    const value = h("input", { placeholder: "value", "data-focus": "add:value", spellcheck: false });
+    const add = act("Failed to add the value", async () => {
+      const n = name.value.trim().replace(/^--/, "");
+      if (!n || !value.value.trim()) return;
+      await api.patchElementParams(detail.id, { [n]: value.value.trim() });
+    });
+    const onkeydown = (e) => { if (e.key === "Enter") add(); };
+    name.addEventListener("keydown", onkeydown);
+    value.addEventListener("keydown", onkeydown);
+    return h("div", { class: "param-add" }, [name, value, h("button", { type: "button", class: "btn", onclick: add }, "Add")]);
+  }
+
+  function scopeSelect() {
+    const role = detail.element.role;
+    return h("select", {
+      class: "scope-select", "aria-label": "Approve for", "data-focus": "scope",
+      onchange: (e) => { scope = e.target.value; },
+    }, SCOPES.map(([value, label]) => h("option", { value, selected: value === scope }, value === "role" ? `${label} (${role})` : label)));
+  }
+
+  function forkForm() {
+    const variant = h("input", { placeholder: "new variant, e.g. danger", "data-focus": "fork:variant", spellcheck: false });
+    const reason = h("input", { placeholder: "why it differs", "data-focus": "fork:reason" });
+    const create = act("Failed to fork", async () => {
+      const v = variant.value.trim();
+      if (!v || !reason.value.trim()) return;
+      const made = await api.forkElement(detail.id, { variant: v, reason: reason.value.trim() });
+      forking = false;
+      await refresh();
+      await pick(made.key);
+    });
+    return sheetSection(
+      `Fork ${detail.key}`,
+      h("div", { class: "card-meta" }, `A new ${detail.element.role}/\u2026 starting from these values.`),
+      h("div", { class: "param-form" }, [variant, reason]),
+      h("div", { class: "card-actions" }, [
+        h("button", { type: "button", class: "btn", onclick: () => { forking = false; refreshSheet(); } }, "Cancel"),
+        h("button", { type: "button", class: "btn primary", onclick: create }, "Create fork"),
+      ]),
+    );
+  }
+
+  function trackPreviews(usage) {
+    const files = [];
+    for (const u of usage) if (!files.some((f) => f.file === u.file)) files.push(u);
+    return files.slice(0, MAX_PREVIEWS).map((u) => preview({
+      file: u.file, label: u.host_name ? `${u.host_name} \u00b7 ${u.file}` : u.file,
+      crop: u.host_type === "component", pageWidth: u.host_type === "component" ? undefined : 1280, maxWidth: SHEET_W,
+      onLoad: paintPreview,
+    }));
+  }
+
+  function sheetForElement({ element, usage, history }) {
     const diff = Object.fromEntries((element.diff || []).map((r) => [r.param, r]));
     const names = [...new Set([...Object.keys(draft), ...Object.keys(diff)])];
     swatch = elementSample({ ...element, params: draft }, elementKind(element));
+    previews = trackPreviews(usage);
+    const remove = act("Failed to delete", async () => {
+      const n = usage.length;
+      const where = n ? ` It is used in ${n} file${n === 1 ? "" : "s"}, which keep their data-drift tag.` : "";
+      if (win.confirm(`Delete element "${element.key}", its values and history?${where}`)) await api.deleteElement(detail.id);
+    });
+    const more = h("button", {
+      type: "button", class: "sheet-btn", "data-tip": "More actions", "aria-label": "More actions",
+      onclick: () => openMenu({ anchor: more, keymap, win, items: [
+        { key: "fork", label: "Fork\u2026", action: () => { forking = true; refreshSheet(); } },
+        "sep",
+        { key: "delete", label: "Delete element", danger: true, action: remove },
+      ] }),
+    }, dotsIcon());
     const section = h("div", { class: "inspector-section" }, [
-      h("div", { class: "section-title" }, "Element"),
+      h("div", { class: "section-title" }, "Values"),
       swatch,
       ...names.map((n) => paramRow(n, diff[n])),
-      h("div", { class: "card-actions" }, h("button", { class: "btn primary", "data-action": "approve", onclick: approve }, "Approve current values")),
+      addRow(),
+      h("div", { class: "card-actions approve-bar" }, [
+        h("label", { class: "card-meta" }, ["Approve for ", scopeSelect()]),
+        names.some((n) => element.params[n] !== undefined)
+          ? h("button", { class: "btn primary", "data-action": "approve", onclick: act("Failed to approve", () => api.approveElement(detail.id, { scope })) }, "Approve all")
+          : null,
+      ]),
     ]);
-    return { title: element.key, chips: [h("span", { class: "sheet-chip" }, element.state)], sections: [section, usedInSection(usage)] };
+    return {
+      title: element.key,
+      subtitle: element.fork_reason ? `forked: ${element.fork_reason}` : null,
+      chips: [h("span", { class: "sheet-chip" }, element.state)],
+      tools: [more],
+      sections: [forking ? forkForm() : null, section, usedInSection(usage, previews), historySection(history)],
+    };
   }
 
-  // selId is an element tile, or null (I / the nav: the last selected element).
-  function inspector(selId) {
-    const key = selId ? selId.slice("element:".length) : detail?.key;
-    if (detail && key === detail.key) return sheetForElement(detail);
-    return { title: "Elements", sections: [sheetSection("Element", h("div", { class: "card-meta" }, "Click an element to edit its params."))] };
+  // ---- side sheet: nothing selected (defaults and a new element) ----------------------------
+  function prefRow(p) {
+    return h("div", { class: "pref-row" }, [
+      h("span", { class: "name" }, p.param),
+      h("span", {}, p.value),
+      h("button", {
+        type: "button", class: "link-btn",
+        onclick: act("Failed to undo the approval", () => api.deletePref(p.scope, p.scope_key, p.param)),
+      }, "Undo"),
+    ]);
   }
+
+  function defaultsSections() {
+    const global = prefs.filter((p) => p.scope === "global");
+    const roles = new Map();
+    for (const p of prefs.filter((x) => x.scope === "role")) roles.set(p.scope_key, [...(roles.get(p.scope_key) || []), p]);
+    const none = h("div", { class: "card-meta" }, "None yet. Approve a value for its role or globally and it shows here.");
+    return [
+      sheetSection(
+        "Global defaults",
+        h("div", { class: "card-meta" }, "Every element starts from these unless its role or itself says otherwise."),
+        ...(global.length ? global.map(prefRow) : [none]),
+      ),
+      sheetSection(
+        "Role defaults",
+        ...(roles.size
+          ? [...roles].map(([role, rows]) => h("div", { class: "pref-group" }, [h("div", { class: "style-key" }, role), ...rows.map(prefRow)]))
+          : [none.cloneNode(true)]),
+      ),
+      newElementSection(),
+    ];
+  }
+
+  function newElementSection() {
+    const role = h("input", { placeholder: "role, e.g. button", "data-focus": "new:role", spellcheck: false });
+    const variant = h("input", { placeholder: "variant, e.g. primary", "data-focus": "new:variant", spellcheck: false });
+    const create = act("Failed to create the element", async () => {
+      if (!role.value.trim() || !variant.value.trim()) return;
+      const made = await api.createElement(role.value.trim(), variant.value.trim());
+      await refresh();
+      await pick(made.key);
+    });
+    const onkeydown = (e) => { if (e.key === "Enter") create(); };
+    role.addEventListener("keydown", onkeydown);
+    variant.addEventListener("keydown", onkeydown);
+    return sheetSection(
+      "New element",
+      h("div", { class: "param-form" }, [role, variant]),
+      h("div", { class: "card-actions" }, [h("span"), h("button", { type: "button", class: "btn primary", onclick: create }, "Create")]),
+    );
+  }
+
+  // selId is an element tile, or null (I / the nav: the defaults, or the last selected element).
+  function inspector(selId) {
+    previews = [];
+    const key = selId ? selId.slice("element:".length) : null;
+    if (detail && key === detail.key) return sheetForElement(detail);
+    return { title: "Elements", sections: defaultsSections() };
+  }
+
+  const refreshSheet = () => keepingFocus(container, () => canvas.refreshInspector());
 
   async function pick(key) {
+    wanted = key;
     try {
       if (!(await loadDetail(key))) return;
     } catch (err) {
@@ -158,15 +413,29 @@ export async function elementsListView(container, { api, params, keymap, rerende
     canvas.showSheet();
   }
 
+  // ---- pill: filters ---------------------------------------------------------------------------
+  const filterBtns = FILTERS.map(([value, label]) => h("button", {
+    type: "button", class: "zoom-btn filter-btn", "aria-pressed": String(value === filter),
+    onclick: () => { filter = value; show(list); },
+  }, label));
+
+  function paintFilters() {
+    FILTERS.forEach(([value, label, test], i) => {
+      const n = list.filter(test).length;
+      filterBtns[i].textContent = value === "all" ? label : `${label} ${n}`;
+      filterBtns[i].setAttribute("aria-pressed", String(value === filter));
+    });
+  }
+
   const canvas = createCanvas(container, {
-    keymap, win, help: LIST_HELP, emptyNote, inspector,
+    keymap, win, help: LIST_HELP, emptyNote, inspector, pillExtras: filterBtns,
     onPick: (id) => pick(id.slice("element:".length)),
   });
 
   // ---- tiles ------------------------------------------------------------------------
   function tileFor(el, kind, rect) {
     const id = `element:${el.key}`;
-    const sig = JSON.stringify([el.params, kind, el.state]);
+    const sig = JSON.stringify([el.params, kind, el.state, (el.usage || []).length]);
     let rec = tiles.get(id);
     if (!rec) {
       const tile = createTile({ id, ...tileFields(el), thumb: elementSample(el, kind), data: tileData(el, kind) });
@@ -183,52 +452,40 @@ export async function elementsListView(container, { api, params, keymap, rerende
   }
 
   function show(elements) {
+    const test = FILTERS.find(([value]) => value === filter)[2];
     const groups = KINDS.map((kind) => ({
       kind,
-      list: elements.map((el) => ({ el, kind: elementKind(el) })).filter((e) => e.kind === kind)
+      list: elements.filter(test).map((el) => ({ el, kind: elementKind(el) })).filter((e) => e.kind === kind)
         .sort((a, b) => (a.el.key < b.el.key ? -1 : a.el.key > b.el.key ? 1 : 0)),
     })).filter((g) => g.list.length);
     const rects = columnsLayout(groups.map((g) => g.list.length), TILE);
     const items = groups.flatMap((g, c) => g.list.map((e, r) => tileFor(e.el, g.kind, rects[c][r])));
     const ids = new Set(items.map((t) => t.id));
     for (const id of [...tiles.keys()]) if (!ids.has(id)) tiles.delete(id);
-    canvas.setItems(items);
+    keepingFocus(container, () => canvas.setItems(items));
     canvas.overlay(groups.map((g, c) => {
       const head = h("div", { class: "kind-head" }, KIND_LABEL[g.kind]);
       head.style.left = `${c * (TILE.w + TILE.colGap)}px`;
       return head;
     }));
-  }
-
-  // setItems rebuilds the sheet; keep the focused param input and its caret.
-  function showKeepingFocus(elements) {
-    const active = container.ownerDocument.activeElement;
-    const name = active?.dataset?.param;
-    const caret = name ? [active.selectionStart, active.selectionEnd] : null;
-    show(elements);
-    if (!name) return;
-    const input = container.querySelector(`.param-row input[data-param="${CSS.escape(name)}"]`);
-    if (!input) return;
-    input.focus();
-    try { input.setSelectionRange(...caret); } catch (_err) { /* not a text input */ }
+    paintFilters();
   }
 
   async function refresh() {
-    list = await api.listElements();
-    if (detail) {
-      const key = detail.key;
-      detail = null;
+    [list, prefs] = await Promise.all([api.listElements(), optional(api.listPrefs())]);
+    if (wanted) {
       try {
-        await loadDetail(key); // false when the element is gone: the sheet falls back to its note
+        // false when the element is gone: the sheet falls back to the defaults
+        if (!(await loadDetail(wanted))) wanted = detail = null;
       } catch (err) {
-        win.alert(`Failed to load ${key}: ${err.message}`);
+        win.alert(`Failed to load ${wanted}: ${err.message}`);
       }
     }
-    showKeepingFocus(list);
+    show(list);
     if (detail) paintTile(); // an unsaved draft gave way to the saved values: the tile follows
   }
 
-  list = await api.listElements();
+  [list, prefs] = await Promise.all([api.listElements(), optional(api.listPrefs())]);
   show(list);
   if (params.key) await pick(params.key);
   return { data: refresh, elements: refresh, dispose: canvas.dispose };
