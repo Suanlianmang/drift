@@ -6,10 +6,11 @@
 // the view after the first fit (d-045).
 // The inspector is a side sheet on a desktop, a bottom sheet on a phone. Desktop: one open/closed
 // state (class has-sheet), toggled by I, the pill's info button, the sheet's close button and Esc;
-// selecting a frame never opens it. Its content follows the selection: the variant, or the entity
-// when nothing is selected. inspector(selId) returns {title, subtitle?, chips, tools, sections};
+// selecting a frame never opens it. Its subject is "board" (I and the pill: the entity's details,
+// whatever is selected) or "selection" (showSheet, from a frame's Details button or a sheet row: the
+// selected variant, which then follows the selection; the entity when nothing is selected). inspector(selId) returns {title, subtitle?, chips, tools, sections};
 // the sheet adds the close button. The pill and the canvas talk over two document events,
-// "drift:info-toggle" (pill to canvas) and "drift:info-state" {open} (canvas to pill).
+// "drift:info-toggle" (pill to canvas) and "drift:info-state" {open, subject} (canvas to pill).
 // The board slides to make room: when the sheet opens or closes and the view is still the last
 // fit (atFit), it fits again into the new free width; if the user moved the view it only pans a
 // selected frame out from under the sheet (also when the selection changes while open). The sheet
@@ -80,6 +81,7 @@ export function createCanvas(container, {
   let pinch = null; // {d, mx, my}: last distance and midpoint of the two touches
   let tap = null; // last touch tap on an item: {id, t, x, y}, for double-tap open
   let sheetOpen = false; // desktop: the side sheet is open
+  let sheetSubject = "selection"; // what the open desktop sheet shows: "board" (the whole board) | "selection" (the selected frame, else the board)
   let sheet = "peek"; // phone inspector state: peek | half | full
   let sheetDrag = null; // {y}: a grip/title press on the sheet
   let gestureScale = 1;
@@ -224,7 +226,7 @@ export function createCanvas(container, {
   function refreshInspector() {
     if (!inspectorEl) return;
     const grip = h("div", { class: "sheet-grip", "data-canvas-ignore": "" }, h("i"));
-    const { title, subtitle = null, chips = [], tools = [], sections } = inspector(selId);
+    const { title, subtitle = null, chips = [], tools = [], sections } = inspector(sheetSubject === "board" && !phone() ? null : selId);
     const head = h("div", { class: "sheet-top" }, [
       h("div", { class: "sheet-heading" }, [h("h1", { class: "sheet-title" }, title), subtitle ? h("div", { class: "sheet-sub" }, subtitle) : null]),
       ...chips.filter(Boolean),
@@ -292,7 +294,7 @@ export function createCanvas(container, {
   function setInfo(open) {
     sheetOpen = open;
     board.classList.toggle("has-sheet", open);
-    doc.dispatchEvent(new win.CustomEvent("drift:info-state", { detail: { open } }));
+    doc.dispatchEvent(new win.CustomEvent("drift:info-state", { detail: { open, subject: open ? sheetSubject : null } }));
   }
 
   function closeInfo() {
@@ -300,13 +302,21 @@ export function createCanvas(container, {
     sheetChanged();
   }
 
+  // Nav Info button and I: the board's own details, even with a frame selected.
   function toggleInfo() {
-    setInfo(!sheetOpen);
+    const closing = sheetOpen && sheetSubject === "board";
+    sheetSubject = "board";
+    setInfo(!closing);
+    refreshInspector();
     sheetChanged();
   }
 
+  // A frame's Details button or a sheet row: the selected frame's details.
   function showSheet() {
-    if (!sheetOpen) toggleInfo();
+    sheetSubject = "selection";
+    setInfo(true);
+    refreshInspector();
+    sheetChanged();
   }
 
   function select(id) {

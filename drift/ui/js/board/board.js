@@ -18,7 +18,7 @@ import { openMenu } from "/ui/js/board/menu.js";
 const HELP = [
   ["F", "Fit all frames"],
   ["1", "Actual size (selected frame, or centre)"],
-  ["I", "Show / hide details"],
+  ["I", "Show / hide board details"],
   ["Esc", "Leave focus, close help, close sheet, deselect, then fit"],
   ["\u232b", "Back to the list"],
   ["Click", "Select a frame"],
@@ -218,7 +218,7 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
     if (!list.length || !ordinals.size) return null;
     const rows = list.map((v) => {
       const lane = (current.lanes || []).find((l) => l.variant_ids.includes(v.id));
-      return h("button", { type: "button", class: "sheet-row", onclick: () => canvas.select(`variant:${v.id}`) }, [
+      return h("button", { type: "button", class: "sheet-row", onclick: () => { canvas.select(`variant:${v.id}`); canvas.showSheet(); } }, [
         h("span", {}, frameLabel(v)),
         v.file === current.selected_file ? h("span", { class: "sheet-chip chosen" }, "Chosen") : null,
         lane ? h("span", { class: "meta" }, lane.name) : null,
