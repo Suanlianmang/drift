@@ -200,14 +200,15 @@ def lint_file(name: str) -> list[lint_analysis.LintIssue] | None:
     var-fallback checks, so a DB error (e.g. sqlite3.OperationalError) can
     still propagate.
     """
+    path = paths.DESIGN_DIR / name
     try:
-        text = (paths.DESIGN_DIR / name).read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
     keys = {e.key for e in scan_html(text).elements}
     keyed_params = params_by_key(keys)
     defined_params = _defined_params(keys, keyed_params)
-    return lint_analysis.run_all(text, name, defined_params, keyed_params)
+    return lint_analysis.run_all(text, name, defined_params, keyed_params, url=path.resolve().as_uri())
 
 
 def lint_summary(name: str) -> dict | None:

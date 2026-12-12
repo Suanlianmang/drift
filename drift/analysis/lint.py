@@ -1,8 +1,9 @@
 """
-analysis/lint.py — pure lint checks over a scanned document + element state.
+analysis/lint.py — lint checks over a design file + element state.
 
-Every check takes plain data (HTML text, ScanResult, param dicts) already
-gathered by the caller and returns LintIssue rows. No file or DB I/O here.
+Every check takes plain data (HTML text, param dicts, the var_scope report)
+and returns LintIssue rows. No DB I/O here; run_all loads the file in the
+browser once (var_scope.analyze) for the var() checks.
 """
 
 import re
@@ -80,7 +81,7 @@ def _suggested_value(fallback: str | None) -> str:
 
 class _Hint(NamedTuple):
     keys: tuple[str, ...]          # governing keys (known), source order
-    untagged: tuple[str, ...]      # element descriptors with a complete-but-empty chain
+    untagged: tuple[str, ...]      # labels of matched elements with no data-drift ancestor
     selector: str                  # first use's selector, or "inline style"
     candidates: tuple[str, ...]    # report.keys, offered only when neither keys nor untagged is known
 
@@ -103,7 +104,7 @@ def _hint(uses: list[VarScope], report: ScopeReport) -> _Hint:
                 if key not in seen_keys:
                     seen_keys.add(key)
                     keys.append(key)
-            elif target.complete and target.element not in seen_untagged:
+            elif target.element not in seen_untagged:
                 seen_untagged.add(target.element)
                 untagged.append(target.element)
 
@@ -143,7 +144,7 @@ def _hint_tail(hint: _Hint, bare_name: str, value_token: str) -> str:
         remaining = len(hint.candidates) - len(capped)
         candidates_str = ", ".join(capped) + (f" (+{remaining})" if remaining > 0 else "")
         return (
-            f"`{hint.selector}` couldn't be mapped to markup (script-built, JS-added class, or unsupported selector). "
+            f"`{hint.selector}` matched nothing on the page (JS-added class, nested rule, or browser unavailable). "
             f"Set it on the data-drift element whose subtree uses it — one of: {candidates_str}: "
             f"{_set_and_approve_commands('<role/variant>', bare_name, value_token)}."
         )
@@ -178,10 +179,8 @@ def _resolved_var_fallback_message(use: VarScope, display_fallback: str, params_
     )
 
 
-def check_var_fallback(text: str, file: str, params_by_key: ParamsByKey | None = None, *, report: ScopeReport | None = None) -> list[LintIssue]:
+def check_var_fallback(file: str, params_by_key: ParamsByKey | None, report: ScopeReport) -> list[LintIssue]:
     """Flag every var(--x, <fallback>) in CSS (style blocks + style attrs)."""
-    if report is None:
-        report = var_scope.analyze(text)
 
     issues = []
     for use in report.uses:
@@ -210,9 +209,7 @@ def _unregistered_lead_in(hint: _Hint, bare_name: str) -> str:
     return f"no drift param defines {bare_name!r}; "
 
 
-def check_unregistered_param(
-    text: str, file: str, defined_params: set[str], *, report: ScopeReport | None = None,
-) -> list[LintIssue]:
+def check_unregistered_param(file: str, defined_params: set[str], report: ScopeReport) -> list[LintIssue]:
     """Flag every var(--x) used in this file whose bare name `x` isn't defined
     by any drift source reachable from the file's data-drift elements (their
     own params, their role's prefs, or global prefs). One issue per distinct
@@ -220,8 +217,6 @@ def check_unregistered_param(
     data-drift key(s) that actually govern it, when that can be worked out.
     """
     assert isinstance(defined_params, set), f"defined_params must be a set: {type(defined_params)!r}"
-    if report is None:
-        report = var_scope.analyze(text)
 
     uses_by_name: dict[str, list[VarScope]] = {}
     order: list[str] = []
@@ -274,26 +269,20 @@ def check_token_only(text: str, file: str, raw_px_pattern: str = r'\b\d+px\b') -
 
 def run_all(
     text: str, file: str, defined_params: set[str] | None = None, params_by_key: ParamsByKey | None = None,
+    url: str | None = None,
 ) -> list[LintIssue]:
     """Run every lint check and return the combined issue list.
 
-    element-declared and param-hardcoded checks were removed here: run_scan
-    auto-registers every scanned data-drift identity (get_or_create_element)
-    and adopts inline overrides (replace_scanned_params) before lint ever
-    runs, so both checks could structurally only ever fire on a file that
-    hasn't been scanned yet — scanning already resolves what they'd flag.
-
-    check_unregistered_param needs DB-resolved param names, so it only runs
-    when the caller supplies defined_params — this function stays pure
-    (no DB access) either way. var_scope.analyze(text) is run once here and
-    shared with both var-fallback and unregistered-param via `report=`,
-    rather than each re-parsing the file's DOM and rule selectors itself.
+    `url` is the same file for the browser to load (var_scope.analyze); without
+    it the var() checks still run, with generic hints. check_unregistered_param
+    needs DB-resolved param names, so it only runs when the caller supplies
+    defined_params.
     """
-    report = var_scope.analyze(text)
+    report = var_scope.analyze(text, url)
     issues: list[LintIssue] = []
-    issues += check_var_fallback(text, file, params_by_key, report=report)
+    issues += check_var_fallback(file, params_by_key, report)
     if defined_params is not None:
-        issues += check_unregistered_param(text, file, defined_params, report=report)
+        issues += check_unregistered_param(file, defined_params, report)
     issues += check_no_raw_hex(text, file)
     issues += check_weights(text, file)
     issues += check_banned_phrase(text, file)
