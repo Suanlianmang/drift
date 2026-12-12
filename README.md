@@ -52,7 +52,7 @@ See [`drift.md`](drift.md) — the `/drift` skill file — for the complete comm
   system.md        # global rules, read by Claude as context
 ```
 
-Tool installed globally at `~/.drift/` — the `drift` wrapper runs `python3 -m drift.cli` against `~/.drift/lib/drift`.
+Tool installed globally at `~/.drift/`: a uv venv (`~/.drift/venv`) holding drift and its dependencies, and a `~/.drift/bin/drift` wrapper. Needs [uv](https://docs.astral.sh/uv/).
 
 ## Codebase layout
 
