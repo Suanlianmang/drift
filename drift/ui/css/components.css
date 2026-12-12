@@ -616,8 +616,8 @@ svg.board-conn {
 
 path.conn {
   fill: none;
-  stroke: #0a64ff;
-  stroke-width: 2px;
+  stroke: var(--color-accent);
+  stroke-width: calc(3px / var(--s, 1));
   stroke-linecap: round;
   stroke-linejoin: round;
 }

@@ -37,7 +37,6 @@ function connectors(rects) {
   rects.slice(1).forEach((b, i) => {
     const path = document.createElementNS(SVG_NS, "path");
     path.setAttribute("class", "conn");
-    path.setAttribute("vector-effect", "non-scaling-stroke");
     path.setAttribute("d", connectorPath(rects[i], b));
     svg.appendChild(path);
   });
