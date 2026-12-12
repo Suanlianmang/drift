@@ -95,6 +95,37 @@
 }
 .style-key:hover { text-decoration: underline; }
 
+/* Review sections of a component variant's sheet (board/variant-review.js). */
+.pv-grid { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.pv-stack { display: grid; gap: var(--space-3); }
+.pv { margin: 0; display: grid; gap: var(--space-1); justify-items: start; }
+.pv-shot {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  outline: 1px solid var(--color-border);
+}
+.pv-shot iframe {
+  display: block;
+  max-width: none; /* the page keeps its own width (inline); the shot crops it */
+  border: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.pv figcaption { display: flex; gap: var(--space-2); font-size: var(--font-size-sm); color: var(--color-text-muted); }
+.pv-note { color: var(--color-warn); }
+
+.diff-row {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--font-size-sm);
+}
+.diff-what { color: var(--color-text-muted); }
+.diff-vals { overflow-wrap: anywhere; }
+.diff-vals s { color: var(--color-text-muted); }
+
 .card-actions {
   display: flex;
   align-items: center;
@@ -998,6 +1029,22 @@ path.conn {
   cursor: grab;
   /* Under every item; the world (transformed) keeps it above the board's background. */
   z-index: -1;
+}
+
+/* Frame background (components board, B): a mat behind each live frame, and the page's own
+   background made transparent (components-board.js), so the component sits on it. */
+.board.frame-bg-light { --frame-bg: #fff; }
+.board.frame-bg-dark { --frame-bg: #1c1c1e; }
+.board.frame-bg-checker { --frame-bg: repeating-conic-gradient(#d9d9de 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
+.board[class*="frame-bg-"]:not(.frame-bg-page) .board-frame.live::before {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  border-radius: 10px;
+  background: var(--frame-bg);
+}
+.board[class*="frame-bg-"]:not(.frame-bg-page) .board-frame.live .board-shot {
+  box-shadow: none;
 }
 
 /* The lane being dragged to a new place (components board). */
