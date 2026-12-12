@@ -2,6 +2,7 @@
 // optional overflow button. Used by the tab boards and (t-041) the elements board.
 
 import { h } from "/ui/js/dom.js";
+import { dotsIcon } from "/ui/js/icons.js";
 
 const THUMB_W = 320;
 const PAGE_W = 1440;
@@ -30,7 +31,7 @@ export function createTile({ id, title, status, needsReview, meta, thumb, onMore
   const cap = h("div", { class: "tile-cap" }, captionNodes({ title, status, needsReview }));
   const metaEl = h("div", { class: "tile-meta" }, meta);
   const more = onMore
-    ? h("button", { type: "button", class: "tile-more", "aria-label": "More actions", "data-tip": "More actions", "data-canvas-ignore": "", onclick: () => onMore(more) }, "…")
+    ? h("button", { type: "button", class: "tile-more", "aria-label": "More actions", "data-tip": "More actions", "data-canvas-ignore": "", onclick: () => onMore(more) }, dotsIcon())
     : null;
   const el = h("div", { class: "board-tile board-item", "data-id": id }, [cap, more, h("div", { class: "tile-shot" }, thumb), metaEl]);
   for (const [key, value] of Object.entries(data)) el.dataset[key] = value;
