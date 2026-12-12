@@ -53,7 +53,7 @@ export function push(rects, movedIdx, to, { gap = GAP } = {}) {
   const s = (axis === "x" ? dx : dy) < 0 ? -1 : 1;
   const out = rects.map((r) => ({ ...r }));
   out[movedIdx] = { x0: to.x, y0: to.y, x1: to.x + (old.x1 - old.x0), y1: to.y + (old.y1 - old.y0) };
-  const mc = (lo(out[movedIdx], axis) + hi(out[movedIdx], axis)) / 2;
+  const mc = (lo(old, axis) + hi(old, axis)) / 2;
   const ahead = [];
   const behind = [];
   rects.forEach((r, i) => {
