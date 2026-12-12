@@ -9,7 +9,9 @@
 // returns {title, chips, tools, sections}; the sheet adds the close button. Info toggles with
 // I or the pill's info button: the pill and the canvas talk over two document events,
 // "drift:info-toggle" (pill to canvas) and "drift:info-state" {open} (canvas to pill).
-// Esc steps back: leave focus, close help, close info, deselect, then onExit (else fit).
+// On a desktop the board slides to make room: when the sheet shows or hides and the view
+// is still the last fit (atFit), it fits again into the new free width; if the user has
+// moved the view it only pans a selected frame out from under the sheet. Esc steps back: leave focus, close help, close info, deselect, then onExit (else fit).
 
 import { h } from "/ui/js/dom.js";
 import { worldDelta } from "/ui/js/board/arrange.js";
@@ -64,6 +66,8 @@ export function createCanvas(container, {
   let swallowClick = false;
   let forwarded = null;
   let fitted = false;
+  let atFit = false; // the view is the last fit: nothing but a fit has moved it since
+  let sheetShown = false; // the desktop sheet was showing at the last sheetChanged()
   let viewMoved = false; // the view changed or the board was touched after the first fit (pan, zoom, keys, focus, press)
   let overlayNodes = [];
   const pointers = new Map(); // touch pointers on the board: id -> {x, y}, for pinch
@@ -199,12 +203,14 @@ export function createCanvas(container, {
 
   function animateTo(target, after) {
     viewMoved = true;
+    atFit = false;
     tween = { from: view, to: target, t0: null, after };
     schedule();
   }
 
   function jumpTo(next) {
     viewMoved = true;
+    atFit = false;
     tween = null;
     view = next;
     schedule();
@@ -254,13 +260,43 @@ export function createCanvas(container, {
     }
   }
 
+  const sheetWanted = () => Boolean(inspectorEl) && !phone() && (selId !== null || infoOpen);
+
+  // Call after any change of selection or info: slide the board (see the header) when the sheet
+  // went hidden <-> shown, or keep a newly selected frame clear of a sheet that stays up.
+  function sheetChanged() {
+    const shown = sheetWanted();
+    const changed = shown !== sheetShown;
+    sheetShown = shown;
+    if (focusId || !items.size) return;
+    if (changed && atFit) fitAnimated();
+    else if (shown) revealSelection();
+  }
+
+  // Pan, keeping the scale, so the selected frame is not under the sheet; its left edge wins when it is too wide.
+  function revealSelection() {
+    const it = items.get(selId);
+    if (!it) return;
+    const r = it.rect();
+    const vp = viewport();
+    const right = view.x + r.x1 * view.s;
+    if (right <= vp.r) return;
+    const dx = Math.max(vp.r - right, vp.l + 16 - (view.x + r.x0 * view.s));
+    animateTo({ x: view.x + dx, y: view.y, s: view.s });
+  }
+
   function setInfo(open) {
     infoOpen = open;
     board.classList.toggle("has-info", open);
     doc.dispatchEvent(new win.CustomEvent("drift:info-state", { detail: { open } }));
   }
 
-  const closeSheet = () => (selId !== null ? select(null) : setInfo(false));
+  function closeInfo() {
+    setInfo(false);
+    sheetChanged();
+  }
+
+  const closeSheet = () => (selId !== null ? select(null) : closeInfo());
 
   function closeIcon() {
     const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -274,7 +310,10 @@ export function createCanvas(container, {
 
   // Info shows the entity card only while nothing is selected; a selection has its own card.
   function toggleInfo() {
-    if (selId === null) setInfo(!infoOpen);
+    if (selId === null) {
+      setInfo(!infoOpen);
+      sheetChanged();
+    }
   }
 
   function select(id) {
@@ -284,6 +323,7 @@ export function createCanvas(container, {
     board.classList.toggle("has-sel", id !== null);
     for (const it of items.values()) it.el.classList.toggle("selected", it.id === id);
     refreshInspector();
+    sheetChanged();
   }
 
   function forwardEscape(e) {
@@ -343,6 +383,7 @@ export function createCanvas(container, {
     }
     it.el.remove();
     items.delete(id);
+    sheetChanged();
   }
 
   function setItems(list) {
@@ -370,6 +411,7 @@ export function createCanvas(container, {
     if (!fitted && items.size) {
       fitted = true;
       view = fitView(allRect(), fitViewport(), fitPad());
+      atFit = true;
       paint();
     }
   }
@@ -527,6 +569,7 @@ export function createCanvas(container, {
     if (!moved && !focusId) {
       setInfo(false);
       select(null);
+      sheetChanged();
     }
   }
 
@@ -569,7 +612,12 @@ export function createCanvas(container, {
 
   function fit() {
     const all = allRect();
-    if (!focusId && all) animateTo(fitView(all, fitViewport(), fitPad()));
+    if (!focusId && all) fitAnimated();
+  }
+
+  function fitAnimated() {
+    animateTo(fitView(allRect(), fitViewport(), fitPad()));
+    atFit = true;
   }
 
   // The first fit ran before the frames knew their heights. The owner calls this
@@ -577,6 +625,7 @@ export function createCanvas(container, {
   function refit() {
     if (viewMoved || !items.size) return;
     view = fitView(allRect(), fitViewport(), fitPad());
+    atFit = true;
     paint();
   }
 
@@ -600,7 +649,7 @@ export function createCanvas(container, {
     Escape: () => {
       if (focusId) leaveFocus();
       else if (!helpCard.hidden) helpCard.hidden = true;
-      else if (infoOpen) setInfo(false);
+      else if (infoOpen) closeInfo();
       else if (selId) select(null);
       else if (onExit) onExit();
       else fit();

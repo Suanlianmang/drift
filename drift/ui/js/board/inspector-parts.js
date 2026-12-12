@@ -31,12 +31,20 @@ export function factList(rows) {
   return h("dl", { class: "inspector-facts" }, rows.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]));
 }
 
+// "2026-12-12 08:39:57" -> "Dec 12", or "Dec 12, 2025" for another year than the current one.
+function shortDate(stamp) {
+  const [year, month, day] = stamp.slice(0, 10).split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  const withYear = year !== new Date().getFullYear();
+  return date.toLocaleDateString("en-US", withYear ? { month: "short", day: "numeric", year: "numeric" } : { month: "short", day: "numeric" });
+}
+
 function deltaRow(delta) {
   const description = delta.reason
     || [delta.target, delta.from_val && delta.to_val ? `${delta.from_val} → ${delta.to_val}` : null].filter(Boolean).join(": ")
     || delta.type;
   return h("div", { class: "delta-row" }, [
-    h("span", { class: "delta-time" }, delta.created_at.slice(0, 10)),
+    h("span", { class: "delta-time" }, shortDate(delta.created_at)),
     h("span", {}, description),
   ]);
 }

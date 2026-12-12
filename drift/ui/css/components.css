@@ -352,7 +352,7 @@
 
 .board-inspector .delta-row {
   display: grid;
-  grid-template-columns: 74px 1fr;
+  grid-template-columns: 92px 1fr;
   align-items: start;
   padding: 0 0 12px;
   border-bottom: 0;
