@@ -15,8 +15,9 @@
 // fit (atFit), it fits again into the new free width; if the user moved the view it only pans a
 // selected frame out from under the sheet (also when the selection changes while open). The sheet
 // Frames are inert pictures unless the owner makes them live (frame.js; then the iframe takes the
-// pointer and selection goes through the caption). A double-click or double-tap focuses a frame: a
-// view-only zoom to the full board width with the sheet hidden; Esc or Done leaves it, closing the
+// pointer and selection goes through the caption). While a pan or a frame drag runs, the board
+// carries class is-dragging and no iframe takes the pointer, so a drag that crosses a live frame
+// keeps going. A double-click or double-tap focuses a frame: a view-only zoom to the full board width with the sheet hidden; Esc or Done leaves it, closing the
 // sheet and deselecting. Enter on the selected frame calls onOpen(id) (the owner opens it in a new
 // tab). Phone: a selection opens the bottom sheet (has-sel). Esc steps back: leave focus, close
 // help, close sheet, deselect, then fit. Backspace calls onExit (back to the list), if given.
@@ -455,6 +456,7 @@ export function createCanvas(container, {
     if (!itemDrag.moved) {
       if (Math.hypot(dx, dy) < DRAG_PX) return;
       board.setPointerCapture(e.pointerId);
+      board.classList.add("is-dragging");
       itemDrag.moved = true;
       dragItems.start(itemDrag.id);
     }
@@ -504,7 +506,10 @@ export function createCanvas(container, {
     const dy = e.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < DRAG_PX) return;
     // Capture only once a real drag starts, so a plain click still targets the tile.
-    if (!drag.moved) board.setPointerCapture(e.pointerId);
+    if (!drag.moved) {
+      board.setPointerCapture(e.pointerId);
+      board.classList.add("is-dragging");
+    }
     drag.moved = true;
     drag.x = e.clientX;
     drag.y = e.clientY;
@@ -524,6 +529,7 @@ export function createCanvas(container, {
   }
 
   function onPointerUp(e) {
+    board.classList.remove("is-dragging");
     if (e.pointerType === "touch") {
       const wasPinch = pinch !== null;
       pointers.delete(e.pointerId);

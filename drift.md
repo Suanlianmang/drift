@@ -281,7 +281,7 @@ drift serve --stop
 Nav order: **Elements → Components → Screens → Flows** — systems before screens.
 
 - **Elements** page: one board; click an element to edit its params in the side sheet, with the resolved preferred defaults and the files that use it alongside.
-- **Components** page: one board, a lane per component with its variants as live frames (hover, press, type inside them); click a caption or a name for the side sheet.
+- **Components** page: one board, a lane per component with its variants as live frames (hover, press, type inside them). Click a caption for the variant's sheet, a lane or its name for the component's. Drag a caption to move that variant (the others are pushed aside; positions are saved); drag a lane to reorder components. Tidy (`T`) lines each lane up in one row, `⇧T` returns to creation order. The variant sheet's Styles section lists the elements that variant uses, with their params editable in place: typing repaints every frame, leaving the field saves. Values written straight into the file are not listed.
 - Design file edits live-reload the page.
 
 ---
