@@ -11,14 +11,14 @@ import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
 import { aboutSection, deltaLog, entityHead, sheetSection } from "/ui/js/board/inspector-parts.js";
-import { flowArrowPath, flowGrid } from "/ui/js/board/layout.js";
+import { flowGrid, flowRoutes } from "/ui/js/board/layout.js";
 import { LANE_GAP } from "/ui/js/board/lanes.js";
 import { openMenu } from "/ui/js/board/menu.js";
 import { closeIcon, dotsIcon, externalIcon } from "/ui/js/icons.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const ROW_GAP = 220; // world px between a step's bottom and the next row's top (room for stubs)
-const LANE_PAD = 90; // band padding around a lane's steps
+// Spacing in world px, all from the column gutter (half the widest type, at least 360), so a flow
+// keeps its proportions whatever its screen types.
 const colGap = (w) => Math.max(360, Math.round(w * 0.5));
 
 const HELP = [
@@ -56,7 +56,12 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   let log = deltas;
   let screens = []; // every screen, for the add-step menu
   let selEdge = null; // the selected arrow's id (the canvas selects frames only)
-  let lanes = []; // [{lane, top, rects: Map stepId -> rect, band}]
+  let lanes = []; // [{lane, top, rects: Map stepId -> rect, band, floor}]
+  let gap = 360; // the column gutter (world px), set by layout()
+  let backSet = new Set(); // "from>to" for arrows that close a loop
+  const bands = []; // lane band elements (with labels)
+  let overlaySvg = null; // the arrows' svg; null until the first layout
+  let hovered = null; // {step} | {edge} | null: what the pointer is on
   const frames = new Map(); // item id "type:step" -> frame
   const frameKey = new Map(); // item id -> "file|na" it was built for
   const stepOf = (itemId) => Number(itemId.split(":")[1]);
@@ -239,6 +244,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       return stepSheet(selId);
     }
     const edge = selEdge && edges().find((e) => e.id === selEdge);
+    markEdges();
     if (edge) return edgeSheet(edge);
     return boardSheet();
   }
@@ -263,15 +269,21 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   });
   const unbind = keymap.bind({ p: () => play() }, "board");
 
-  const bands = []; // lane band elements (with labels)
-  let overlaySvg = null;
   let dragLine = null; // the arrow being drawn: {from: itemId, path}
 
-  function caption(step, n) {
+  // Number, name, "again", and a chip for links in this type's file that no arrow covers (the sheet
+  // lists them). The name gives way first when the frame is small on screen (CSS container query).
+  function caption(step, n, lane) {
+    const loose = (current.strays || []).filter((x) => x.step_id === step.id && x.type_id === lane.type_id).length;
+    const id = `${lane.type_id}:${step.id}`;
     return [
       h("span", { class: "step-num" }, String(n)),
-      h("b", {}, step.name),
+      h("b", { class: "step-name" }, step.name),
       again(step) ? h("span", { class: "step-again" }, "again") : null,
+      loose ? h("button", {
+        type: "button", class: "step-loose", "data-canvas-ignore": "", "data-tip": loose === 1 ? "A link with no arrow" : "Links with no arrow",
+        onclick: (e) => { e.stopPropagation(); canvas.select(id); canvas.showSheet(); },
+      }, `+${loose}`) : null,
     ].filter(Boolean);
   }
 
@@ -289,19 +301,22 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     const key = `${file}|${na}`;
     const old = frames.get(id);
     if (old && frameKey.get(id) === key) {
-      (old.el.querySelector(".cap-name") || old.el.querySelector(".board-caption"))?.replaceChildren(...caption(step, n));
+      (old.el.querySelector(".cap-name") || old.el.querySelector(".board-caption"))?.replaceChildren(...caption(step, n, lane));
       return old;
     }
     const details = () => { canvas.select(id); canvas.showSheet(); };
     const f = createFrame({
-      id, file, caption: caption(step, n), width: lane.width, height: lane.height, fixed: true, empty: !file, na,
+      id, file, caption: caption(step, n, lane), width: lane.width, height: lane.height, fixed: true, empty: !file, na,
       sizeNote: "", tools: { onOpen: () => win.open(`/design/${file}`, "_blank", "noopener"), onDetails: details },
     });
     f.inert = false; // a missing step is still a step: select it, draw arrows from it
     f.note = !file; // but its note shrinks like a stub's when small on screen
     f.el.classList.add("board-step");
     f.el.dataset.item = id;
+    f.el.style.setProperty("--fw", lane.width);
     f.el.appendChild(handle(id));
+    f.el.addEventListener("pointerenter", () => hot({ step: stepOf(id) }));
+    f.el.addEventListener("pointerleave", () => hot(null));
     frames.set(id, f);
     frameKey.set(id, key);
     return f;
@@ -309,89 +324,95 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
 
   function layout() {
     const grid = flowGrid(steps().map((s) => ({ id: s.id })), edges().map((e) => ({ from: e.from_step, to: e.to_step })));
+    backSet = new Set(grid.back.map(([a, b]) => `${a}>${b}`));
     const items = [];
     lanes = [];
-    let top = 0;
     // One column pitch for every lane (the widest type's), so a step sits in the same column in each lane.
     const widest = Math.max(0, ...(current.lanes || []).map((l) => l.width));
-    const pitch = widest + colGap(widest);
-    (current.lanes || []).forEach((lane, li) => {
+    gap = colGap(widest);
+    const pitch = widest + gap;
+    const rowGap = Math.round(gap * 0.8); // room for the next row's caption, a label and stubs
+    const padX = Math.round(gap * 0.4);
+    const padY = Math.round(gap * 0.4);
+    const cols = steps().length ? Math.max(...[...grid.cells.values()].map((c) => c.col)) + 1 : 1;
+    const backs = grid.back.length;
+    let top = 0;
+    (current.lanes || []).forEach((lane) => {
       const rects = new Map();
-      let maxY = 0;
-      let maxX = 0;
+      let maxY = top + lane.height;
       steps().forEach((s, i) => {
         const { col, row } = grid.cells.get(s.id);
         const x0 = col * pitch;
-        const y0 = top + row * (lane.height + ROW_GAP);
+        const y0 = top + row * (lane.height + rowGap);
         const r = { x0, y0, x1: x0 + lane.width, y1: y0 + lane.height };
         rects.set(s.id, r);
         maxY = Math.max(maxY, r.y1);
-        maxX = Math.max(maxX, r.x1);
         const f = frameFor(s, lane, i + 1);
         f.rect = () => r;
         items.push(f);
       });
-      const hasBack = grid.back.length > 0;
-      const bottom = (steps().length ? maxY : top + lane.height) + (hasBack ? 200 : 110);
-      const band = { x0: -LANE_PAD, y0: top - LANE_PAD, x1: Math.max(maxX, lane.width) + LANE_PAD, y1: bottom };
-      lanes.push({ lane, top, rects, band, floor: maxY + 150 });
-      if (!bands[li]) {
-        const label = h("div", { class: "board-lane-label" }, [h("b", { class: "board-lane-name" }), " ", h("span", { class: "board-lane-size" })]);
-        bands[li] = h("div", { class: "board-lane flow-band" }, [label]);
-      }
+      const floor = maxY + gap * 0.3;
+      const bottom = (backs ? floor + (backs - 1) * gap * 0.08 : maxY) + padY;
+      // Every band as wide as the widest lane's columns, so the lanes line up.
+      const band = { x0: -padX, y0: top - padY, x1: (cols - 1) * pitch + widest + padX, y1: bottom };
+      lanes.push({ lane, top, rects, band, floor });
+      top = band.y1 + LANE_GAP + padY;
+    });
+    while (bands.length < lanes.length) {
+      const label = h("div", { class: "board-lane-label" }, [h("b", { class: "board-lane-name" }), h("span", { class: "board-lane-size" })]);
+      bands.push(h("div", { class: "board-lane flow-band" }, [label]));
+    }
+    bands.length = lanes.length;
+    lanes.forEach(({ lane, band }, li) => {
       const el = bands[li];
       el.querySelector(".board-lane-name").textContent = lane.name;
       el.querySelector(".board-lane-size").textContent = `${lane.width} × ${lane.height}`;
       Object.assign(el.style, { left: `${band.x0}px`, top: `${band.y0}px`, width: `${band.x1 - band.x0}px`, height: `${band.y1 - band.y0}px` });
-      top = band.y1 + LANE_GAP + LANE_PAD;
     });
-    bands.length = (current.lanes || []).length;
     for (const id of [...frames.keys()]) if (!items.some((f) => f.id === id)) { frames.delete(id); frameKey.delete(id); }
     canvas.setItems(items);
     drawOverlay();
   }
 
+  function heads() {
+    const marker = (id) => {
+      const m = svgEl("marker", { id, viewBox: "0 0 10 10", refX: "8", refY: "5", markerWidth: "3.2", markerHeight: "3.2", orient: "auto", markerUnits: "strokeWidth" });
+      m.appendChild(svgEl("path", { d: "M 0 0.5 L 9 5 L 0 9.5 Z" }));
+      return m;
+    };
+    const defs = svgEl("defs");
+    defs.append(marker("flow-head-wired"), marker("flow-head-unwired"));
+    return defs;
+  }
+
   function drawOverlay() {
     const svg = svgEl("svg", { class: "board-conn flow-conn", "data-canvas-ignore": "" });
+    svg.appendChild(heads());
     const labels = [];
     for (const { lane, rects, floor } of lanes) {
       const t = String(lane.type_id);
+      const list = edges().map((e) => ({ id: e.id, from: e.from_step, to: e.to_step, back: backSet.has(`${e.from_step}>${e.to_step}`) }));
+      const routes = flowRoutes(rects, list, { gap, floor });
       for (const e of edges()) {
-        const a = rects.get(e.from_step);
-        const b = rects.get(e.to_step);
-        if (!a || !b) continue;
-        const { d, mid } = flowArrowPath(a, b, { floor });
-        const wired = e.wired[t];
-        const cls = wired === true ? "is-wired" : "is-unwired";
-        const g = svgEl("g", { class: `flow-edge ${cls}`, "data-edge": e.id });
-        g.append(svgEl("path", { class: "conn-hit", d }), svgEl("path", { class: `conn ${cls}`, d }));
+        const route = routes.get(e.id);
+        if (!route) continue;
+        const { d, mid } = route;
+        const cls = e.wired[t] === true ? "is-wired" : "is-unwired";
+        const g = svgEl("g", { class: `flow-edge ${cls}`, "data-edge": e.id, "data-from": e.from_step, "data-to": e.to_step });
+        g.append(svgEl("path", { class: "conn-hit", d }), svgEl("path", { class: `conn ${cls}`, d, "marker-end": `url(#flow-head-${cls.slice(3)})` }));
         g.addEventListener("click", (ev) => { ev.stopPropagation(); selectEdge(e.id); });
+        g.addEventListener("pointerenter", () => hot({ edge: e.id }));
+        g.addEventListener("pointerleave", () => hot(null));
         svg.appendChild(g);
         if (e.label) {
           labels.push(h("button", {
-            type: "button", class: `flow-edge-label ${cls}`, "data-canvas-ignore": "", "data-edge": e.id,
+            type: "button", class: `flow-edge-label ${cls}`, "data-canvas-ignore": "", "data-edge": e.id, "data-from": e.from_step, "data-to": e.to_step,
             style: { left: `${mid.x}px`, top: `${mid.y}px` },
             onclick: (ev) => { ev.stopPropagation(); selectEdge(e.id); },
+            onpointerenter: () => hot({ edge: e.id }),
+            onpointerleave: () => hot(null),
           }, e.label));
         }
-      }
-      // Stubs: links in this lane's files that no arrow covers, listed under their step.
-      const byStep = new Map();
-      for (const x of current.strays || []) {
-        if (x.type_id !== lane.type_id) continue;
-        if (!byStep.has(x.step_id)) byStep.set(x.step_id, []);
-        byStep.get(x.step_id).push(x);
-      }
-      for (const [stepId, list] of byStep) {
-        const r = rects.get(stepId);
-        if (!r) continue;
-        const x = (r.x0 + r.x1) / 2;
-        svg.appendChild(svgEl("path", { class: "conn-off", d: `M ${x} ${r.y1 + 18} L ${x} ${r.y1 + 70}` }));
-        labels.push(h("button", {
-          type: "button", class: "flow-off-label", "data-canvas-ignore": "",
-          style: { left: `${x}px`, top: `${r.y1 + 70}px` },
-          onclick: (ev) => { ev.stopPropagation(); canvas.select(`${lane.type_id}:${stepId}`); canvas.showSheet(); },
-        }, list.map((s) => h("span", {}, `→ ${s.name || `screen #${s.screen_id}`} · ${s.in_flow ? "no arrow" : "off flow"}`))));
       }
     }
     overlaySvg = svg;
@@ -399,9 +420,26 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     markEdges();
   }
 
+  // Emphasis: a hovered step or arrow, else the selection, lights its arrows and fades the rest.
+  function hot(what) {
+    hovered = what;
+    markEdges();
+  }
+
   function markEdges() {
     if (!overlaySvg) return;
-    for (const el of canvas.world.querySelectorAll("[data-edge]")) el.classList.toggle("is-sel", Number(el.dataset.edge) === selEdge);
+    const sel = canvas.selectedId();
+    const focus = hovered || (selEdge ? { edge: selEdge } : sel ? { step: stepOf(sel) } : null);
+    const nodes = canvas.world.querySelectorAll("[data-edge]");
+    canvas.board.classList.toggle("flow-has-focus", !!focus);
+    for (const el of nodes) {
+      const id = Number(el.dataset.edge);
+      el.classList.toggle("is-sel", !!el.dataset.edge && id === selEdge);
+      const lit = !focus ? false
+        : focus.edge ? id === focus.edge
+        : Number(el.dataset.from) === focus.step || Number(el.dataset.to) === focus.step;
+      el.classList.toggle("is-hot", lit);
+    }
   }
 
   // ---- drawing an arrow -------------------------------------------------------------
@@ -412,7 +450,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     const lane = lanes.find((l) => l.lane.type_id === typeOf(fromId));
     const a = lane?.rects.get(stepOf(fromId));
     if (!a) return;
-    const path = svgEl("path", { class: "conn is-drawing" });
+    const path = svgEl("path", { class: "conn is-drawing", "marker-end": "url(#flow-head-wired)" });
     overlaySvg.appendChild(path);
     canvas.board.classList.add("is-dragging");
     dragLine = { fromId, path, a };
@@ -453,6 +491,17 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
 
   layout();
 
+  // Arrow labels need room: when the gutter is too narrow on screen they hide (a hovered or selected
+  // arrow still shows its label). The canvas writes --s on the world on every zoom.
+  const LABEL_ROOM_PX = 70;
+  const roomForLabels = () => {
+    const s = parseFloat(canvas.world.style.getPropertyValue("--s")) || 1;
+    canvas.board.classList.toggle("flow-labels-off", gap * s < LABEL_ROOM_PX);
+  };
+  const watchZoom = new MutationObserver(roomForLabels);
+  watchZoom.observe(canvas.world, { attributes: true, attributeFilter: ["style"] });
+  roomForLabels();
+
   async function data() {
     const [next, nextLog] = await Promise.all([api.getEntity("flow", entity.id), api.entityDeltas("flow", entity.id)]);
     log = nextLog;
@@ -468,6 +517,6 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
 
   return {
     design, data, elements() {},
-    dispose() { unbind(); canvas.dispose(); },
+    dispose() { watchZoom.disconnect(); unbind(); canvas.dispose(); },
   };
 }

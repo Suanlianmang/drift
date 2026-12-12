@@ -68,6 +68,7 @@ function hookPage() {
   const m = SCREEN_PATH.exec(loc.pathname);
   const here = at?.step ? stepById(at.step)?.screen_id : at?.screen;
   if (m && Number(m[1]) !== here) return follow(Number(m[1]));
+  iframe.contentDocument?.addEventListener("keydown", onKey);
   iframe.contentDocument?.addEventListener("click", (e) => {
     const a = e.target.closest?.("a[href]");
     const path = a ? new URL(a.href, loc.href).pathname : "";
@@ -77,7 +78,10 @@ function hookPage() {
     follow(Number(hit[1]));
   }, true);
 }
-iframe.addEventListener("load", hookPage);
+iframe.addEventListener("load", () => {
+  iframe.classList.remove("is-loading");
+  hookPage();
+});
 
 // ---- drawing --------------------------------------------------------------------------
 function fitFrame() {
@@ -86,6 +90,13 @@ function fitFrame() {
   const s = Math.min(1, (box.width - 32) / l.width, (box.height - 32) / l.height);
   Object.assign(iframe.style, { width: `${l.width}px`, height: `${l.height}px` });
   iframe.style.setProperty("--s", s);
+}
+
+// A new page fades in once it has loaded, so moving along the flow does not flash a blank frame.
+function openPage(src) {
+  if (iframe.getAttribute("src") === src) return;
+  iframe.classList.add("is-loading");
+  iframe.setAttribute("src", src);
 }
 
 function showPage() {
@@ -97,11 +108,9 @@ function showPage() {
       stage.replaceChildren(h("div", { class: "play-missing" }, [h("b", {}, `${step.name}: no ${l.name} variant`), h("span", {}, step.na.includes(l.type_id) ? "N/A for this screen type" : `missing ${l.width} × ${l.height}`)]));
       return;
     }
-    const src = `/design/${file}`;
-    if (iframe.getAttribute("src") !== src) iframe.setAttribute("src", src);
+    openPage(`/design/${file}`);
   } else {
-    const src = `/screen/${at.screen}?type=${encodeURIComponent(l.name)}`;
-    if (iframe.getAttribute("src") !== src) iframe.setAttribute("src", src);
+    openPage(`/screen/${at.screen}?type=${encodeURIComponent(l.name)}`);
   }
   if (iframe.parentNode !== stage) stage.replaceChildren(iframe);
   fitFrame();
@@ -110,25 +119,43 @@ function showPage() {
 function renderBar() {
   const n = at.step ? flow.steps.findIndex((s) => s.id === at.step) : -1;
   const step = at.step ? stepById(at.step) : null;
-  const seen = new Set(trail.filter((p) => p.step).map((p) => p.step));
-  const dots = h("span", { class: "play-dots" }, flow.steps.map((s) => h("i", { class: s.id === at.step ? "now" : seen.has(s.id) ? "done" : "" })));
   const where = step
-    ? h("span", {}, `${n + 1} · ${step.name}`)
-    : h("span", { class: "play-off" }, `off flow · ${flow.screenNames.get(at.screen) || `screen #${at.screen}`}`);
+    ? h("span", { class: "play-where" }, [h("span", { class: "play-dim" }, `Step ${n + 1} of ${flow.steps.length}`), step.name])
+    : h("span", { class: "play-where play-off" }, [h("span", {}, "Off flow"), flow.screenNames.get(at.screen) || `screen #${at.screen}`]);
   const t = String(lane().type_id);
   const unwired = step ? flow.edges.filter((e) => e.from_step === step.id && e.wired[t] !== true) : [];
   const next = unwired.map((e) => h("button", { type: "button", class: "play-next", onclick: () => go({ step: e.to_step }) }, [
-    `${e.label ? `${e.label} → ` : "→ "}${stepById(e.to_step).name} `, h("span", { class: "play-dim" }, "(not wired)"),
+    `${e.label ? `${e.label} → ` : "→ "}${stepById(e.to_step).name}`, h("span", { class: "play-dim" }, "not wired"),
   ]));
   const seg = flow.lanes.length > 1 ? h("span", { class: "play-seg" }, flow.lanes.map((l) => h("button", {
     type: "button", class: l.name === lane().name ? "on" : "", onclick: () => { typeName = l.name; setUrl(); render(); },
   }, l.name))) : null;
   bar.replaceChildren(
-    h("b", {}, flow.name), dots, where, h("span", { class: "play-grow" }), ...next, seg,
-    h("button", { type: "button", class: "play-btn", disabled: !trail.length, onclick: () => go(trail.pop(), { push: false }) }, "↩ Back"),
-    h("button", { type: "button", class: "play-btn", onclick: () => { trail.length = 0; go({ step: firstStep().id }, { push: false }); } }, "⟲ Restart"),
+    h("b", {}, flow.name), where, h("span", { class: "play-grow" }), ...next, seg,
+    h("button", { type: "button", class: "play-btn", disabled: !trail.length, "data-tip": "Back", "data-key": "←", onclick: back }, "Back"),
+    h("button", { type: "button", class: "play-btn", "data-tip": "Restart", "data-key": "R", onclick: restart }, "Restart"),
   );
 }
+
+function back() {
+  if (trail.length) go(trail.pop(), { push: false });
+}
+
+function restart() {
+  trail.length = 0;
+  go({ step: firstStep().id }, { push: false });
+}
+
+// ← Back, R Restart: on the bar, and inside the page (a click there takes the focus), unless typing.
+function onKey(e) {
+  if (!flow || !at || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  if (e.key === "ArrowLeft") back();
+  else if (e.key === "r" || e.key === "R") restart();
+  else return;
+  e.preventDefault();
+}
+window.addEventListener("keydown", onKey);
 
 function render() {
   document.title = `drift — play ${flow.name}`;
