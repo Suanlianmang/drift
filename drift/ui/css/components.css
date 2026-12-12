@@ -83,6 +83,18 @@
 }
 .param-row.drift .preferred { color: var(--color-warn); }
 
+/* Styles section of a live variant's sheet (board/variant-styles.js): one block per element it uses. */
+.style-element + .style-element { margin-top: var(--space-4); }
+.style-key {
+  display: block;
+  padding-bottom: var(--space-1);
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text);
+  text-decoration: none;
+}
+.style-key:hover { text-decoration: underline; }
+
 .card-actions {
   display: flex;
   align-items: center;
@@ -127,6 +139,9 @@
   overflow: hidden;
   touch-action: none;
   cursor: grab;
+  /* A drag across the board never selects text (zoom pill, captions, labels); the sheet keeps it. */
+  -webkit-user-select: none;
+  user-select: none;
   background-color: var(--color-bg);
   background-image: radial-gradient(color-mix(in srgb, var(--color-text) 14%, transparent) 1px, transparent 1px);
   background-size: 24px 24px;
@@ -188,8 +203,23 @@
   pointer-events: auto;
 }
 
+/* While the board pans or drags (canvas.js is-dragging), no page takes the pointer. */
+.board.is-dragging iframe {
+  pointer-events: none;
+}
+
+.board.is-dragging,
+.board.is-dragging * {
+  cursor: grabbing;
+}
+
+/* A live frame's caption is its handle: click selects, drag moves (components board). */
 .board-frame.live .board-caption {
-  cursor: pointer;
+  cursor: grab;
+}
+
+.board-frame.live .board-caption:hover .cap-name {
+  text-decoration: underline;
 }
 
 .board-caption {
@@ -219,6 +249,8 @@
   top: 88px;
   right: 12px;
   bottom: 12px;
+  -webkit-user-select: text;
+  user-select: text;
   display: flex;
   flex-direction: column;
   width: 420px;
@@ -956,7 +988,21 @@ path.conn {
 /* The component board's lane label is a button for the component's sheet; the band itself ignores the pointer. */
 .board-lane-label.lane-pick {
   pointer-events: auto;
-  cursor: pointer;
+  cursor: grab;
+}
+
+/* A component lane is its component's handle: grab the band to move it (components board). Frames
+   sit above the bands so their captions and live pages keep the pointer. */
+.board-lane.lane-grab {
+  pointer-events: auto;
+  cursor: grab;
+  /* Under every item; the world (transformed) keeps it above the board's background. */
+  z-index: -1;
+}
+
+/* The lane being dragged to a new place (components board). */
+.board-lane.lifted {
+  box-shadow: 0 calc(8px / var(--s)) calc(24px / var(--s)) #0003;
 }
 
 .board-lane-label.lane-pick:hover .board-lane-name {

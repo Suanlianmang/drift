@@ -67,7 +67,8 @@ export function createFrame({
   };
 
   if (fixed) return frame;
-  iframe.addEventListener("load", () => {
+  // Measure the loaded page again (its styles changed): the same as on load.
+  frame.measure = () => {
     const d = iframe.contentDocument;
     if (!d) return;
     if (fit && fitFrame(frame, shot, d)) {
@@ -86,7 +87,8 @@ export function createFrame({
     frame.height = Math.max(MIN_H, height);
     iframe.style.height = `${frame.height}px`;
     onMeasured();
-  });
+  };
+  iframe.addEventListener("load", () => frame.measure());
   return frame;
 }
 
