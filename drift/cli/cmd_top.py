@@ -18,7 +18,7 @@ import typer
 
 from drift import ids, paths
 from drift.cli.cmd_entities import Outcome
-from drift.cli.common import ENTITY_TYPES, EntityType, command, root, variant_id_option
+from drift.cli.common import ENTITY_TYPES, EntityType, command, place_design_file, root, variant_id_option
 from drift.capture.browser import screenshot as browser_screenshot
 from drift.db import init_db
 from drift.db import deltas as deltas_db
@@ -334,20 +334,6 @@ def serve(
     return {"kind": "message", "text": "drift server stopped.", "data": {}}
 
 
-def _copy_source_file(src_path: str) -> str:
-    """Copy a file (absolute or relative-with-directory) into DESIGN_DIR. Returns the stored filename."""
-    src = Path(src_path)
-    if not src.exists():
-        raise ValueError(f"file not found: {src}")
-    destination = paths.DESIGN_DIR / src.name
-    if destination.exists() and destination.resolve() != src.resolve():
-        destination = paths.DESIGN_DIR / f"{src.stem}-{ids.suffix()}{src.suffix}"
-    if not destination.exists():
-        paths.DESIGN_DIR.mkdir(parents=True, exist_ok=True)
-        _shutil.copy2(src, destination)
-    return destination.name
-
-
 def _variant_screen_type(entity_type: str, screen_type: str | None, source_variant: dict | None) -> int | None:
     """The screen type id for the new variant (None for components and flows). ValueError when unresolvable."""
     if entity_type != "screen":
@@ -412,18 +398,10 @@ def add_variant(
         text = "Error: provide --file or --from-variant-id."
         return {"kind": "error", "text": text, "data": {"error": text}}
 
-    src = Path(file_arg)
-    lines = []
-    if src.is_absolute() or src.parent != Path("."):
-        try:
-            stored = _copy_source_file(file_arg)
-        except ValueError as exc:
-            return {"kind": "error", "text": f"Error: {exc}", "data": {"error": str(exc)}}
-        lines.append(f"Copied {stored} into .drift/design/")
-    else:
-        stored = file_arg
-        if not (paths.DESIGN_DIR / stored).exists():
-            lines.append("Warning: file not found in .drift/design/ — the server will 404. Copy the file there first.")
+    try:
+        stored, lines = place_design_file(file_arg)
+    except ValueError as exc:
+        return {"kind": "error", "text": f"Error: {exc}", "data": {"error": str(exc)}}
 
     variant = variants_db.create_variant(
         type, id, stored, label=label,

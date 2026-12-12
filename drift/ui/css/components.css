@@ -728,10 +728,94 @@ path.conn {
   white-space: nowrap;
 }
 
-/* Faint edge of the board's single lane; frames move inside it. */
+/* One lane (a screen type's frames) as a faint filled band; frames move inside it (mock B .band). */
 .board-lane {
   position: absolute;
   pointer-events: none;
-  border: 1px dashed var(--color-border);
-  border-radius: 16px;
+  background: var(--color-lane);
+  border-radius: 48px;
+}
+
+/* The lane's name, size and count, outside its left edge at screen size (mock B .lab). */
+.board-lane-label {
+  position: absolute;
+  right: calc(100% + 28px / var(--s));
+  top: 60px;
+  transform: scale(calc(1 / var(--s)));
+  transform-origin: 100% 0;
+  display: grid;
+  gap: 2px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.board-lane-name {
+  font-size: 15px;
+  color: var(--color-text);
+}
+
+/* A screen type without a variant: mock B's .stub.empty, a dashed box that says "missing" and the type
+   size at screen size. No white shot, no shadow. */
+.board-frame-empty .board-shot {
+  background: none;
+  box-shadow: none;
+}
+
+.board-frame-empty .frame-none {
+  border-radius: calc(8px / var(--s));
+}
+
+.frame-none-note {
+  display: grid;
+  gap: 4px;
+  text-align: center;
+  white-space: nowrap;
+  font-size: 15px;
+  color: var(--color-text-muted);
+  transform: scale(calc(1 / var(--s)));
+}
+
+.frame-none-note b {
+  color: #555;
+}
+
+.board-lane-size,
+.board-lane-count {
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+/* Mock B .cap: name, size (gone when zoomed far out) and the Chosen pill. */
+.board-caption .cap-name {
+  margin-right: 8px;
+}
+
+.board-caption .cap-size {
+  color: var(--color-text-muted);
+  font-weight: var(--weight-regular);
+  margin-right: 8px;
+}
+
+.board-world.far .cap-size {
+  display: none;
+}
+
+.board-caption .cap-pill {
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  color: #fff;
+  background: #1a8a4a;
+  padding: 3px 10px;
+  border-radius: 99px;
+}
+
+/* Tidy and Shift+T: frames glide to their row (mock B #board.glide). */
+.board-world.glide .board-frame {
+  transition: left 0.3s ease, top 0.3s ease;
+}
+
+.zoom-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: none;
 }

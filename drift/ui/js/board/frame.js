@@ -3,23 +3,45 @@
 // the page's real height is known.
 
 import { h } from "/ui/js/dom.js";
-import { MIN_H, START_H } from "/ui/js/board/layout.js";
+import { FRAME_W, MIN_H, START_H } from "/ui/js/board/layout.js";
 
-export function createFrame({ id, file, caption, onMeasured }) {
-  const cap = h("div", { class: "board-caption" }, caption);
+// width/height: the frame's width and starting height. Unless `fixed`, the
+// frame then grows to the page's content height. fixed: the frame stays exactly
+// width x height and taller content scrolls inside it (screen types, d-081).
+// empty marks the inert stub of a screen type without a variant (d-076): a
+// dashed box that says "missing" and the type size, with no caption (mock B .stub).
+// sizeNote: a string turns the caption into mock B's .cap (name, size, Chosen pill); "" leaves the size out.
+export function createFrame({
+  id, file, caption, onMeasured, width = FRAME_W, height = START_H, empty = false, fixed = false, sizeNote = null,
+}) {
   if (!file) {
-    const el = h("div", { class: "board-frame board-frame-none board-item" }, [
-      cap,
-      h("div", { class: "board-shot" }, h("div", { class: "frame-none" }, "no variant")),
-    ]);
-    return { id, el, file: null, height: START_H, cap, reload() {} };
+    const note = empty
+      ? h("div", { class: "frame-none" }, h("div", { class: "frame-none-note" }, [h("b", {}, "missing"), h("span", {}, `${width} \u00d7 ${height}`)]))
+      : h("div", { class: "frame-none" }, "no variant");
+    const cls = `board-frame board-frame-none board-item${empty ? " board-frame-empty" : ""}`;
+    const el = h("div", { class: cls }, [caption === null ? null : h("div", { class: "board-caption" }, caption), h("div", { class: "board-shot" }, note)]);
+    return { id, el, file: null, width, height, cap: null, reload() {} };
   }
 
+  const cap = h("div", { class: "board-caption" }, caption);
+  let setCaption = null;
+  if (sizeNote !== null) {
+    const name = h("span", { class: "cap-name" }, caption);
+    const pill = h("span", { class: "cap-pill" }, "Chosen");
+    cap.replaceChildren(...(sizeNote === "" ? [name] : [name, h("span", { class: "cap-size" }, sizeNote)]));
+    // The pill is in the caption only while chosen, so an unchosen caption reads as its name.
+    setCaption = (label, chosen) => {
+      name.textContent = label;
+      if (chosen) cap.appendChild(pill);
+      else pill.remove();
+    };
+  }
   const iframe = h("iframe", { src: `/design/${file}`, tabIndex: -1, title: file });
-  iframe.style.height = `${START_H}px`;
+  iframe.style.width = `${width}px`;
+  iframe.style.height = `${height}px`;
   const el = h("div", { class: "board-frame board-item" }, [cap, h("div", { class: "board-shot" }, [iframe])]);
   const frame = {
-    id, el, iframe, file, height: START_H, cap,
+    id, el, iframe, file, width, height, cap, fixed, setCaption,
     reload() {
       try {
         iframe.contentWindow.history.go(0); // reloads the frame only
@@ -29,6 +51,7 @@ export function createFrame({ id, file, caption, onMeasured }) {
     },
   };
 
+  if (fixed) return frame;
   iframe.addEventListener("load", () => {
     const d = iframe.contentDocument;
     if (!d) return;

@@ -41,11 +41,23 @@ function body(params, kind) {
     if (e !== undefined) box.style.setProperty("--e", e);
     return [box];
   }
-  return Object.entries(params).slice(0, 4).map(([name, v]) => h("span", { class: "sample-row" }, `${name} ${v}`));
+  return rows(params);
+}
+
+const rows = (params) => Object.entries(params).slice(0, 4).map(([name, v]) => h("span", { class: "sample-row" }, `${name} ${v}`));
+
+// A kind picture can come out empty: no params at all (every identity `drift
+// scan` creates), or a colour-role element with no literal colour value (a
+// var(), a keyword). Fall back to the raw rows, then to a note, so a tile is
+// never blank.
+function nonEmpty(nodes, params) {
+  if (nodes.length) return nodes;
+  const fallback = rows(params);
+  return fallback.length ? fallback : [h("span", { class: "sample-row" }, "no params set")];
 }
 
 export function elementSample(el, kind) {
-  const root = h("div", { class: `element-sample sample-${kind}` }, body(el.params, kind));
+  const root = h("div", { class: `element-sample sample-${kind}` }, nonEmpty(body(el.params, kind), el.params));
   for (const [name, value] of Object.entries(el.params)) root.style.setProperty(`--${name}`, value);
   return root;
 }

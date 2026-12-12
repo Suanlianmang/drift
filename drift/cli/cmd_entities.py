@@ -11,7 +11,7 @@ from typing import Literal, get_args
 
 import typer
 
-from drift.cli.common import command, error, group, lines, message, variant_id_option
+from drift.cli.common import command, error, group, lines, message, place_design_file, variant_id_option
 from drift.db import deltas as deltas_db
 from drift.db import entities as entities_db
 from drift.db import screen_types as screen_types_db
@@ -90,12 +90,21 @@ def entity_app(entity_type: str) -> typer.Typer:
                 return error("Warning: fewer than 2 approved/finalised screens exist. Components should be "
                              "extracted only when the same UI is confirmed in 2+ screens. Use --force to register anyway.")
         screen_type_id = screen_types_db.resolve(screen_type) if file and entity_type == "screen" else None
+        stored, file_lines = None, []
+        if file:
+            try:
+                stored, file_lines = place_design_file(file)
+            except ValueError as exc:
+                return error(str(exc))
         item = entities_db.create_entity(entity_type, name, description, usage)
         out = [f"Created {entity_type} #{item['id']}: {item['name']}"]
-        if file:
-            variant = variants_db.create_variant(entity_type, item["id"], file, label="v1", screen_type_id=screen_type_id)
+        if stored:
+            variant = variants_db.create_variant(entity_type, item["id"], stored, label="v1", screen_type_id=screen_type_id)
             item = variants_db.select_variant(variant["id"])
-            out += [f"  Added variant #{variant['id']}: {file}", f"  Selected: {file}"]
+            out += [f"  {line}" for line in file_lines]
+            out += [f"  Added variant #{variant['id']}: {stored}", f"  Selected: {stored}"]
+            from drift.cli.cmd_quality import run_scan
+            run_scan()
         return lines(out, item)
 
     @command(app, "show", help=f"Show full {entity_type} detail")
