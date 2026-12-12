@@ -396,9 +396,19 @@ def _write_server_info(port: int, js_nonce: str) -> None:
     paths.SERVER_INFO_FILE.write_text(json.dumps({"pid": os.getpid(), "port": port, "js_nonce": js_nonce}))
 
 
-def _remove_server_info() -> None:
-    paths.PID_FILE.unlink(missing_ok=True)
+def _remove_server_info(lock_fd: int) -> None:
+    """Remove this server's files, only while server.pid is still the inode we hold the lock on.
+
+    Once our server.pid is unlinked the path may name a newer server's file,
+    so a repeat call must do nothing. server.pid goes last: it is the guard.
+    """
+    try:
+        if os.stat(paths.PID_FILE).st_ino != os.fstat(lock_fd).st_ino:
+            return
+    except FileNotFoundError:
+        return
     paths.SERVER_INFO_FILE.unlink(missing_ok=True)
+    paths.PID_FILE.unlink(missing_ok=True)
 
 
 def serve(host: str, port: int) -> None:
@@ -436,13 +446,13 @@ def serve(host: str, port: int) -> None:
     try:
         httpd = _bind_first_free(host, port)
     except OSError as exc:
-        _remove_server_info()
+        _remove_server_info(lock_fd)
         os.close(lock_fd)
         sys.exit(f"drift server could not bind: {exc}")
     bound = httpd.server_address[1]
     _write_server_info(bound, _JS_NONCE)
-    signal.signal(signal.SIGTERM, lambda _sig, _frame: (_remove_server_info(), sys.exit(0)))
-    signal.signal(signal.SIGINT, lambda _sig, _frame: (_remove_server_info(), sys.exit(0)))
+    signal.signal(signal.SIGTERM, lambda _sig, _frame: (_remove_server_info(lock_fd), sys.exit(0)))
+    signal.signal(signal.SIGINT, lambda _sig, _frame: (_remove_server_info(lock_fd), sys.exit(0)))
 
     stop_event = threading.Event()
     watcher = threading.Thread(
@@ -461,5 +471,5 @@ def serve(host: str, port: int) -> None:
     finally:
         stop_event.set()
         httpd.server_close()
-        _remove_server_info()
+        _remove_server_info(lock_fd)
         os.close(lock_fd)
