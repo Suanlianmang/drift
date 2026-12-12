@@ -7,7 +7,7 @@ import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
 import { deltaLog, entitySection } from "/ui/js/board/inspector-parts.js";
-import { laneBounds, orderByX, placeAfter, push, resolve, tidy } from "/ui/js/board/arrange.js";
+import { dragRekey, dragStart, dragTo, laneBounds, orderByX, placeAfter, resolve, tidy } from "/ui/js/board/arrange.js";
 import { FRAME_W } from "/ui/js/board/layout.js";
 import { openMenu } from "/ui/js/board/menu.js";
 
@@ -35,7 +35,10 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   const variants = new Map(); // item id -> variant
   let rects = [];
   const pos = new Map(); // item id -> {x, y}, lane-relative world px
-  let dragging = null; // {base: Rect[]} while a frame is being dragged
+  // While a frame is dragged (and after release, until pushed frames are home):
+  // { id, ids, state, dx, dy, released, raf }. state is arrange.js's drag state
+  // over the frames in `ids` order; dx/dy the last pointer delta (world px).
+  let drag = null;
   let lane = null;
   const laneEl = h("div", { class: "board-lane" });
 
@@ -66,7 +69,25 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
       const p = pos.get(f.id);
       acc.push(p ? { x0: p.x, y0: p.y, x1: p.x + FRAME_W, y1: p.y + f.height } : placeAfter(acc, f.height));
     }
-    apply(resolve(acc));
+    const next = resolve(acc);
+    const ended = drag ? !rekeyDrag(next) : false;
+    apply(next, Boolean(drag));
+    if (ended) savePositions();
+  }
+
+  // Frames were added, removed or resized mid-drag: carry the drag state over
+  // by variant id. The dragged frame removed ends the drag where it stands
+  // (returns false; the caller saves once the new layout is applied).
+  function rekeyDrag(next) {
+    const ids = order.map((f) => f.id);
+    const i = ids.indexOf(drag.id);
+    if (i < 0) {
+      stopDrag();
+      return false;
+    }
+    drag.state = dragRekey(drag.state, next, ids.map((id) => drag.ids.indexOf(id)), i);
+    drag.ids = ids;
+    return true;
   }
 
   function relayout() {
@@ -88,26 +109,76 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     }
   }
 
+  // Drop any drag state (and its pending glide step) without saving.
+  function stopDrag() {
+    if (drag) win.cancelAnimationFrame(drag.raf);
+    drag = null;
+  }
+
+  // The drag is over: forget it and save the layout once.
+  function endDrag() {
+    stopDrag();
+    lane = laneBounds(rects);
+    drawLane();
+    savePositions();
+  }
+
+  // The pointer is up but frames still glide home, and the board must move on
+  // (a new grab, leaving the view): bring them home at once and save.
+  function finishGlide() {
+    for (let k = 0; k < 10000 && !drag.state.settled; k++) drag.state = dragTo(drag.state, drag.dx, drag.dy);
+    apply(drag.state.rects, true);
+    placeAll();
+    endDrag();
+  }
+
+  function dragStep() {
+    drag.state = dragTo(drag.state, drag.dx, drag.dy);
+    apply(drag.state.rects, true);
+    placeAll();
+  }
+
+  // A frame the drag let go slides home a bit per call (arrange.js bounds it),
+  // so it glides instead of jumping: keep stepping once per animation frame
+  // until all are home or blocked; then, if the pointer is up, save.
+  function settleDrag() {
+    if (!drag.state.settled) {
+      if (!drag.raf) {
+        drag.raf = win.requestAnimationFrame(() => {
+          if (!drag) return;
+          drag.raf = 0;
+          dragStep();
+          settleDrag();
+        });
+      }
+      return;
+    }
+    if (drag.released) endDrag();
+  }
+
   const dragItems = {
-    start() {
-      dragging = { base: rects.map((r) => ({ ...r })) };
+    start(id) {
+      if (drag?.released) finishGlide(); // grabbed again while frames still glide home
+      stopDrag();
+      drag = { id, ids: order.map((f) => f.id), state: dragStart(rects, order.findIndex((f) => f.id === id)), dx: 0, dy: 0, released: false, raf: 0 };
     },
     move(id, dx, dy) {
-      const i = order.findIndex((f) => f.id === id);
-      const b = dragging.base[i];
-      apply(push(dragging.base, i, { x: b.x0 + dx, y: b.y0 + dy }), true);
-      placeAll();
+      if (!drag || drag.released) return; // the dragged frame was removed mid-drag
+      drag.dx = dx;
+      drag.dy = dy;
+      dragStep();
+      settleDrag();
     },
-    async end() {
-      dragging = null;
-      lane = laneBounds(rects);
-      drawLane();
-      await savePositions();
+    end() {
+      if (!drag) return;
+      drag.released = true;
+      settleDrag();
     },
   };
 
   async function tidyNow() {
     if (!order.length) return;
+    stopDrag();
     lane = null;
     apply(tidy(rects, orderByX(rects)));
     placeAll();
@@ -116,6 +187,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
 
   async function creationOrder() {
     if (!order.length) return;
+    stopDrag();
     try {
       await api.clearPositions(entityType, entity.id);
     } catch (err) {
@@ -193,7 +265,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     for (const id of [...pos.keys()]) if (!ids.has(id)) pos.delete(id);
     for (const v of list) {
       const id = `variant:${v.id}`;
-      if (dragging && pos.has(id)) continue; // an SSE refresh mid-drag must not snap back
+      if (drag && pos.has(id)) continue; // an SSE refresh mid-drag must not snap back
       if (v.pos) pos.set(id, { x: v.pos.x, y: v.pos.y });
       else pos.delete(id);
     }
@@ -215,5 +287,10 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     for (const f of frames.values()) if (files.includes(f.file)) f.reload();
   }
 
-  return { design, data, elements() {}, dispose() { unbindKeys(); canvas.dispose(); } };
+  return { design, data, elements() {}, dispose() {
+    if (drag?.released) finishGlide(); // the drop is saved even if the view goes mid-glide
+    stopDrag();
+    unbindKeys();
+    canvas.dispose();
+  } };
 }

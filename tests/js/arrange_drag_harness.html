@@ -1,0 +1,149 @@
+<!doctype html>
+<html><body><pre id="result">pending</pre>
+<script type="module">
+// Pure arrange.js drag API: termination and no-overlap under fuzzed real-size
+// drag sequences (small and huge steps, fractional zoom deltas).
+const out = document.getElementById("result");
+try {
+  const a = await import("/ui/js/board/arrange.js");
+  const R = (x0, y0, h = 900) => ({ x0, y0, x1: x0 + 1440, y1: y0 + h });
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const layouts = [
+    [R(0, 0), R(1550, 0), R(3100, 0), R(4650, 0), R(6200, 0), R(0, 1010), R(1550, 1010, 500), R(3100, 1010)],
+    [R(0, 0), R(1550, 0, 300), R(0, 1010, 700), R(1550, 1010), R(3100, 400, 1200)],
+    [R(0, 0), R(1550, 0)],
+  ];
+  let overlapAt = null;
+  let lagAt = null; // the dragged frame not where the pointer put it: a stalled step
+  let jumpAt = null; // a small pointer step moved another frame more than the drag + 50
+  let smallMoves = 0, forcedMoves = 0;
+  let runs = 0;
+  for (const [li, base] of layouts.entries()) {
+    for (let run = 0; run < 200; run++) {
+      const i = Math.floor(rnd() * base.length);
+      const s = [0.1, 0.25, 0.3, 0.5, 1][run % 5];
+      let st = a.dragStart(base, i);
+      let px = 0, py = 0;
+      for (let k = 0; k < 60; k++) {
+        const big = rnd() < 0.15;
+        px += Math.round((rnd() - 0.5) * (big ? 2000 : 40));
+        py += Math.round((rnd() - 0.5) * (big ? 2000 : 40));
+        const w = a.worldDelta(px, py, s);
+        const prev = st.rects;
+        st = a.dragTo(st, w.dx, w.dy);
+        // continuity: in a small pointer move a frame moves at most what the drag did + 50
+        const step = Math.abs(st.rects[i].x0 - prev[i].x0) + Math.abs(st.rects[i].y0 - prev[i].y0);
+        const j = st.rects.findIndex((r, j) => j !== i && Math.abs(r.x0 - prev[j].x0) + Math.abs(r.y0 - prev[j].y0) > step + 50);
+        if (!big) smallMoves++;
+        if (!big && st.forced) forcedMoves++;
+        if (!big && !jumpAt && j >= 0) jumpAt = { li, run, k, j };
+        if (!overlapAt && a.anyOverlap(st.rects, 0)) overlapAt = { li, run, k };
+        const lag = Math.hypot(st.rects[i].x0 - base[i].x0 - w.dx, st.rects[i].y0 - base[i].y0 - w.dy);
+        if (!lagAt && lag > 1e-6) lagAt = { li, run, k, lag };
+      }
+      runs++;
+    }
+  }
+  // Path kinds a hand really makes, 6 screen px per move at zooms 0.1..1:
+  // straight, out and back, circling, back and forth across a row, random walk.
+  // In every move: settle() never needed, no frame moves more than the drag
+  // + 50, no overlap. paths[kind] = { drags, forced (drags), worst (excess) }.
+  const pathLayouts = [layouts[0], layouts[1], layouts[2],
+    [R(0, 0), R(0, 1010), R(1550, 0), R(1550, 1010), R(-1550, 0), R(0, -1010)]];
+  const line = (pts, from, to) => {
+    const n = Math.max(1, Math.ceil(Math.hypot(to[0] - from[0], to[1] - from[1]) / 6));
+    for (let k = 1; k <= n; k++) pts.push([from[0] + ((to[0] - from[0]) * k) / n, from[1] + ((to[1] - from[1]) * k) / n]);
+    return to;
+  };
+  const kinds = {
+    straight: (s) => { const t = rnd() * 2 * Math.PI, L = (500 + rnd() * 2500) * s, p = []; line(p, [0, 0], [Math.cos(t) * L, Math.sin(t) * L]); return p; },
+    outback: (s) => { const t = rnd() * 2 * Math.PI, L = (500 + rnd() * 2000) * s, p = []; line(p, line(p, [0, 0], [Math.cos(t) * L, Math.sin(t) * L]), [0, 0]); return p; },
+    circle: (s) => {
+      const r = (800 + rnd() * 1500) * s, c = rnd() * 2 * Math.PI, p = [];
+      for (let k = 1; k <= Math.ceil((2 * Math.PI * r) / 6) * 1.5; k++) p.push([-Math.cos(c) * r + Math.cos(c + (k * 6) / r) * r, -Math.sin(c) * r + Math.sin(c + (k * 6) / r) * r]);
+      return p;
+    },
+    backforth: (s) => {
+      const t = rnd() * 2 * Math.PI, L = (800 + rnd() * 2500) * s, p = [];
+      let e = [0, 0];
+      for (let k = 0; k < 4; k++) e = line(p, e, [e[0] + (k % 2 ? -1 : 1) * Math.cos(t) * L, e[1] + (k % 2 ? -1 : 1) * Math.sin(t) * L + (rnd() - 0.5) * 200 * s]);
+      return p;
+    },
+    walk: () => { const p = []; let e = [0, 0], t = rnd() * 2 * Math.PI; for (let k = 0; k < 300; k++) { t += (rnd() - 0.5) * 0.8; e = [e[0] + Math.cos(t) * 6, e[1] + Math.sin(t) * 6]; p.push(e); } return p; },
+  };
+  const paths = {};
+  for (const [kind, gen] of Object.entries(kinds)) {
+    const r = { drags: 0, forced: 0, worst: 0, overlap: 0 };
+    for (const base of pathLayouts) for (const s of [0.1, 0.19, 0.39, 1]) for (let run = 0; run < 6; run++) {
+      const i = Math.floor(rnd() * base.length);
+      let st = a.dragStart(base, i), forced = false;
+      for (const [px, py] of gen(s)) {
+        const prev = st.rects;
+        st = a.dragTo(st, px / s, py / s);
+        forced = forced || st.forced;
+        const step = Math.abs(st.rects[i].x0 - prev[i].x0) + Math.abs(st.rects[i].y0 - prev[i].y0);
+        st.rects.forEach((q, j) => { if (j !== i) r.worst = Math.max(r.worst, Math.abs(q.x0 - prev[j].x0) + Math.abs(q.y0 - prev[j].y0) - step); });
+        if (a.anyOverlap(st.rects, 0)) r.overlap++;
+      }
+      r.drags++;
+      if (forced) r.forced++;
+    }
+    r.worst = Math.round(r.worst);
+    paths[kind] = r;
+  }
+  // Diagonal sweep out of a cluster, 6 screen px per move at zoom 0.19, both
+  // signs: no frame moves more than the drag + 50 in a move, none overlaps,
+  // none is off its start on two axes, none ends behind A in A's lane.
+  const cluster = [R(0, 0), R(0, 1010), R(1550, 0), R(1550, 1010), R(-1550, 0), R(0, -1010)];
+  const sweep = {};
+  const across = (p, q, ax) => (ax === "x" ? p.y0 < q.y1 && q.y0 < p.y1 : p.x0 < q.x1 && q.x0 < p.x1);
+  for (const deg of [15, 25, 35, 45, 55, 65, 75, -15, -25, -35, -45, -55, -65, -75]) {
+    const rad = (deg * Math.PI) / 180;
+    let st = a.dragStart(cluster, 0);
+    let worst = 0, bad = null;
+    for (let t = 6; t <= 400; t += 6) {
+      const w = a.worldDelta(Math.cos(rad) * t, Math.sin(rad) * t, 0.19);
+      const prev = st.rects;
+      st = a.dragTo(st, w.dx, w.dy);
+      const m = st.rects[0];
+      const step = Math.abs(m.x0 - prev[0].x0) + Math.abs(m.y0 - prev[0].y0);
+      if (a.anyOverlap(st.rects, 0)) bad = bad || `overlap at ${t}`;
+      st.rects.forEach((r, j) => {
+        if (j === 0) return;
+        worst = Math.max(worst, Math.abs(r.x0 - prev[j].x0) + Math.abs(r.y0 - prev[j].y0) - step);
+        const dx = r.x0 - cluster[j].x0, dy = r.y0 - cluster[j].y0;
+        if (dx && dy) bad = bad || `frame ${j} off on two axes at ${t}`;
+        if ((dx > 0 && across(r, m, "x") && r.x0 < m.x1) || (dx < 0 && across(r, m, "x") && r.x1 > m.x0)
+          || (dy > 0 && across(r, m, "y") && r.y0 < m.y1) || (dy < 0 && across(r, m, "y") && r.y1 > m.y0)) bad = bad || `frame ${j} behind A at ${t}`;
+      });
+    }
+    sweep[deg] = { worst: Math.round(worst), bad };
+  }
+  // Frames closer than the gap (a drop can leave them so): nothing moves on a
+  // zero drag, sliding past them moves nothing, a 1 px push moves them 1 px.
+  const close = [R(0, 0), R(1500, 0), R(0, 960)];
+  const zero = a.dragTo(a.dragStart(close, 0), 0, 0);
+  const slide = a.dragTo(a.dragTo(a.dragStart([R(0, 0), R(1500, 0)], 0), 0, 300), 0, -300);
+  const one = a.dragTo(a.dragStart(close, 0), 1, 0);
+  const nearOk = {
+    zero: JSON.stringify(zero.rects) === JSON.stringify(close),
+    slide: slide.rects[1].x0 === 1500 && slide.rects[1].y0 === 0,
+    one: Math.abs(one.rects[1].x0 - 1501) < 1e-9 && one.rects[2].y0 === 960,
+  };
+  // exact t-044 case: 3px right + 7px down at zoom 0.3
+  const two = [R(0, 0), R(1550, 0)];
+  const w = a.worldDelta(3, 7, 0.3);
+  const t044 = a.dragTo(a.dragStart(two, 0), w.dx, w.dy).rects;
+  // inputs are never mutated
+  const frozen = JSON.stringify(two);
+  a.dragTo(a.dragStart(two, 0), 2000, 0);
+  // a drop may leave frames closer than the gap: a later resolve keeps them, but still parts overlaps
+  const near = a.resolve([R(4650, 0), R(5306, 901)]);
+  const over = a.resolve([R(0, 0), R(0, 800)]);
+  const resolveKeepsNear = near[1].y0 === 901, resolveParts = over[1].y0 === 1010;
+  out.textContent = JSON.stringify({ resolveKeepsNear, resolveParts, runs, overlapAt, lagAt, paths, t044Overlap: a.anyOverlap(t044, 0), jumpAt, smallMoves, forcedMoves, sweep, nearOk, mutated: JSON.stringify(two) !== frozen });
+} catch (e) {
+  out.textContent = JSON.stringify({ error: String(e && e.stack || e) });
+}
+</script></body></html>
