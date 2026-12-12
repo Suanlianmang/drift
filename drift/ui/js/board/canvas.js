@@ -12,7 +12,7 @@
 // On a desktop the board slides to make room: when the sheet shows or hides and the view
 // is still the last fit (atFit), it fits again into the new free width; if the user has
 // moved the view it only pans a selected frame out from under the sheet. The sheet hides
-// while a frame is focused (the focus fit uses the full width) and returns on leaving focus.
+// while a frame is focused (the focus fit uses the full width); leaving focus also deselects and closes info.
 // Esc steps back: leave focus, close help, close info, deselect, then fit. Backspace calls onExit (back to the list), if given.
 
 import { h } from "/ui/js/dom.js";
@@ -329,15 +329,13 @@ export function createCanvas(container, {
     board.classList.remove("is-focus");
     if (forwarded) forwarded.removeEventListener("keydown", forwardEscape);
     forwarded = null;
+    // Leaving focus also closes the sheet: it stayed hidden while focused and must not pop up now.
+    setInfo(false);
+    select(null);
     if (!it) return;
     it.el.classList.remove("focused");
     it.iframe.style.pointerEvents = "";
     win.focus();
-    // The sheet comes back (desktop): fit the frame into the space left of it.
-    if (sheetWanted()) {
-      sheetShown = true;
-      animateTo(fitView(it.rect(), viewport(), fitPad()));
-    }
   }
 
   function attachForward(it) {
