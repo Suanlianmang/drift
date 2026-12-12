@@ -1,13 +1,15 @@
 """
-server/api.py — pure API layer: handle(method, path, query, body) -> (status, headers, body).
-
-No socket dependency — testable by calling handle() directly. server/app.py
-is the only place that touches an actual socket; it decodes/encodes bytes
-and calls this module.
+server/api.py — JSON API as Starlette routes (`ROUTES`). Handlers call the
+db/ modules directly; server/app.py mounts ROUTES and adds the SSE
+broadcast after successful mutations.
 """
 
 import json
-import re
+
+from starlette.exceptions import HTTPException
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
 
 from drift import paths
 from drift.db import elements as elements_db
@@ -17,8 +19,6 @@ from drift.db import deltas as deltas_db
 from drift.db import prefs as prefs_db
 from drift.db import positions as positions_db
 from drift.db import screen_types as screen_types_db
-
-Response = tuple[int, dict, bytes]
 
 # ---------------------------------------------------------------------------
 # In-memory measurement token store (P4/P6 bbox handoff).
@@ -82,192 +82,199 @@ def _elements_css_stamp(db_path=None) -> str:
     return row["stamp"] or ""
 
 
-def _json_response(data, status: int = 200) -> Response:
-    body = json.dumps(data).encode("utf-8")
-    return status, {"Content-Type": "application/json"}, body
+
+def _json_response(data, status: int = 200) -> JSONResponse:
+    return JSONResponse(data, status)
 
 
-def _error(message: str, status: int = 400) -> Response:
+def _error(message: str, status: int = 400) -> JSONResponse:
     return _json_response({"error": message}, status)
 
 
-def _parse_body(body: bytes) -> dict:
-    if not body:
+async def _body(request: Request) -> dict:
+    """The JSON object body ({} when empty). 400 when it is not a JSON object."""
+    raw = await request.body()
+    if not raw:
         return {}
     try:
-        parsed = json.loads(body)
+        parsed = json.loads(raw)
     except ValueError:
-        raise ValueError("body must be valid JSON") from None
+        raise HTTPException(400, "body must be valid JSON") from None
     if not isinstance(parsed, dict):
-        raise ValueError("body must be a JSON object")
+        raise HTTPException(400, "body must be a JSON object")
     return parsed
 
-
-# ---------------------------------------------------------------------------
-# Route table: (method, compiled_regex, handler)
-# handler(match, query, data, db_path) -> Response
-# ---------------------------------------------------------------------------
-
-_RE_ENTITY_LIST = re.compile(r"^/api/(screens|components|flows)$")
-_RE_ENTITY_ITEM = re.compile(r"^/api/(screens|components|flows)/(\d+)$")
-_RE_SCREEN_PARENT = re.compile(r"^/api/screens/(\d+)/parent$")
-_RE_ENTITY_VARIANTS = re.compile(r"^/api/(screens|components|flows)/(\d+)/variants$")
-_RE_VARIANT_SELECT = re.compile(r"^/api/variants/(\d+)/select$")
-_RE_VARIANT_ITEM = re.compile(r"^/api/variants/(\d+)$")
-_RE_COMPONENT_LINK = re.compile(r"^/api/components/(\d+)/link-screen$")
-_RE_FLOW_LINK = re.compile(r"^/api/flows/(\d+)/link-screen$")
-_RE_ENTITY_POSITIONS = re.compile(r"^/api/(screens|components)/(\d+)/positions$")
-_RE_ENTITY_DELTAS = re.compile(r"^/api/(screens|components|flows)/(\d+)/deltas$")
-
-_RE_ELEMENTS = re.compile(r"^/api/elements$")
-_RE_ELEMENT_ITEM = re.compile(r"^/api/elements/(\d+)$")
-_RE_ELEMENT_PARAMS = re.compile(r"^/api/elements/(\d+)/params$")
-_RE_ELEMENT_APPROVE = re.compile(r"^/api/elements/(\d+)/approve$")
-_RE_ELEMENT_FORK = re.compile(r"^/api/elements/(\d+)/fork$")
-_RE_ELEMENT_USAGE = re.compile(r"^/api/elements/(\d+)/usage$")
-
-_RE_MEASURE = re.compile(r"^/api/measure/([a-zA-Z0-9]+)$")
 
 _SINGULAR = {"screens": "screen", "components": "component", "flows": "flow"}
 
 
-def handle(method: str, path: str, query: dict, body: bytes, db_path=None) -> Response:
-    """Dispatch one request. Pure aside from the DB and the in-memory measure
-    store — no socket, no global HTTP state."""
-    assert method in {"GET", "POST", "PUT", "PATCH", "DELETE"}, f"Unsupported method: {method!r}"
-    assert path.startswith("/"), f"path must start with '/': {path!r}"
+def _kind(request: Request, allowed=("screens", "components", "flows")) -> str:
+    """Singular entity type from the {kind} path param; 404 for anything else."""
+    kind = request.path_params["kind"]
+    if kind not in allowed:
+        raise HTTPException(404, "not found")
+    return _SINGULAR[kind]
 
-    try:
-        data = _parse_body(body) if method in {"POST", "PUT", "PATCH", "DELETE"} else {}
-    except ValueError as exc:
-        return _error(str(exc))
 
-    if method == "GET" and path == "/api/status":
-        return _json_response({"status": "ok"})
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
 
-    match = _RE_ENTITY_LIST.match(path)
-    if match:
-        entity_type = _SINGULAR[match.group(1)]
-        if method == "GET":
-            return _json_response(entities_db.list_entities(entity_type, db_path))
-        if method == "POST":
-            return _create_entity(entity_type, data, db_path)
+async def status(_request: Request) -> JSONResponse:
+    return _json_response({"status": "ok"})
 
-    match = _RE_ENTITY_ITEM.match(path)
-    if match:
-        entity_type = _SINGULAR[match.group(1)]
-        entity_id = int(match.group(2))
-        if method == "GET":
-            entity = entities_db.get_entity(entity_type, entity_id, db_path)
-            return _json_response(entity) if entity else _error(f"{entity_type} {entity_id} not found", 404)
-        if method == "PUT":
-            return _update_entity(entity_type, entity_id, data, db_path)
-        if method == "DELETE":
-            deleted = entities_db.delete_entity(entity_type, entity_id, db_path)
-            return _json_response({"deleted": True}) if deleted else _error("not found", 404)
 
-    match = _RE_SCREEN_PARENT.match(path)
-    if match and method == "PUT":
-        return _set_screen_parent(int(match.group(1)), data, db_path)
+async def list_entities(request: Request) -> JSONResponse:
+    return _json_response(entities_db.list_entities(_kind(request), None))
 
-    match = _RE_ENTITY_VARIANTS.match(path)
-    if match:
-        entity_type = _SINGULAR[match.group(1)]
-        entity_id = int(match.group(2))
-        if method == "POST":
-            return _create_variant(entity_type, entity_id, data, db_path)
 
-    match = _RE_VARIANT_SELECT.match(path)
-    if match and method == "PUT":
-        entity = variants_db.select_variant(int(match.group(1)), db_path)
-        return _json_response(entity) if entity else _error("variant not found", 404)
+async def create_entity(request: Request) -> JSONResponse:
+    return _create_entity(_kind(request), await _body(request), None)
 
-    match = _RE_VARIANT_ITEM.match(path)
-    if match:
-        variant_id = int(match.group(1))
-        if method == "PATCH":
-            return _update_variant(variant_id, data, db_path)
-        if method == "DELETE":
-            deleted = variants_db.delete_variant(variant_id, db_path)
-            return _json_response({"deleted": True}) if deleted else _error("not found", 404)
 
-    match = _RE_COMPONENT_LINK.match(path)
-    if match:
-        return _link_unlink(method, "component", int(match.group(1)), data, db_path)
+async def get_entity(request: Request) -> JSONResponse:
+    entity_type, entity_id = _kind(request), request.path_params["id"]
+    entity = entities_db.get_entity(entity_type, entity_id, None)
+    return _json_response(entity) if entity else _error(f"{entity_type} {entity_id} not found", 404)
 
-    match = _RE_FLOW_LINK.match(path)
-    if match:
-        return _link_unlink(method, "flow", int(match.group(1)), data, db_path)
 
-    match = _RE_ENTITY_POSITIONS.match(path)
-    if match:
-        entity_type = _SINGULAR[match.group(1)]
-        entity_id = int(match.group(2))
-        if method == "PUT":
-            return _save_positions(entity_type, entity_id, data, db_path)
-        if method == "DELETE":
-            if not positions_db.clear_positions(entity_type, entity_id, db_path):
-                return _error("not found", 404)
-            return _json_response(entities_db.get_entity(entity_type, entity_id, db_path))
+async def update_entity(request: Request) -> JSONResponse:
+    return _update_entity(_kind(request), request.path_params["id"], await _body(request), None)
 
-    match = _RE_ENTITY_DELTAS.match(path)
-    if match:
-        entity_type = _SINGULAR[match.group(1)]
-        entity_id = int(match.group(2))
-        if method == "GET":
-            return _json_response(deltas_db.list_deltas(entity_type, entity_id, db_path=db_path))
-        if method == "POST":
-            return _add_delta(entity_type, entity_id, data, db_path)
 
-    if _RE_ELEMENTS.match(path):
-        if method == "GET":
-            return _json_response([_with_review(e, db_path) for e in elements_db.list_elements(db_path)])
-        if method == "POST":
-            return _create_element(data, db_path)
+async def delete_entity(request: Request) -> JSONResponse:
+    deleted = entities_db.delete_entity(_kind(request), request.path_params["id"], None)
+    return _json_response({"deleted": True}) if deleted else _error("not found", 404)
 
-    match = _RE_ELEMENT_ITEM.match(path)
-    if match:
-        element_id = int(match.group(1))
-        if method == "GET":
-            element = elements_db.get_element_by_id(element_id, db_path)
-            return _json_response(_with_review(element, db_path)) if element else _error("element not found", 404)
-        if method == "DELETE":
-            deleted = elements_db.delete_element(element_id, db_path)
-            return _json_response({"deleted": True}) if deleted else _error("not found", 404)
 
-    match = _RE_ELEMENT_PARAMS.match(path)
-    if match and method == "PATCH":
-        return _patch_element_params(int(match.group(1)), data, db_path)
+async def set_screen_parent(request: Request) -> JSONResponse:
+    return _set_screen_parent(request.path_params["id"], await _body(request), None)
 
-    match = _RE_ELEMENT_APPROVE.match(path)
-    if match and method == "POST":
-        return _approve_element(int(match.group(1)), data, db_path)
 
-    match = _RE_ELEMENT_FORK.match(path)
-    if match and method == "POST":
-        return _fork_element(int(match.group(1)), data, db_path)
+async def create_variant(request: Request) -> JSONResponse:
+    return _create_variant(_kind(request), request.path_params["id"], await _body(request), None)
 
-    match = _RE_ELEMENT_USAGE.match(path)
-    if match and method == "GET":
-        return _json_response(elements_db.list_usage(int(match.group(1)), db_path))
 
-    match = _RE_MEASURE.match(path)
-    if match:
-        token = match.group(1)
-        if method == "POST":
-            if token not in _measurements and len(_measurements) >= _MEASUREMENTS_MAX:
-                oldest_token = next(iter(_measurements))
-                del _measurements[oldest_token]
-            _measurements[token] = data
-            return _json_response({"stored": True})
-        if method == "GET":
-            result = _measurements.get(token)
-            return _json_response(result) if result is not None else _error("no measurement yet", 404)
+async def select_variant(request: Request) -> JSONResponse:
+    entity = variants_db.select_variant(request.path_params["id"], None)
+    return _json_response(entity) if entity else _error("variant not found", 404)
 
-    if path == "/api/screen-types" and method == "GET":
-        return _json_response(screen_types_db.list_types(db_path))
 
-    return _error("not found", 404)
+async def update_variant(request: Request) -> JSONResponse:
+    return _update_variant(request.path_params["id"], await _body(request), None)
+
+
+async def delete_variant(request: Request) -> JSONResponse:
+    deleted = variants_db.delete_variant(request.path_params["id"], None)
+    return _json_response({"deleted": True}) if deleted else _error("not found", 404)
+
+
+async def link_screen(request: Request) -> JSONResponse:
+    kind = _kind(request, ("components", "flows"))
+    return _link_unlink(request.method, kind, request.path_params["id"], await _body(request), None)
+
+
+async def save_positions(request: Request) -> JSONResponse:
+    kind = _kind(request, ("screens", "components"))
+    return _save_positions(kind, request.path_params["id"], await _body(request), None)
+
+
+async def clear_positions(request: Request) -> JSONResponse:
+    kind, entity_id = _kind(request, ("screens", "components")), request.path_params["id"]
+    if not positions_db.clear_positions(kind, entity_id, None):
+        return _error("not found", 404)
+    return _json_response(entities_db.get_entity(kind, entity_id, None))
+
+
+async def list_deltas(request: Request) -> JSONResponse:
+    return _json_response(deltas_db.list_deltas(_kind(request), request.path_params["id"], db_path=None))
+
+
+async def add_delta(request: Request) -> JSONResponse:
+    return _add_delta(_kind(request), request.path_params["id"], await _body(request), None)
+
+
+async def list_elements(_request: Request) -> JSONResponse:
+    return _json_response([_with_review(e) for e in elements_db.list_elements(None)])
+
+
+async def create_element(request: Request) -> JSONResponse:
+    return _create_element(await _body(request), None)
+
+
+async def get_element(request: Request) -> JSONResponse:
+    element = elements_db.get_element_by_id(request.path_params["id"], None)
+    return _json_response(_with_review(element)) if element else _error("element not found", 404)
+
+
+async def delete_element(request: Request) -> JSONResponse:
+    deleted = elements_db.delete_element(request.path_params["id"], None)
+    return _json_response({"deleted": True}) if deleted else _error("not found", 404)
+
+
+async def patch_element_params(request: Request) -> JSONResponse:
+    return _patch_element_params(request.path_params["id"], await _body(request), None)
+
+
+async def approve_element(request: Request) -> JSONResponse:
+    return _approve_element(request.path_params["id"], await _body(request), None)
+
+
+async def fork_element(request: Request) -> JSONResponse:
+    return _fork_element(request.path_params["id"], await _body(request), None)
+
+
+async def element_usage(request: Request) -> JSONResponse:
+    return _json_response(elements_db.list_usage(request.path_params["id"], None))
+
+
+async def store_measurement(request: Request) -> JSONResponse:
+    token = request.path_params["token"]
+    if token not in _measurements and len(_measurements) >= _MEASUREMENTS_MAX:
+        del _measurements[next(iter(_measurements))]
+    _measurements[token] = await _body(request)
+    return _json_response({"stored": True})
+
+
+async def get_measurement(request: Request) -> JSONResponse:
+    result = _measurements.get(request.path_params["token"])
+    return _json_response(result) if result is not None else _error("no measurement yet", 404)
+
+
+async def list_screen_types(_request: Request) -> JSONResponse:
+    return _json_response(screen_types_db.list_types(None))
+
+
+# Specific paths before the /api/{kind} ones, which would match them too.
+ROUTES = [
+    Route("/api/status", status, methods=["GET"]),
+    Route("/api/screen-types", list_screen_types, methods=["GET"]),
+    Route("/api/elements", list_elements, methods=["GET"]),
+    Route("/api/elements", create_element, methods=["POST"]),
+    Route("/api/elements/{id:int}", get_element, methods=["GET"]),
+    Route("/api/elements/{id:int}", delete_element, methods=["DELETE"]),
+    Route("/api/elements/{id:int}/params", patch_element_params, methods=["PATCH"]),
+    Route("/api/elements/{id:int}/approve", approve_element, methods=["POST"]),
+    Route("/api/elements/{id:int}/fork", fork_element, methods=["POST"]),
+    Route("/api/elements/{id:int}/usage", element_usage, methods=["GET"]),
+    Route("/api/measure/{token:str}", store_measurement, methods=["POST"]),
+    Route("/api/measure/{token:str}", get_measurement, methods=["GET"]),
+    Route("/api/variants/{id:int}/select", select_variant, methods=["PUT"]),
+    Route("/api/variants/{id:int}", update_variant, methods=["PATCH"]),
+    Route("/api/variants/{id:int}", delete_variant, methods=["DELETE"]),
+    Route("/api/screens/{id:int}/parent", set_screen_parent, methods=["PUT"]),
+    Route("/api/{kind}", list_entities, methods=["GET"]),
+    Route("/api/{kind}", create_entity, methods=["POST"]),
+    Route("/api/{kind}/{id:int}", get_entity, methods=["GET"]),
+    Route("/api/{kind}/{id:int}", update_entity, methods=["PUT"]),
+    Route("/api/{kind}/{id:int}", delete_entity, methods=["DELETE"]),
+    Route("/api/{kind}/{id:int}/variants", create_variant, methods=["POST"]),
+    Route("/api/{kind}/{id:int}/link-screen", link_screen, methods=["POST", "DELETE"]),
+    Route("/api/{kind}/{id:int}/positions", save_positions, methods=["PUT"]),
+    Route("/api/{kind}/{id:int}/positions", clear_positions, methods=["DELETE"]),
+    Route("/api/{kind}/{id:int}/deltas", list_deltas, methods=["GET"]),
+    Route("/api/{kind}/{id:int}/deltas", add_delta, methods=["POST"]),
+]
 
 
 # ---------------------------------------------------------------------------
@@ -286,7 +293,7 @@ def _body_screen_type(entity_type: str, data: dict, db_path) -> int | None:
     return screen_types_db.resolve(name, db_path)
 
 
-def _create_entity(entity_type: str, data: dict, db_path) -> Response:
+def _create_entity(entity_type: str, data: dict, db_path) -> JSONResponse:
     name = data.get("name", "")
     first_file = data.get("file")
     screen_type_id = None
@@ -311,7 +318,7 @@ def _create_entity(entity_type: str, data: dict, db_path) -> Response:
     return _json_response(entity, 201)
 
 
-def _update_entity(entity_type: str, entity_id: int, data: dict, db_path) -> Response:
+def _update_entity(entity_type: str, entity_id: int, data: dict, db_path) -> JSONResponse:
     fields = dict(data)
     fields.pop("force", None)
     if not fields:
@@ -323,7 +330,7 @@ def _update_entity(entity_type: str, entity_id: int, data: dict, db_path) -> Res
     return _json_response(result) if result else _error("not found", 404)
 
 
-def _set_screen_parent(screen_id: int, data: dict, db_path) -> Response:
+def _set_screen_parent(screen_id: int, data: dict, db_path) -> JSONResponse:
     parent_id = data.get("parent_id")
     if parent_id is not None and (not isinstance(parent_id, int) or parent_id <= 0):
         return _error("parent_id must be a positive integer or null")
@@ -334,7 +341,7 @@ def _set_screen_parent(screen_id: int, data: dict, db_path) -> Response:
     return _json_response(result) if result else _error("not found", 404)
 
 
-def _create_variant(entity_type: str, entity_id: int, data: dict, db_path) -> Response:
+def _create_variant(entity_type: str, entity_id: int, data: dict, db_path) -> JSONResponse:
     try:
         screen_type_id = _body_screen_type(entity_type, data, db_path)
         variant = variants_db.create_variant(
@@ -362,7 +369,7 @@ def _position_rows(data: dict) -> list[tuple[int, float, float]]:
     return rows
 
 
-def _save_positions(entity_type: str, entity_id: int, data: dict, db_path) -> Response:
+def _save_positions(entity_type: str, entity_id: int, data: dict, db_path) -> JSONResponse:
     try:
         saved = positions_db.save_positions(entity_type, entity_id, _position_rows(data), db_path)
     except (ValueError, AssertionError) as exc:
@@ -375,7 +382,7 @@ def _save_positions(entity_type: str, entity_id: int, data: dict, db_path) -> Re
 _VARIANT_ALLOWED_FIELDS = {"label", "ui_description", "notes", "rationale", "flag", "flag_reason"}
 
 
-def _update_variant(variant_id: int, data: dict, db_path) -> Response:
+def _update_variant(variant_id: int, data: dict, db_path) -> JSONResponse:
     clean = {k: v for k, v in data.items() if k in _VARIANT_ALLOWED_FIELDS}
     if not clean:
         return _error("No allowed fields")
@@ -386,7 +393,7 @@ def _update_variant(variant_id: int, data: dict, db_path) -> Response:
     return _json_response(result) if result else _error("not found", 404)
 
 
-def _link_unlink(method: str, kind: str, entity_id: int, data: dict, db_path) -> Response:
+def _link_unlink(method: str, kind: str, entity_id: int, data: dict, db_path) -> JSONResponse:
     screen_id = data.get("screen_id")
     if not isinstance(screen_id, int) or screen_id <= 0:
         return _error("screen_id must be a positive integer")
@@ -404,7 +411,7 @@ def _link_unlink(method: str, kind: str, entity_id: int, data: dict, db_path) ->
     return _error("method not supported", 405)
 
 
-def _add_delta(entity_type: str, entity_id: int, data: dict, db_path) -> Response:
+def _add_delta(entity_type: str, entity_id: int, data: dict, db_path) -> JSONResponse:
     try:
         delta = deltas_db.add_delta(
             entity_type=entity_type, entity_id=entity_id, type=data.get("type", "other"),
@@ -417,7 +424,7 @@ def _add_delta(entity_type: str, entity_id: int, data: dict, db_path) -> Respons
     return _json_response(delta, 201)
 
 
-def _create_element(data: dict, db_path) -> Response:
+def _create_element(data: dict, db_path) -> JSONResponse:
     role = data.get("role", "")
     variant = data.get("variant", "")
     try:
@@ -427,7 +434,7 @@ def _create_element(data: dict, db_path) -> Response:
     return _json_response(element, 201)
 
 
-def _patch_element_params(element_id: int, data: dict, db_path) -> Response:
+def _patch_element_params(element_id: int, data: dict, db_path) -> JSONResponse:
     if not data:
         return _error("No params provided")
     try:
@@ -439,7 +446,7 @@ def _patch_element_params(element_id: int, data: dict, db_path) -> Response:
     return _json_response(result)
 
 
-def _approve_element(element_id: int, data: dict, db_path) -> Response:
+def _approve_element(element_id: int, data: dict, db_path) -> JSONResponse:
     element = elements_db.get_element_by_id(element_id, db_path)
     if element is None:
         return _error("element not found", 404)
@@ -452,7 +459,7 @@ def _approve_element(element_id: int, data: dict, db_path) -> Response:
     return _json_response(result)
 
 
-def _fork_element(element_id: int, data: dict, db_path) -> Response:
+def _fork_element(element_id: int, data: dict, db_path) -> JSONResponse:
     element = elements_db.get_element_by_id(element_id, db_path)
     if element is None:
         return _error("element not found", 404)
