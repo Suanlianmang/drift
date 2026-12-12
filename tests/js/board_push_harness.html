@@ -65,7 +65,7 @@ try {
       const rows = JSON.parse(opts.body).positions;
       saved.push(ent.variants.map((v) => { const r = rows.find((q) => q.variant_id === v.id); return r ? [r.x, r.y] : null; }));
     }
-    const body = /deltas/.test(url) ? [] : /\/api\/screens\/1$/.test(url) ? JSON.parse(JSON.stringify(ent)) : {};
+    const body = /deltas/.test(url) || /\/api\/screens$/.test(url) ? [] : /\/api\/screens\/1$/.test(url) ? JSON.parse(JSON.stringify(ent)) : {};
     return { ok: true, status: 200, json: async () => body };
   };
   let sse = null; // live events are sent by hand
