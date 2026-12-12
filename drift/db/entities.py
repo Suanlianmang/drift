@@ -46,6 +46,8 @@ def variant_dict(row: sqlite3.Row) -> dict:
     for t, col in FK_COLUMN.items():
         if t != entity_type:
             del d[col]
+    if entity_type != "screen":
+        d.pop("screen_type_id", None)  # only screen variants have a screen type
     d["entity_type"] = entity_type
     d["entity_id"] = d[FK_COLUMN[entity_type]]
     return d

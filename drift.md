@@ -6,9 +6,7 @@ Run through these steps in order on every invocation.
 
 ## Step 1 — Check drift CLI is installed
 
-```bash
-drift --help
-```
+Run `drift --help`.
 
 - Works → skip to Step 2.
 - `command not found` or any error → install automatically, then tell the user: "drift CLI installed. Continuing setup."
@@ -29,22 +27,13 @@ drift serve --status
 ```
 
 - Exit 0 (prints the dashboard URL) → running, skip.
-- Exit 1 (`not running`, or `starting, retry`) → start in background if not running:
-
-```bash
-drift serve &
-sleep 1
-```
+- Exit 1 (`not running`, or `starting, retry`) → start in background if not running: `drift serve & sleep 1`.
 
 Do not tell the user unless the server was just started. If started, run `drift serve --status` and say: "Dashboard running at <the URL it prints>"
 
 ## Step 3 — Orient
 
-```bash
-drift tree
-```
-
-One-shot project overview; use it before touching anything. It replaces `screens list` / `components list` / `flows list`. Variations:
+Run `drift tree`: one-shot project overview; use it before touching anything. It replaces `screens list` / `components list` / `flows list`. Variations:
 
 - `drift start` — session brief: needs-review, active hypotheses, open items, recent outcomes.
 - `drift context` — project-wide reuse briefing (preferred defaults, elements, components, open suggestions, rules, recent outcomes, in that order). Add `--new-screen "<description>"` to rank existing components as reuse candidates before building something new.
@@ -118,10 +107,7 @@ It prints the delta ID — use it later with `record-outcome`. Include `--outcom
 For structured deltas (from/to values or specific change types):
 
 ```bash
-drift screens change --id N \
-  --type layout|copy|color|spacing|interaction|other \
-  --target "element name" --from "previous value" --to "new value" \
-  --reason "why this change"
+drift screens change --id N --type layout|copy|color|spacing|interaction|other --target "element name" --from "previous value" --to "new value" --reason "why this change"
 ```
 
 If it warns "target was changed N times before", check whether this was already tried and failed.
@@ -134,11 +120,7 @@ Then take a screenshot (`drift screenshot --type screen --id N`, or `--variant-i
 
 ## Feedback, hypothesis, focus, and re-orientation
 
-**User gives feedback on a result** → record the outcome immediately. Find the delta ID from `drift context`, `drift explain`, or the line `drift log` printed. Outcomes are the project's memory.
-
-```bash
-drift screens record-outcome --delta-id N --outcome "what happened"
-```
+**User gives feedback on a result** → record the outcome immediately. Find the delta ID from `drift context`, `drift explain`, or the line `drift log` printed. Outcomes are the project's memory: `drift screens record-outcome --delta-id N --outcome "what happened"`.
 
 **Hypothesis and focus** — set them when first working on an item or when the user states a goal:
 
@@ -187,6 +169,12 @@ After any batch of approvals → always `sync-system`.
 
 ---
 
+## Screen types
+
+A screen type is a named viewport size (`desktop 1280x800`, `mobile 375x667`), not a variant: every screen variant has exactly one, and is designed for that size. New projects start with `desktop` 1280x800. While the project has one type, new screen variants get it; with more than one, pass `--screen-type NAME` to `drift add-variant --type screen` or `drift screens add --file`, or drift refuses. `drift screenshot` uses the type's width and height unless `--width`/`--height` are given. Renaming or resizing a type keeps its variants. `drift screen-type rm` refuses while variants use the type (move them with `drift screens set-variant-type`) and for the last type. Components and flows have no screen type.
+
+---
+
 ## CLI Reference
 
 ```bash
@@ -201,7 +189,7 @@ drift explain --type screen|component|flow --id N
 
 # Screens / Components / Flows (same surface on all three, plus a few type-specific commands)
 drift screens list
-drift screens add --name "..." [--description "..."] [--usage "..."]
+drift screens add --name "..." [--description "..."] [--usage "..."] [--file "file.html" [--screen-type NAME]]
 drift screens show --id N
 drift screens set-status --id N --status exploring|approved|finalised [--force]
 drift screens set-rationale --id N --rationale "..."
@@ -215,6 +203,7 @@ drift screens select-variant --variant-id N
 drift screens select-variant --id N --file "filename.html" [--rationale "..."]
 drift screens remove-variant --variant-id N
 drift screens move-variant --variant-id N --to N
+drift screens set-variant-type --variant-id N --screen-type NAME     # screens only
 drift screens set-hypothesis --id N --hypothesis "..."
 drift screens set-focus --id N --area "..."
 drift screens needs-review --id N
@@ -256,6 +245,12 @@ drift link-impl --id N --path <shipped-file>
 drift checklist show --type screen|component|flow --id N
 drift checklist set --type screen|component|flow --id N --item empty|overflow|error|loading --status pending|done|na
 
+# Screen types (names: a-z, 0-9, -)
+drift screen-type add NAME WxH             # e.g. drift screen-type add mobile 375x667
+drift screen-type list
+drift screen-type edit NAME [--name NEW] [--size WxH]
+drift screen-type rm NAME
+
 # Colors
 drift colors combos [--near "#hex"] [--limit N]
 drift colors near "#hex"
@@ -266,10 +261,10 @@ drift log --type screen|component|flow --id N [--outcome accepted|rejected|revis
 drift log --type screen|component|flow --id N --variant-id N [--outcome ...] "what changed and why"
 
 # Shared
-drift add-variant --type screen|component|flow --id N --file "file.html" [--label "..."] [--rationale "..."]
-drift add-variant --type screen|component|flow --id N --from-variant-id N [--label "..."]   # copy an existing variant's file
+drift add-variant --type screen|component|flow --id N --file "file.html" [--label "..."] [--rationale "..."] [--screen-type NAME]
+drift add-variant --type screen|component|flow --id N --from-variant-id N [--label "..."]   # copy an existing variant's file (and its screen type)
 # Note: --file accepts absolute paths — drift copies the file into .drift/design/ automatically
-drift screenshot --type screen|component|flow --id N [--width 1280] [--height 800]
+drift screenshot --type screen|component|flow --id N [--width W] [--height H]
 drift screenshot --variant-id N                                                      # capture a specific variant (plain id)
 drift screenshot --type screen --id N --class ".selector:classname"                  # add class before capture (repeatable)
 drift screenshot --type screen --id N --js "document.querySelector(...).classList.add('expanded')"
@@ -287,7 +282,7 @@ drift update
 
 ## Screenshot options
 
-`--class SELECTOR:CLASSNAME` (repeatable) adds a class to an element before capture. `--js JS` runs JS in the page before capture. Combine freely. The HTML file is never touched; both are injected server-side at capture time.
+A screen variant is captured at its screen type's size unless `--width`/`--height` are given (components and flows: 1280x800). `--class SELECTOR:CLASSNAME` (repeatable) adds a class to an element before capture. `--js JS` runs JS in the page before capture. Combine freely. The HTML file is never touched; both are injected server-side at capture time.
 
 ```bash
 drift screenshot --type screen --id 1 \

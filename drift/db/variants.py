@@ -6,7 +6,7 @@ exactly one parent column set. After create, a variant is addressed by its
 plain id alone.
 """
 
-from drift.db import get_db
+from drift.db import get_db, screen_types
 from drift.db.entities import ENTITY_TYPES, FK_COLUMN, TABLE, get_entity, variant_dict
 
 _VALID_FIELDS = {"label", "ui_description", "notes", "rationale", "flag", "flag_reason"}
@@ -29,11 +29,22 @@ def _fetch(conn, variant_id: int) -> dict | None:
 
 def create_variant(entity_type: str, entity_id: int, file: str, label: str | None = None,
                     ui_description: str | None = None, notes: str | None = None,
-                    rationale: str | None = None, db_path=None) -> dict:
-    """Insert a new variant for an entity. Returns the variant as a dict."""
+                    rationale: str | None = None, db_path=None, screen_type_id: int | None = None) -> dict:
+    """Insert a new variant for an entity. Returns the variant as a dict.
+
+    A screen variant needs a screen type; with none given it takes the
+    project's only type, and refuses when the project has several.
+    """
     _assert_entity_type(entity_type)
     _assert_positive_id(entity_id, "entity_id")
     assert file and file.strip(), "file must not be empty"
+    if entity_type != "screen" and screen_type_id is not None:
+        raise ValueError("only screen variants have a screen type.")
+    if entity_type == "screen" and screen_type_id is None:
+        try:
+            screen_type_id = screen_types.resolve(None, db_path)
+        except ValueError:
+            raise ValueError("screen variants need a screen type.") from None
 
     fk = FK_COLUMN[entity_type]
     conn = get_db(db_path)
@@ -42,10 +53,13 @@ def create_variant(entity_type: str, entity_id: int, file: str, label: str | Non
         conn.close()
         raise ValueError(f"{entity_type.capitalize()} {entity_id} not found")
 
+    if screen_type_id is not None and not _screen_type_exists(conn, screen_type_id):
+        conn.close()
+        raise ValueError(f"screen type {screen_type_id} not found.")
     cursor = conn.execute(
-        f"INSERT INTO variants ({fk}, file, label, ui_description, notes, rationale) "
-        f"VALUES (?, ?, ?, ?, ?, ?)",
-        (entity_id, file.strip(), label, ui_description, notes, rationale),
+        f"INSERT INTO variants ({fk}, file, label, ui_description, notes, rationale, screen_type_id) "
+        f"VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (entity_id, file.strip(), label, ui_description, notes, rationale, screen_type_id),
     )
     variant_id = cursor.lastrowid
     assert variant_id is not None, "INSERT into variants returned no rowid"
@@ -54,6 +68,32 @@ def create_variant(entity_type: str, entity_id: int, file: str, label: str | Non
     conn.close()
     assert variant is not None, f"Newly created variant {variant_id} not found"
     return variant
+
+
+def _screen_type_exists(conn, screen_type_id: int) -> bool:
+    return conn.execute("SELECT 1 FROM screen_types WHERE id = ?", (screen_type_id,)).fetchone() is not None
+
+
+def set_screen_type(variant_id: int, screen_type_id: int, db_path=None) -> dict | None:
+    """Give a screen variant another screen type. None when the variant is missing."""
+    _assert_positive_id(variant_id, "variant_id")
+    _assert_positive_id(screen_type_id, "screen_type_id")
+    conn = get_db(db_path)
+    try:
+        variant = _fetch(conn, variant_id)
+        if variant is None:
+            return None
+        if variant["entity_type"] != "screen":
+            raise ValueError("only screen variants have a screen type.")
+        if not _screen_type_exists(conn, screen_type_id):
+            raise ValueError(f"screen type {screen_type_id} not found.")
+        conn.execute("UPDATE variants SET screen_type_id = ? WHERE id = ?", (screen_type_id, variant_id))
+        conn.commit()
+        updated = _fetch(conn, variant_id)
+    finally:
+        conn.close()
+    assert updated is not None, f"variant {variant_id} missing after update"
+    return updated
 
 
 def get_variant(variant_id: int, db_path=None) -> dict | None:
@@ -119,6 +159,10 @@ def delete_variant(variant_id: int, db_path=None) -> bool:
     conn.commit()
     conn.close()
     return deleted
+
+
+# Same operation under the CLI's verb (`remove-variant`).
+remove_variant = delete_variant
 
 
 def move_variant(variant_id: int, to_entity_id: int, db_path=None) -> dict | None:
