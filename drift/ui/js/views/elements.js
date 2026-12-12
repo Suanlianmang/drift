@@ -25,7 +25,8 @@ const LIST_HELP = [
 const DETAIL_HELP = [
   ["F", "Fit all frames"],
   ["1", "Actual size (selected frame, or centre)"],
-  ["Esc", "Leave frame, deselect, then fit"],
+  ["I", "Show / hide info"],
+  ["Esc", "Leave frame, close info, deselect, then back to the list"],
   ["Click", "Select a frame"],
   ["Dbl-click, double-tap", "Focus a frame and interact"],
   ["Drag", "Pan the canvas"],
@@ -94,7 +95,7 @@ export async function elementsListView(container, { api, keymap, navigate }) {
   return { data: refresh, elements: refresh, dispose: canvas.dispose };
 }
 
-export async function elementDetailView(container, { api, params, keymap, rerender, win = window }) {
+export async function elementDetailView(container, { api, params, keymap, rerender, navigate, win = window }) {
   container.classList.add("main-board");
   const key = params.key;
   const list = await api.listElements();
@@ -193,7 +194,7 @@ export async function elementDetailView(container, { api, params, keymap, rerend
     h("h2", {}, "Not used in any design file yet."),
     h("code", { "data-canvas-ignore": "" }, `data-drift="${key}"`),
   ]);
-  const canvas = createCanvas(container, { keymap, win, help: DETAIL_HELP, emptyNote, inspector });
+  const canvas = createCanvas(container, { keymap, win, help: DETAIL_HELP, emptyNote, inspector, onExit: () => navigate("elements") });
 
   const captionOf = (file) => {
     const hosts = usage.filter((u) => u.file === file).map((u) => `${u.host_type} #${u.host_id}`);

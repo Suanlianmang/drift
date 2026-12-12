@@ -17,7 +17,8 @@ import { openMenu } from "/ui/js/board/menu.js";
 const HELP = [
   ["F", "Fit all frames"],
   ["1", "Actual size (selected frame, or centre)"],
-  ["Esc", "Leave frame, deselect, then fit"],
+  ["I", "Show / hide info"],
+  ["Esc", "Leave frame, close info, deselect, then back to the list"],
   ["Click", "Select a frame"],
   ["Dbl-click, double-tap", "Focus a frame and interact"],
   ["Drag frame", "Move it; others are pushed"],
@@ -221,6 +222,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   const tidyBtn = h("button", { class: "zoom-btn", title: "Tidy (T)", "aria-label": "Tidy (T)", onclick: tidyNow }, "Tidy");
   const canvas = createCanvas(container, {
     keymap, win, help: HELP, emptyNote: "No variants yet.", inspector, dragItems, pillExtras: [tidyBtn],
+    onExit: () => navigate(`${entityType}s`),
     // Room for the lane labels that hang left of the bands (mock B fits with 170px of left pad).
     fitInset: entity.lanes ? 130 : 0,
     // Fit also covers screen-type lane bands (they reach past the frames to the

@@ -1,5 +1,6 @@
 // pill.js — the floating top-centre nav pill on every route (d-042, d-043).
-// Tabs, then on an entity board [< name n / N >] to step through that tab's
+// On an entity board an icon-only Back to the list comes first (Esc does the same
+// from the board). Then tabs, then [< name n / N >] to step through that tab's
 // entities in creation order (d-047), then an icon-only Find. Keys go through
 // keys.js with scope "global" (d-049), so they stay silent in text fields.
 
@@ -123,9 +124,13 @@ export function createPill({ api, keymap, route, params }) {
   document.addEventListener("pointerdown", closeMenu, true);
   const slot = h("span", { class: "pill-step" });
   const findBtn = h("button", { class: "pill-find", type: "button", "aria-label": "Find", "data-tip": "Find  /", onclick: () => openFind() }, searchIcon());
+  const backLabel = TABS.find((t) => t.name === listTab)?.label || "list";
+  const backBtn = onBoard
+    ? h("a", { class: "pill-back", href: `#/${listTab}`, "aria-label": `Back to ${backLabel}`, "data-tip": `Back to ${backLabel}  Esc` }, chevronLeft())
+    : null;
   const dropHost = h("div", { class: "pick-host" });
   const el = h("div", { class: "pill-wrap" }, [
-    h("div", { class: "pill" }, [menuBtn, tabsBox, slot, h("span", { class: "sep" }), findBtn]),
+    h("div", { class: "pill" }, [...(backBtn ? [backBtn, h("span", { class: "sep" })] : []), menuBtn, tabsBox, slot, h("span", { class: "sep" }), findBtn]),
     dropHost,
   ]);
 

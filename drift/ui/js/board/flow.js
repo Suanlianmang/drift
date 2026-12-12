@@ -15,7 +15,8 @@ const STEP_GAP = 220;
 const HELP = [
   ["F", "Fit all steps"],
   ["1", "Actual size (selected step, or centre)"],
-  ["Esc", "Leave step, deselect, then fit"],
+  ["I", "Show / hide info"],
+  ["Esc", "Leave step, close info, deselect, then back to the list"],
   ["Click", "Select a step"],
   ["Double-click", "Focus a step and interact"],
   ["Drag", "Pan the canvas"],
@@ -109,7 +110,9 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     return parts;
   }
 
-  const canvas = createCanvas(container, { keymap, win, help: HELP, emptyNote, inspector });
+  const canvas = createCanvas(container, {
+    keymap, win, help: HELP, emptyNote, inspector, onExit: () => navigate("flows"),
+  });
 
   function layout() {
     rects = rowLayout(order.map((f) => f.height), { gap: STEP_GAP });

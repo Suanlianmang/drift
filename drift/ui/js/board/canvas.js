@@ -4,6 +4,9 @@
 //   { id: string, el: HTMLElement.board-item, rect: () => {x0,y0,x1,y1}, iframe? }
 // All state lives in this closure; setItems patches it in place and never moves
 // the view after the first fit (d-045).
+// The inspector card is shown only for a selection (class has-sel) or while the
+// Info toggle (button or I) is open with nothing selected (has-info). Esc steps
+// back: leave focus, close help, close info, deselect, then onExit (else fit).
 
 import { h } from "/ui/js/dom.js";
 import { worldDelta } from "/ui/js/board/arrange.js";
@@ -41,7 +44,7 @@ const DOUBLE_TAP_PX = 24;
 
 export function createCanvas(container, {
   keymap, win = window, help = [], emptyNote = null, inspector = null, focusable = true, onPick = null,
-  dragItems = null, pillExtras = [], extraRects = () => [], fitInset = 0,
+  dragItems = null, pillExtras = [], extraRects = () => [], fitInset = 0, onExit = null,
 }) {
   const doc = win.document;
   const css = win.getComputedStyle(doc.documentElement);
@@ -63,6 +66,7 @@ export function createCanvas(container, {
   const pointers = new Map(); // touch pointers on the board: id -> {x, y}, for pinch
   let pinch = null; // {d, mx, my}: last distance and midpoint of the two touches
   let tap = null; // last touch tap on an item: {id, t, x, y}, for double-tap focus
+  let infoOpen = false; // the entity-level card, shown with nothing selected
   let sheet = "peek"; // phone inspector state: peek | half | full
   let sheetDrag = null; // {y}: a grip/title press on the sheet
   let gestureScale = 1;
@@ -74,6 +78,7 @@ export function createCanvas(container, {
   const pct = h("span", { class: "zoom-pct" }, "100%");
   const zoomBtn = (label, title, fn, extra = "") => h("button", { class: `zoom-btn ${extra}`.trim(), title, "aria-label": title, onclick: fn }, label);
   const doneBtn = h("button", { class: "zoom-done", title: "Leave focus", "aria-label": "Leave focus", onclick: () => leaveFocus() }, "Done");
+  const infoBtn = inspector ? zoomBtn("Info", "Info (I)", () => toggleInfo(), "zoom-info") : null;
   const zoomPill = h("div", { class: "board-zoom" }, [
     doneBtn,
     zoomBtn("−", "Zoom out", () => stepZoom(1 / ZOOM_STEP)),
@@ -82,7 +87,7 @@ export function createCanvas(container, {
     h("span", { class: "zoom-sep" }),
     zoomBtn("Fit", "Fit all (F)", () => fit(), "zoom-fit"),
     zoomBtn("100%", "Actual size (1)", () => actualSize()),
-    ...(pillExtras.length ? [h("span", { class: "zoom-sep" }), ...pillExtras] : []),
+    ...(pillExtras.length || infoBtn ? [h("span", { class: "zoom-sep" }), ...pillExtras, ...(infoBtn ? [infoBtn] : [])] : []),
   ]);
   const helpCard = h("div", { class: "board-help", hidden: true }, [
     h("div", { class: "help-title" }, "Board keys"),
@@ -110,7 +115,7 @@ export function createCanvas(container, {
     const rect = board.getBoundingClientRect();
     if (phone()) return phoneViewport(rect);
     // Reserve the card only while it shows: its left edge, in board coordinates.
-    const shown = inspectorEl && inspectorEl.childElementCount > 0;
+    const shown = inspectorEl && (selId !== null || infoOpen);
     const reserved = shown ? rect.right - inspectorEl.getBoundingClientRect().left : 0;
     // The zoom pill floats over the board's bottom edge: the viewport ends ZOOM_CLEAR above its top.
     const pillTop = zoomPill.offsetHeight > 0 ? zoomPill.getBoundingClientRect().top - rect.top : rect.height;
@@ -241,8 +246,20 @@ export function createCanvas(container, {
     }
   }
 
+  function setInfo(open) {
+    infoOpen = open;
+    board.classList.toggle("has-info", open);
+    infoBtn?.setAttribute("aria-pressed", String(open));
+  }
+
+  // Info shows the entity card only while nothing is selected; a selection has its own card.
+  function toggleInfo() {
+    if (selId === null) setInfo(!infoOpen);
+  }
+
   function select(id) {
     if (id !== selId) sheet = "peek";
+    if (id !== null) setInfo(false);
     selId = id;
     board.classList.toggle("has-sel", id !== null);
     for (const it of items.values()) it.el.classList.toggle("selected", it.id === id);
@@ -487,7 +504,10 @@ export function createCanvas(container, {
     if (!drag) return;
     const moved = drag.moved;
     drag = null;
-    if (!moved && !focusId) select(null);
+    if (!moved && !focusId) {
+      setInfo(false);
+      select(null);
+    }
   }
 
   function onClick(e) {
@@ -558,9 +578,12 @@ export function createCanvas(container, {
     Escape: () => {
       if (focusId) leaveFocus();
       else if (!helpCard.hidden) helpCard.hidden = true;
+      else if (infoOpen) setInfo(false);
       else if (selId) select(null);
+      else if (onExit) onExit();
       else fit();
     },
+    ...(inspectorEl ? { i: toggleInfo } : {}),
   }, "board");
 
   function dispose() {

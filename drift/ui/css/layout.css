@@ -45,7 +45,8 @@
 .pill-name:hover,
 .pill-name.open,
 .pill .stp:hover,
-.pill-find:hover {
+.pill-find:hover,
+.pill-back:hover {
   background: color-mix(in srgb, var(--color-text) 6%, transparent);
   color: var(--color-text);
 }
@@ -81,7 +82,8 @@
 }
 
 .pill .stp,
-.pill-find {
+.pill-find,
+.pill-back {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -108,11 +110,13 @@
   stroke-linejoin: round;
 }
 
-.pill-find {
+.pill-find,
+.pill-back {
   position: relative;
 }
 
-.pill-find::after {
+.pill-find::after,
+.pill-back::after {
   content: attr(data-tip);
   position: absolute;
   top: calc(100% + 12px);
@@ -131,7 +135,9 @@
 }
 
 .pill-find:hover::after,
-.pill-find:focus-visible::after {
+.pill-back:hover::after,
+.pill-find:focus-visible::after,
+.pill-back:focus-visible::after {
   opacity: 1;
   transform: translate(-50%, 0);
   transition-delay: 300ms;
@@ -323,7 +329,8 @@
   }
 
   .pill .stp,
-  .pill-find {
+  .pill-find,
+  .pill-back {
     flex: none;
     width: 44px;
     height: 44px;
@@ -357,7 +364,8 @@
   }
 
   .pill .sep,
-  .pill-find::after {
+  .pill-find::after,
+  .pill-back::after {
     display: none;
   }
 

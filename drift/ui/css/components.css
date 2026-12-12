@@ -205,6 +205,13 @@
   transform: translateY(-50%);
 }
 
+/* Desktop: the card exists only for a selection or the Info toggle. */
+@media (min-width: 601px) {
+  .board:not(.has-sel):not(.has-info) .board-inspector {
+    display: none;
+  }
+}
+
 .inspector-section + .inspector-section {
   margin-top: var(--space-5);
   padding-top: var(--space-5);
@@ -283,6 +290,11 @@
   border-radius: 99px;
   color: var(--color-text-muted);
   transition: background 250ms cubic-bezier(0.25, 0.1, 0.25, 1), color 250ms cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+.zoom-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-text) 10%, transparent);
+  color: var(--color-text);
 }
 
 .zoom-btn:hover,
@@ -918,7 +930,7 @@ path.conn {
     transition: height 0.28s cubic-bezier(0.25, 0.1, 0.25, 1), transform 0.28s cubic-bezier(0.25, 0.1, 0.25, 1);
   }
 
-  .board:not(.has-sel) .board-inspector,
+  .board:not(.has-sel):not(.has-info) .board-inspector,
   .board.is-focus .board-inspector {
     transform: translateY(105%);
     box-shadow: none;
