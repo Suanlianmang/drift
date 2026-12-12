@@ -6,6 +6,8 @@ import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
 import { aboutSection, deltaLog, entityHead, sheetSection } from "/ui/js/board/inspector-parts.js";
+import { variantCaption } from "/ui/js/board/lanes.js";
+import { externalIcon } from "/ui/js/icons.js";
 import { connectorPath, rowLayout } from "/ui/js/board/layout.js";
 import { openMenu } from "/ui/js/board/menu.js";
 
@@ -26,17 +28,17 @@ const HELP = [
   ["?", "Show / hide this help"],
   "sep",
   ["Click", "Select a step"],
-  ["Double-click", "Focus a step"],
-  ["Drag", "Pan the canvas"],
+  ["Dbl-click, double-tap", "Focus a step"],
+  ["Drag background", "Pan the canvas"],
   ["Scroll", "Pan"],
-  ["Ctrl/Cmd + scroll", "Zoom at the pointer"],
+  ["Ctrl/Cmd + scroll, pinch", "Zoom at the pointer"],
 ];
 
 function captionNodes(screen, n) {
   return [
     h("span", { class: "step-num" }, String(n)),
     h("b", {}, screen.name),
-    h("span", { class: `st status-${screen.status}` }, ""),
+    h("span", { class: `st status-${screen.status}` }, screen.status),
   ];
 }
 
@@ -86,13 +88,14 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     ]));
   }
 
-  function variantRow(v) {
+  function variantRow(v, index) {
     const isSelected = v.file === current.selected_file;
-    return h("div", { class: "variant-row" }, [
-      h("span", { class: "variant-label" }, v.label || v.file),
-      isSelected ? h("span", { class: "badge status-approved" }, "selected") : null,
-      isSelected ? null : h("button", { class: "btn", onclick: () => run("select variant", () => api.selectVariant(v.id)) }, "Select"),
-      h("button", { class: "btn", onclick: () => win.open(`/design/${v.file}`, "_blank", "noopener") }, "Open"),
+    const caption = variantCaption({ ordinal: index + 1, label: v.label, file: v.file });
+    return h("div", { class: "sheet-row is-static" }, [
+      h("span", {}, caption),
+      isSelected ? h("span", { class: "sheet-chip chosen" }, "Chosen") : null,
+      isSelected ? null : h("button", { type: "button", class: "btn", onclick: () => run("select variant", () => api.selectVariant(v.id)) }, "Select"),
+      h("button", { type: "button", class: "sheet-btn", "data-tip": "Open in new tab", "aria-label": "Open in new tab", onclick: () => win.open(`/design/${v.file}`, "_blank", "noopener") }, externalIcon()),
     ]);
   }
 
@@ -100,7 +103,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     const list = current.variants || [];
     return sheetSection(
       `Variants \u00b7 ${list.length}`,
-      list.length ? h("div", { class: "variant-list" }, list.map(variantRow)) : h("div", { class: "card-meta" }, "No variants yet."),
+      list.length ? h("div", { class: "variant-list" }, list.map((v, i) => variantRow(v, i))) : h("div", { class: "card-meta" }, "No variants yet."),
     );
   }
 

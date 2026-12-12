@@ -21,7 +21,7 @@ const LIST_HELP = [
   ["?", "Show / hide this help"],
   "sep",
   ["Click", "Open the element's board"],
-  ["Drag", "Pan the canvas"],
+  ["Drag background", "Pan the canvas"],
   ["Scroll", "Pan"],
   ["Ctrl/Cmd + scroll, pinch", "Zoom at the pointer"],
 ];
@@ -41,7 +41,7 @@ const DETAIL_HELP = [
   "sep",
   ["Click", "Select a frame"],
   ["Dbl-click, double-tap", "Focus a frame"],
-  ["Drag", "Pan the canvas"],
+  ["Drag background", "Pan the canvas"],
   ["Scroll", "Pan"],
   ["Ctrl/Cmd + scroll, pinch", "Zoom at the pointer"],
 ];

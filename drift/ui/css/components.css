@@ -312,6 +312,14 @@
   color: var(--color-accent);
 }
 
+.sheet-row.is-static:hover {
+  color: inherit;
+}
+
+.sheet-row.is-static > button:first-of-type {
+  margin-left: auto;
+}
+
 .sheet-row .meta {
   margin-left: auto;
   color: var(--color-text-muted);
