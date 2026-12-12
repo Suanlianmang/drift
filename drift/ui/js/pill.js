@@ -7,6 +7,7 @@
 // keys.js with scope "global" (d-049), so they stay silent in text fields.
 
 import { h } from "/ui/js/dom.js";
+import { icon, infoIcon } from "/ui/js/icons.js";
 
 const TABS = [
   { name: "elements", label: "Elements" },
@@ -19,20 +20,6 @@ const TABS = [
 const DETAIL_TO_LIST = { element: "elements", component: "components", screen: "screens", flow: "flows" };
 const ENTITY_ROUTES = new Set(["element", "component", "screen", "flow"]);
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-function icon(...paths) {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("aria-hidden", "true");
-  for (const [tag, attrs] of paths) {
-    const node = document.createElementNS(SVG_NS, tag);
-    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-    svg.appendChild(node);
-  }
-  return svg;
-}
-
 const chevronLeft = () => icon(["path", { d: "M10.25 3.5 5.75 8l4.5 4.5" }]);
 const gridIcon = () => icon(
   ["rect", { x: 2.5, y: 2.5, width: 4, height: 4, rx: 1 }], ["rect", { x: 9.5, y: 2.5, width: 4, height: 4, rx: 1 }],
@@ -41,7 +28,6 @@ const gridIcon = () => icon(
 const chevronRight = () => icon(["path", { d: "M5.75 3.5 10.25 8l-4.5 4.5" }]);
 const chevronUpDown = () => icon(["path", { d: "M5 6.5 8 3.5l3 3M5 9.5l3 3 3-3" }]);
 const chevronDown = () => { const svg = icon(["path", { d: "M4 6l4 4 4-4" }]); svg.setAttribute("class", "pill-caret"); return svg; };
-const infoIcon = () => icon(["circle", { cx: 8, cy: 8, r: 6 }], ["path", { d: "M8 7.2v3.6M8 5.1v.1" }]);
 const searchIcon = () => icon(["circle", { cx: 7, cy: 7, r: 4.6 }], ["path", { d: "M10.5 10.5 14 14" }]);
 
 // Every searchable thing of one tab as {label, hash}, in creation order.

@@ -5,9 +5,10 @@
 
 import { h } from "/ui/js/dom.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
+import { externalIcon } from "/ui/js/icons.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
-import { aboutSection, deltaLog, entityHead, sheetSection, structureSection } from "/ui/js/board/inspector-parts.js";
+import { aboutSection, deltaLog, entityHead, factList, sheetSection, structureSection } from "/ui/js/board/inspector-parts.js";
 import { createLane } from "/ui/js/board/lane.js";
 import { LANE_GAP, laneChoice, stackLanes, variantCaption } from "/ui/js/board/lanes.js";
 import { LANE_PAD } from "/ui/js/board/arrange.js";
@@ -168,7 +169,7 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
   }
 
   // Phone sheet header (mock phone-board .hd): name, "Chosen · <type> W×H", Select / Chosen ✓ and Open ↗.
-  // Hidden on desktop, where the title, file badge and action buttons below stay as they were.
+  // Hidden on desktop, where the sheet header carries the same.
   function sheetHead(v, isSelected) {
     const lane = (current.lanes || []).find((l) => l.variant_ids.includes(v.id));
     const where = lane ? ` \u00b7 ${lane.name} ${lane.width}\u00d7${lane.height}` : "";
@@ -187,18 +188,17 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
   // The selected variant's sheet. On a phone the body opens with sheetHead and the sheet header hides.
   function variantSheet(v) {
     const isSelected = v.file === current.selected_file;
+    const lane = (current.lanes || []).find((l) => l.variant_ids.includes(v.id));
+    const open = h("button", { type: "button", class: "sheet-btn", title: "Open in new tab", "aria-label": "Open in new tab", onclick: () => win.open(`/design/${v.file}`, "_blank", "noopener") }, externalIcon());
+    const about = [["Rationale", v.rationale], ["Notes", v.notes]].filter(([, text]) => text);
     return {
       title: frameLabel(v),
+      subtitle: [v.file, lane ? `${lane.name} ${lane.width}\u00d7${lane.height}` : null].filter(Boolean).join(" \u00b7 "),
       chips: [isSelected ? h("span", { class: "sheet-chip chosen" }, "Chosen") : null],
-      tools: isSelected ? [] : [h("button", { type: "button", class: "btn", onclick: () => selectVariant(v) }, "Select")],
+      tools: [...(isSelected ? [] : [h("button", { type: "button", class: "btn", onclick: () => selectVariant(v) }, "Select")]), open],
       sections: [
-        sheetSection(
-          "Variant",
-          sheetHead(v, isSelected),
-          v.rationale ? h("div", { class: "card-meta" }, v.rationale) : null,
-          h("div", { class: "card-meta" }, v.file),
-          h("div", { class: "card-actions hd-desk" }, h("button", { class: "btn", onclick: () => win.open(`/design/${v.file}`, "_blank", "noopener") }, "Open")),
-        ),
+        h("div", { class: "inspector-section sheet-phone" }, sheetHead(v, isSelected)),
+        about.length ? sheetSection("About", factList(about)) : null,
         perTypeSection(),
         deltaLog(log),
       ],
@@ -264,7 +264,7 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
     }
     // Screen-type lanes show frames at exactly the type size (d-081); the
     // components pseudo-lane (key null) keeps growing to content height.
-    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", onMeasured: () => measured(id) });
+    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", tools: { onEnter: () => canvas.focus(id), onDetails: () => canvas.select(id) }, onMeasured: () => measured(id) });
     f.setCaption(frameLabel(v), isChosen(v));
     f.variantId = v.id;
     frames.set(id, f);

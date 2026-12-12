@@ -6,7 +6,7 @@
 // the view after the first fit (d-045).
 // The inspector is a side sheet (bottom sheet on a phone), shown only for a selection
 // (class has-sel) or while Info is open with nothing selected (has-info). inspector(selId)
-// returns {title, chips, tools, sections}; the sheet adds the close button. Info toggles with
+// returns {title, subtitle?, chips, tools, sections}; the sheet adds the close button. Info toggles with
 // I or the pill's info button: the pill and the canvas talk over two document events,
 // "drift:info-toggle" (pill to canvas) and "drift:info-state" {open} (canvas to pill).
 // On a desktop the board slides to make room: when the sheet shows or hides and the view
@@ -14,6 +14,7 @@
 // moved the view it only pans a selected frame out from under the sheet. Esc steps back: leave focus, close help, close info, deselect, then onExit (else fit).
 
 import { h } from "/ui/js/dom.js";
+import { closeIcon } from "/ui/js/icons.js";
 import { worldDelta } from "/ui/js/board/arrange.js";
 import {
   cubicBezier, parseCubicBezier, parseDurationMs, tweenAt,
@@ -220,9 +221,9 @@ export function createCanvas(container, {
   function refreshInspector() {
     if (!inspectorEl) return;
     const grip = h("div", { class: "sheet-grip", "data-canvas-ignore": "" }, h("i"));
-    const { title, chips = [], tools = [], sections } = inspector(selId);
+    const { title, subtitle = null, chips = [], tools = [], sections } = inspector(selId);
     const head = h("div", { class: "sheet-top" }, [
-      h("h1", { class: "sheet-title" }, title),
+      h("div", { class: "sheet-heading" }, [h("h1", { class: "sheet-title" }, title), subtitle ? h("div", { class: "sheet-sub" }, subtitle) : null]),
       ...chips.filter(Boolean),
       h("span", { class: "sheet-tools" }, [...tools, h("button", { type: "button", class: "sheet-btn", title: "Close (Esc)", "aria-label": "Close", onclick: closeSheet }, closeIcon())]),
     ]);
@@ -297,16 +298,6 @@ export function createCanvas(container, {
   }
 
   const closeSheet = () => (selId !== null ? select(null) : closeInfo());
-
-  function closeIcon() {
-    const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 16 16");
-    svg.setAttribute("aria-hidden", "true");
-    const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
-    path.setAttribute("d", "M4 4l8 8M12 4l-8 8");
-    svg.appendChild(path);
-    return svg;
-  }
 
   // Info shows the entity card only while nothing is selected; a selection has its own card.
   function toggleInfo() {
@@ -672,7 +663,7 @@ export function createCanvas(container, {
   paint();
 
   return {
-    board, world, setItems, overlay, place, select, fit, refit, refreshInspector, dispose,
+    board, world, setItems, overlay, place, select, focus: focusItem, fit, refit, refreshInspector, dispose,
     selectedId: () => selId,
     focusedId: () => focusId,
     items: () => items,

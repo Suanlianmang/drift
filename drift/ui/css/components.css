@@ -215,6 +215,28 @@
   border-bottom: 1px solid #eeece8;
 }
 
+.sheet-heading {
+  min-width: 0;
+}
+
+.sheet-sub {
+  overflow: hidden;
+  margin-top: 2px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Only the phone's sheet-head row (see board.js) uses this wrapper. */
+.sheet-phone {
+  display: none;
+}
+
+.inspector-section.sheet-phone + .inspector-section {
+  border-top: 0;
+}
+
 .sheet-title {
   overflow: hidden;
   margin: 0;
@@ -927,6 +949,71 @@ path.conn {
   border-radius: 99px;
 }
 
+/* Enter and Details after the caption: shown on hover of the caption or frame, and on the selected frame. */
+.cap-tools {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 4px;
+  vertical-align: middle;
+  opacity: 0;
+  transition: opacity 150ms;
+}
+
+.board-frame:hover .cap-tools,
+.board-frame.selected .cap-tools,
+.board-frame.focused .cap-tools {
+  opacity: 1;
+}
+
+.cap-tool {
+  position: relative;
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.cap-tool:hover {
+  background: #0000000f;
+  color: var(--color-text);
+}
+
+.cap-tool svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cap-tool::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 9px;
+  border-radius: 99px;
+  background: #1d1d1f;
+  color: #fff;
+  font-size: 12px;
+  font-weight: var(--weight-regular);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms;
+}
+
+.cap-tool:hover::after {
+  opacity: 1;
+  transition-delay: 300ms;
+}
+
 /* Tidy and Shift+T: frames glide to their row (mock B #board.glide). */
 .board-world.glide .board-frame {
   transition: left 0.3s ease, top 0.3s ease;
@@ -1063,9 +1150,9 @@ path.conn {
     background: #0003;
   }
 
-  /* The sheet header (name, close) is desktop only: the sheet-head row below stands in for it. */
+  /* The sheet header (name, close) and the caption buttons are desktop only: the sheet-head row stands in for the header. */
   .sheet-top,
-  .sheet-body > .inspector-section:first-child > .section-title {
+  .cap-tools {
     display: none;
   }
 
@@ -1086,9 +1173,12 @@ path.conn {
     display: none;
   }
 
-  /* The variant section opens with the mock's sheet header; its desktop title, badge and buttons hide. */
-  .board-inspector .hd-desk {
-    display: none;
+  .sheet-phone {
+    display: block;
+  }
+
+  .inspector-section.sheet-phone + .inspector-section {
+    border-top: 1px solid #eeece8;
   }
 
   .sheet-head {

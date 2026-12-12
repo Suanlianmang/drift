@@ -5,23 +5,7 @@
 // and Structure sections, and the decision log.
 
 import { h } from "/ui/js/dom.js";
-
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-// The three-dot icon of the ⋯ button, drawn like the pill icons.
-function dotsIcon() {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("aria-hidden", "true");
-  for (const cx of [3.5, 8, 12.5]) {
-    const dot = document.createElementNS(SVG_NS, "circle");
-    dot.setAttribute("cx", cx);
-    dot.setAttribute("cy", 8);
-    dot.setAttribute("r", 0.6);
-    svg.appendChild(dot);
-  }
-  return svg;
-}
+import { dotsIcon } from "/ui/js/icons.js";
 
 export function sheetSection(title, ...children) {
   return h("div", { class: "inspector-section" }, [h("div", { class: "section-title" }, title), ...children.filter(Boolean)]);

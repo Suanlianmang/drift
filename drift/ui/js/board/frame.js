@@ -3,6 +3,7 @@
 // the page's real height is known.
 
 import { h } from "/ui/js/dom.js";
+import { enterIcon, infoIcon } from "/ui/js/icons.js";
 import { FRAME_W, MIN_H, START_H } from "/ui/js/board/layout.js";
 
 // width/height: the frame's width and starting height. Unless `fixed`, the
@@ -12,8 +13,9 @@ import { FRAME_W, MIN_H, START_H } from "/ui/js/board/layout.js";
 // dashed box that says "missing" and the type size, with no caption (mock B .stub).
 // na (with empty) draws the type's N/A stub instead: a tinted box that says "N/A" (mock B .stub.na).
 // sizeNote: a string turns the caption into mock B's .cap (name, size, Chosen pill); "" leaves the size out.
+// tools: {onEnter, onDetails} adds two small icon buttons after the caption, shown on hover and when selected.
 export function createFrame({
-  id, file, caption, onMeasured, width = FRAME_W, height = START_H, empty = false, na = false, fixed = false, sizeNote = null,
+  id, file, caption, onMeasured, width = FRAME_W, height = START_H, empty = false, na = false, fixed = false, sizeNote = null, tools = null,
 }) {
   if (!file) {
     const note = empty
@@ -29,11 +31,16 @@ export function createFrame({
   if (sizeNote !== null) {
     const name = h("span", { class: "cap-name" }, caption);
     const pill = h("span", { class: "cap-pill" }, "Chosen");
-    cap.replaceChildren(...(sizeNote === "" ? [name] : [name, h("span", { class: "cap-size" }, sizeNote)]));
+    // data-canvas-ignore: a press on the buttons neither drags the frame nor pans the board.
+    const toolBox = tools && h("span", { class: "cap-tools", "data-canvas-ignore": "" }, [
+      h("button", { type: "button", class: "cap-tool", "data-tip": "Enter  dbl-click", "aria-label": "Enter", onclick: tools.onEnter }, enterIcon()),
+      h("button", { type: "button", class: "cap-tool", "data-tip": "Details", "aria-label": "Details", onclick: tools.onDetails }, infoIcon()),
+    ]);
+    cap.replaceChildren(...(sizeNote === "" ? [name] : [name, h("span", { class: "cap-size" }, sizeNote)]), ...(toolBox ? [toolBox] : []));
     // The pill is in the caption only while chosen, so an unchosen caption reads as its name.
     setCaption = (label, chosen) => {
       name.textContent = label;
-      if (chosen) cap.appendChild(pill);
+      if (chosen) (toolBox ? toolBox.before(pill) : cap.appendChild(pill));
       else pill.remove();
     };
   }
