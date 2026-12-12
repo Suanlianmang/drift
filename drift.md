@@ -119,7 +119,7 @@ Then take a screenshot (`drift screenshot --type screen --id N`, or `--variant-i
 
 ## Feedback, hypothesis, focus, and re-orientation
 
-**User gives feedback on a result** → record the outcome immediately. Find the delta ID from `drift context --type T --id N` or the line `drift log` printed. Outcomes are the project's memory: `drift screens record-outcome --delta-id N --outcome "what happened"`.
+**User gives feedback on a result** → record the outcome immediately. Find the delta ID from `drift context --type T --id N` or the line `drift log` printed. Outcomes are the project's memory: `drift screens record-outcome --delta-id N --outcome accepted|rejected|revised`.
 
 **Hypothesis and focus** — set them when first working on an item or when the user states a goal:
 
@@ -159,7 +159,7 @@ Before finalising, check the design's empty, overflow, error and loading states.
 
 **Needs-review handoff** — when a design needs human judgment, run `drift screens needs-review --id N` (the dashboard highlights it). Clear it with `drift screens clear-needs-review --id N` when resolved.
 
-**Motion** — record easing/duration as params on a `motion` element, named `<name>-ease` / `<name>-duration`: `drift elements add --role motion --variant default` (i.e. `drift elements add motion`), `drift elements set --key motion/default --param card-ease --value "cubic-bezier(0.4, 0, 0.2, 1)"`, then `drift elements approve --scope global --key motion/default`. Designs use `var(--<name>-ease)` / `var(--<name>-duration)` in transitions and animations, never raw `cubic-bezier()` or ms/s values; lint flags them.
+**Motion** — record easing/duration as params on a `motion` element, named `<name>-ease` / `<name>-duration`: `drift elements add --role motion --variant default`, `drift elements set --key motion/default --param card-ease --value "cubic-bezier(0.4, 0, 0.2, 1)"`, then `drift elements approve --scope global --key motion/default`. Designs use `var(--<name>-ease)` / `var(--<name>-duration)` in transitions and animations, never raw `cubic-bezier()` or ms/s values; lint flags them.
 
 ---
 
@@ -183,7 +183,7 @@ drift context --type screen|component|flow --id N            # per-entity: state
 drift screens list
 drift screens add --name "..." [--description "..."] [--usage "..."] [--file "file.html" [--screen-type NAME]]
 drift screens show --id N
-drift screens set-status --id N --status exploring|approved|finalised [--force]
+drift screens set-status --id N --status exploring|approved|finalised
 drift screens set-rationale --id N --rationale "..."
 drift screens set-description --id N --description "..."
 drift screens rename --id N --name "..."
@@ -201,7 +201,7 @@ drift screens set-focus --id N --area "..."
 drift screens needs-review --id N
 drift screens clear-needs-review --id N
 drift screens change --id N --type T --target "..." --from "..." --to "..." [--reason "..."]
-drift screens record-outcome --delta-id N --outcome "..."
+drift screens record-outcome --delta-id N --outcome accepted|rejected|revised
 drift screens set-variant-rationale --variant-id N --rationale "..."
 drift screens flag-variant --variant-id N [--reason "..."]
 drift screens unflag-variant --variant-id N
@@ -247,12 +247,12 @@ drift screenshot --type screen --id N --js "document.querySelector(...).classLis
 drift screenshot --route elements                  # capture a dashboard page (server must be running)
 drift screenshot --route "#/element?key=button/primary"
 drift serve [--port N]             # per project; auto-picks a free port from N (default 7842) up
-drift serve --status               # this project's URL, or "not running" (exit 1); --json gives {state, port, pid}
+drift serve --status               # this project's URL, or "not running" (exit 1); `drift --json serve --status` gives {state, port, pid}
 drift serve --stop
 drift serve --restart
 drift update
 
-# Every command above also accepts a global --json flag for machine-readable output.
+# --json is a root option, placed before the command: drift --json screens show --id 1
 ```
 
 ## Screenshot options
@@ -312,7 +312,7 @@ Requires the server running. 404 if no screen matches the ID or the screen has n
 
 ## Updating drift
 
-`drift update` updates the CLI. To update this skill:
+`drift update` re-runs the installer (CLI, its dependencies, Chromium) and then reinstalls this skill. To update only the skill:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Suanlianmang/drift/main/skill-install.sh | bash
