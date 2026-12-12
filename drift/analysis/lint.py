@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from drift.analysis import var_scope
-from drift.analysis.normalize import find_raw_hex, find_root_custom_properties
+from drift.analysis.css import find_raw_hex, find_root_custom_properties
+from drift.analysis.scan import attribute_values
 from drift.analysis.var_scope import ParamsByKey, ScopeReport, VarScope
 
 _RE_FONT_WEIGHT = re.compile(r'font-weight\s*:\s*([0-9]{3}|normal|bold)', re.IGNORECASE)
@@ -31,9 +32,10 @@ class LintIssue:
 
 
 def check_no_raw_hex(text: str, file: str) -> list[LintIssue]:
-    """Flag raw hex color literals outside of CSS custom-property declarations."""
+    """Flag raw hex color literals in CSS (outside custom-property declarations
+    and var() fallbacks) and hex-valued attributes like SVG fill="#abc"."""
     issues = []
-    for match in find_raw_hex(text):
+    for match in find_raw_hex(text, attribute_values(text)):
         issues.append(LintIssue("no-raw-hex", file, f"raw hex color {match!r} — use a token or element param"))
     return issues
 

@@ -11,7 +11,7 @@ from typing import Iterable
 
 from drift import paths
 from drift.analysis import lint as lint_analysis
-from drift.analysis.normalize import parse_custom_properties
+from drift.analysis.css import parse_custom_properties
 from drift.analysis.scan import scan_html, shingle, structural_signature
 from drift.db import elements as elements_db
 from drift.db import entities as entities_db

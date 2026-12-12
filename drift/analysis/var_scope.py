@@ -11,12 +11,10 @@ resolve()/use_status() take already-resolved param data from the caller
 Shared by lint.py and `drift elements resolve`.
 """
 
-import bisect
-import html
 import re
 from typing import Iterable, Mapping, NamedTuple
 
-from drift.analysis.normalize import _RE_STYLE_ATTR_REGION, RuleBlock, css_rule_blocks, find_var_calls
+from drift.analysis.css import find_var_calls
 from drift.analysis.scan import scan_html
 from drift.capture import browser
 
@@ -31,7 +29,6 @@ class VarScope(NamedTuple):
     name: str                   # "--radius"
     fallback: str | None
     line: int
-    start: int
     context: str                # "rule" | "inline"
     selector: str | None        # rule prelude (None for inline)
     match: str                  # "matched" | "no-match" | "unsupported"
@@ -61,35 +58,13 @@ _RE_DYNAMIC_PSEUDO = re.compile(
 )
 
 
-def _innermost_block(sorted_blocks: list[RuleBlock], offset: int) -> RuleBlock | None:
-    """The smallest rule block containing `offset`. Blocks nest or are disjoint,
-    so scanning back from the last block starting at-or-before `offset`, the
-    first that contains it is the innermost."""
-    index = bisect.bisect_right(sorted_blocks, offset, key=lambda block: block.start) - 1
-    while index >= 0:
-        block = sorted_blocks[index]
-        if block.start <= offset < block.end:
-            return block
-        index -= 1
-    return None
-
-
 def _queryable(prelude: str | None) -> str | None:
     """The selector to ask the browser, or None if it can't be matched on its own
-    (non-style block, or a nested `&` rule)."""
+    (no selector of its own, or an `&` in it)."""
     if prelude is None or "&" in prelude:
         return None
     selector = _RE_DYNAMIC_PSEUDO.sub("", prelude).strip()
     return selector or None
-
-
-def _style_value_at(text: str, offset: int) -> str | None:
-    """The (unescaped) style="" value whose span holds `offset`."""
-    for m in _RE_STYLE_ATTR_REGION.finditer(text):
-        group = 1 if m.group(1) is not None else 2
-        if m.start(group) <= offset < m.end(group):
-            return html.unescape(m.group(group))
-    return None
 
 
 def _group(elements: list[dict]) -> tuple[Target, ...]:
@@ -122,31 +97,28 @@ def analyze(text: str, url: str | None) -> ScopeReport:
     its generic messages.
     """
     assert isinstance(text, str), f"text must be str: {type(text)!r}"
-    sorted_blocks = sorted(css_rule_blocks(text), key=lambda block: block.start)
-    placed = [(call, _innermost_block(sorted_blocks, call.start)) for call in find_var_calls(text)]
+    calls = find_var_calls(text)
 
     live = None
-    if url is not None and placed:
-        selectors = _dedupe(q for _, b in placed if b is not None and (q := _queryable(b.prelude)))
+    if url is not None and calls:
+        selectors = _dedupe(q for c in calls if c.context == "rule" and (q := _queryable(c.selector)))
         try:
             live = browser.var_targets(url, list(selectors))
         except browser.BrowserError:
             live = None
 
     uses = []
-    for call, block in placed:
-        context, prelude = ("rule", block.prelude) if block is not None else ("inline", None)
+    for call in calls:
         match, targets = "unsupported", ()
         if live is not None:
-            if block is not None:
-                query = _queryable(block.prelude)
+            if call.context == "rule":
+                query = _queryable(call.selector)
                 elements = live["matches"].get(query) if query else None
             else:
-                style = _style_value_at(text, call.start)
-                elements = [el for el in live["inline"] if el["style"] == style] if style is not None else None
+                elements = [el for el in live["inline"] if el["style"] == call.style]
             if elements is not None:
                 match, targets = ("matched", _group(elements)) if elements else ("no-match", ())
-        uses.append(VarScope(call.name, call.fallback, call.line, call.start, context, prelude, match, targets))
+        uses.append(VarScope(call.name, call.fallback, call.line, call.context, call.selector, match, targets))
 
     if live is not None:
         keys = _dedupe(k for k in live["keys"] if _is_key(k))

@@ -64,7 +64,7 @@ drift/
   data/            schema.sql, system.md template
   db/              connection + schema init, split by domain: entities, variants, elements,
                    prefs, deltas, positions, screen types, scan cache. SQL lives here, nowhere else.
-  analysis/        scan, lint, normalize, var_scope — str -> result functions;
+  analysis/        scan (selectolax), css (tinycss2), lint, var_scope — str -> result functions;
                    var_scope asks the browser which elements a selector hits
   capture/         browser.py — every headless-browser job (screenshots, lint matching), through Playwright
   server/          app.py (router/socket glue), api.py (pure handle(method,path,query,body)),
