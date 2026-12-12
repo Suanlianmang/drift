@@ -8,10 +8,32 @@ commands (set-parent on screens; link/unlink on components and flows).
 
 import argparse
 
+from drift.analysis.variant_ids import parse_variant_id
 from drift.db import entities as entities_db
 from drift.db import variants as variants_db
 from drift.db import deltas as deltas_db
 from drift.db.deltas import VALID_OUTCOME_TYPES
+
+def variant_id_arg(text: str) -> int:
+    """argparse type for every --variant-id style flag: a plain id, or a refusal naming the plain form."""
+    try:
+        return parse_variant_id(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def _own_variant(entity_type: str, variant_id: int) -> dict:
+    """{"variant": v} when the variant is of this entity type; else an error result."""
+    v = variants_db.get_variant(variant_id)
+    if v is None:
+        text = f"Error: {entity_type.capitalize()} variant {variant_id} not found."
+    elif v["entity_type"] != entity_type:
+        text = (f"Error: variant {variant_id} is a {v['entity_type']} variant; "
+                f"use `drift {v['entity_type']}s <command>`.")
+    else:
+        return {"variant": v}
+    return {"kind": "error", "text": text, "data": {"error": text}}
+
 
 _STATUS_CHOICES = ["exploring", "approved", "finalised"]
 _DELTA_TYPE_CHOICES = ["layout", "copy", "color", "spacing", "interaction", "other"]
@@ -122,28 +144,28 @@ def build_entity_subparser(sub, group_name: str, entity_type: str) -> None:
     p.add_argument("--outcome", required=True, choices=_OUTCOME_CHOICES)
 
     p = cmds.add_parser("select-variant", help="Set variant as selected")
-    p.add_argument("--variant-id", type=int, default=None, dest="variant_id")
+    p.add_argument("--variant-id", type=variant_id_arg, default=None, dest="variant_id")
     p.add_argument("--id", type=int, default=None)
     p.add_argument("--file", default=None)
     p.add_argument("--rationale", default=None, help="Override the rationale carried onto the parent")
 
     p = cmds.add_parser("set-variant-rationale", help="Set rationale on a variant")
-    p.add_argument("--variant-id", type=int, required=True, dest="variant_id")
+    p.add_argument("--variant-id", type=variant_id_arg, required=True, dest="variant_id")
     p.add_argument("--rationale", required=True)
 
     p = cmds.add_parser("flag-variant", help="Flag a variant as needs-revision")
-    p.add_argument("--variant-id", type=int, required=True, dest="variant_id")
+    p.add_argument("--variant-id", type=variant_id_arg, required=True, dest="variant_id")
     p.add_argument("--reason", default=None)
 
     cmds.add_parser("unflag-variant", help="Clear flag on a variant").add_argument(
-        "--variant-id", type=int, required=True, dest="variant_id"
+        "--variant-id", type=variant_id_arg, required=True, dest="variant_id"
     )
 
     p = cmds.add_parser("remove-variant", help="Delete a variant")
-    p.add_argument("--variant-id", type=int, required=True, dest="variant_id")
+    p.add_argument("--variant-id", type=variant_id_arg, required=True, dest="variant_id")
 
     p = cmds.add_parser("move-variant", help="Move a variant to a different parent")
-    p.add_argument("--variant-id", type=int, required=True, dest="variant_id")
+    p.add_argument("--variant-id", type=variant_id_arg, required=True, dest="variant_id")
     p.add_argument("--to", type=int, required=True, dest="to_id")
 
     p = cmds.add_parser("change", help="Record a design change delta")
@@ -189,7 +211,7 @@ def dispatch_entity(entity_type: str, args: argparse.Namespace) -> dict:
         first_file = getattr(args, "file", None)
         if first_file:
             variant = variants_db.create_variant(entity_type, item["id"], first_file, label="v1")
-            item = variants_db.select_variant(entity_type, variant["id"])
+            item = variants_db.select_variant(variant["id"])
             lines.append(f"  Added variant #{variant['id']}: {first_file}")
             lines.append(f"  Selected: {first_file}")
         return {"kind": "lines", "lines": lines, "data": item}
@@ -253,10 +275,11 @@ def dispatch_entity(entity_type: str, args: argparse.Namespace) -> dict:
                 text = f"Error: No variant with file '{args.file}' on {entity_type} #{args.id}."
                 return {"kind": "error", "text": text, "data": {"error": text}}
             variant_id = match["id"]
-        item = variants_db.select_variant(entity_type, variant_id)
-        if item is None:
-            text = f"Error: {entity_type.capitalize()} variant {variant_id} not found."
-            return {"kind": "error", "text": text, "data": {"error": text}}
+        else:
+            own = _own_variant(entity_type, variant_id)
+            if "variant" not in own:
+                return own
+        item = variants_db.select_variant(variant_id)
 
         # Carry the variant's rationale onto the parent when the parent has
         # none yet; --rationale always overrides; never clobber a non-empty
@@ -272,38 +295,38 @@ def dispatch_entity(entity_type: str, args: argparse.Namespace) -> dict:
         return {"kind": "message", "text": text, "data": item}
 
     if command == "set-variant-rationale":
-        v = variants_db.update_variant(entity_type, args.variant_id, rationale=args.rationale)
-        if v is None:
-            text = f"Error: {entity_type.capitalize()} variant {args.variant_id} not found."
-            return {"kind": "error", "text": text, "data": {"error": text}}
+        own = _own_variant(entity_type, args.variant_id)
+        if "variant" not in own:
+            return own
+        v = variants_db.update_variant(args.variant_id, rationale=args.rationale)
         return {"kind": "message", "text": f"{entity_type.capitalize()} variant #{v['id']} rationale updated.", "data": v}
 
     if command == "flag-variant":
-        v = variants_db.update_variant(entity_type, args.variant_id, flag="needs-revision", flag_reason=getattr(args, "reason", None))
-        if v is None:
-            text = f"Error: {entity_type.capitalize()} variant {args.variant_id} not found."
-            return {"kind": "error", "text": text, "data": {"error": text}}
+        own = _own_variant(entity_type, args.variant_id)
+        if "variant" not in own:
+            return own
+        v = variants_db.update_variant(args.variant_id, flag="needs-revision", flag_reason=getattr(args, "reason", None))
         return {"kind": "message", "text": f"{entity_type.capitalize()} variant #{v['id']} flagged: needs-revision", "data": v}
 
     if command == "unflag-variant":
-        v = variants_db.update_variant(entity_type, args.variant_id, flag=None, flag_reason=None)
-        if v is None:
-            text = f"Error: {entity_type.capitalize()} variant {args.variant_id} not found."
-            return {"kind": "error", "text": text, "data": {"error": text}}
+        own = _own_variant(entity_type, args.variant_id)
+        if "variant" not in own:
+            return own
+        v = variants_db.update_variant(args.variant_id, flag=None, flag_reason=None)
         return {"kind": "message", "text": f"{entity_type.capitalize()} variant #{v['id']} unflagged.", "data": v}
 
     if command == "remove-variant":
-        deleted = variants_db.delete_variant(entity_type, args.variant_id)
-        if not deleted:
-            text = f"Error: {entity_type.capitalize()} variant {args.variant_id} not found."
-            return {"kind": "error", "text": text, "data": {"error": text}}
+        own = _own_variant(entity_type, args.variant_id)
+        if "variant" not in own:
+            return own
+        variants_db.delete_variant(args.variant_id)
         return {"kind": "message", "text": f"{entity_type.capitalize()} variant #{args.variant_id} removed.", "data": {"deleted": True}}
 
     if command == "move-variant":
-        v = variants_db.move_variant(entity_type, args.variant_id, args.to_id)
-        if v is None:
-            text = f"Error: {entity_type.capitalize()} variant {args.variant_id} not found."
-            return {"kind": "error", "text": text, "data": {"error": text}}
+        own = _own_variant(entity_type, args.variant_id)
+        if "variant" not in own:
+            return own
+        v = variants_db.move_variant(args.variant_id, args.to_id)
         return {"kind": "message", "text": f"{entity_type.capitalize()} variant #{v['id']} moved to #{args.to_id}.", "data": v}
 
     if command == "change":

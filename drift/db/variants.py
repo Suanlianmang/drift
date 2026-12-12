@@ -1,12 +1,13 @@
 """
-db/variants.py — CRUD for screen_variants / component_variants / flow_variants.
+db/variants.py — CRUD for the variants table.
 
-Generic over entity_type for the same reason as db/entities.py: the three
-variant tables are identical in shape.
+One table holds the variants of screens, components and flows; each row has
+exactly one parent column set. After create, a variant is addressed by its
+plain id alone.
 """
 
-from drift.db import get_db, row_to_dict
-from drift.db.entities import ENTITY_TYPES, VARIANT_TABLE, FK_COLUMN, TABLE
+from drift.db import get_db
+from drift.db.entities import ENTITY_TYPES, FK_COLUMN, TABLE, get_entity, variant_dict
 
 _VALID_FIELDS = {"label", "ui_description", "notes", "rationale", "flag", "flag_reason"}
 _VALID_FLAGS = {None, "needs-revision"}
@@ -21,6 +22,11 @@ def _assert_positive_id(value: int, label: str) -> None:
     assert value > 0, f"{label} must be positive: {value}"
 
 
+def _fetch(conn, variant_id: int) -> dict | None:
+    row = conn.execute("SELECT * FROM variants WHERE id = ?", (variant_id,)).fetchone()
+    return None if row is None else variant_dict(row)
+
+
 def create_variant(entity_type: str, entity_id: int, file: str, label: str | None = None,
                     ui_description: str | None = None, notes: str | None = None,
                     rationale: str | None = None, db_path=None) -> dict:
@@ -29,67 +35,56 @@ def create_variant(entity_type: str, entity_id: int, file: str, label: str | Non
     _assert_positive_id(entity_id, "entity_id")
     assert file and file.strip(), "file must not be empty"
 
-    table = VARIANT_TABLE[entity_type]
     fk = FK_COLUMN[entity_type]
-    parent_table = TABLE[entity_type]
-
     conn = get_db(db_path)
-    exists = conn.execute(f"SELECT 1 FROM {parent_table} WHERE id = ?", (entity_id,)).fetchone()
+    exists = conn.execute(f"SELECT 1 FROM {TABLE[entity_type]} WHERE id = ?", (entity_id,)).fetchone()
     if exists is None:
         conn.close()
         raise ValueError(f"{entity_type.capitalize()} {entity_id} not found")
 
     cursor = conn.execute(
-        f"INSERT INTO {table} ({fk}, file, label, ui_description, notes, rationale) "
+        f"INSERT INTO variants ({fk}, file, label, ui_description, notes, rationale) "
         f"VALUES (?, ?, ?, ?, ?, ?)",
         (entity_id, file.strip(), label, ui_description, notes, rationale),
     )
     variant_id = cursor.lastrowid
-    assert variant_id is not None, f"INSERT into {table} returned no rowid"
+    assert variant_id is not None, "INSERT into variants returned no rowid"
     conn.commit()
-
-    row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (variant_id,)).fetchone()
+    variant = _fetch(conn, variant_id)
     conn.close()
-    assert row is not None, f"Newly created variant {variant_id} not found"
-    return row_to_dict(row)
+    assert variant is not None, f"Newly created variant {variant_id} not found"
+    return variant
 
 
-def select_variant(entity_type: str, variant_id: int, db_path=None) -> dict | None:
+def get_variant(variant_id: int, db_path=None) -> dict | None:
+    """The variant with this id (any type), or None."""
+    _assert_positive_id(variant_id, "variant_id")
+    conn = get_db(db_path)
+    variant = _fetch(conn, variant_id)
+    conn.close()
+    return variant
+
+
+def select_variant(variant_id: int, db_path=None) -> dict | None:
     """Set a variant's file as the parent entity's selected_file.
 
     Returns the updated parent entity dict, or None if the variant is not found.
     """
-    _assert_entity_type(entity_type)
-    _assert_positive_id(variant_id, "variant_id")
-
-    table = VARIANT_TABLE[entity_type]
-    fk = FK_COLUMN[entity_type]
-    parent_table = TABLE[entity_type]
+    variant = get_variant(variant_id, db_path)
+    if variant is None:
+        return None
+    entity_type, entity_id = variant["entity_type"], variant["entity_id"]
+    assert variant["file"], "variant has empty file"
 
     conn = get_db(db_path)
-    row = conn.execute(f"SELECT {fk} AS entity_id, file FROM {table} WHERE id = ?", (variant_id,)).fetchone()
-    if row is None:
-        conn.close()
-        return None
-
-    entity_id = row["entity_id"]
-    file = row["file"]
-    assert entity_id is not None, "variant has null parent id"
-    assert file, "variant has empty file"
-
-    conn.execute(
-        f"UPDATE {parent_table} SET selected_file = ? WHERE id = ?", (file, entity_id)
-    )
+    conn.execute(f"UPDATE {TABLE[entity_type]} SET selected_file = ? WHERE id = ?", (variant["file"], entity_id))
     conn.commit()
     conn.close()
-
-    from drift.db.entities import get_entity
     return get_entity(entity_type, entity_id, db_path)
 
 
-def update_variant(entity_type: str, variant_id: int, db_path=None, **fields) -> dict | None:
+def update_variant(variant_id: int, db_path=None, **fields) -> dict | None:
     """Update allowed fields on a variant. Returns updated variant or None."""
-    _assert_entity_type(entity_type)
     _assert_positive_id(variant_id, "variant_id")
     assert fields, "at least one field required"
     # Whitelist gates what column names get interpolated into the UPDATE
@@ -101,69 +96,59 @@ def update_variant(entity_type: str, variant_id: int, db_path=None, **fields) ->
     if "flag" in fields and fields["flag"] not in _VALID_FLAGS:
         raise ValueError(f"invalid flag: {fields['flag']!r}")
 
-    table = VARIANT_TABLE[entity_type]
     assignments = ", ".join(f"{c} = ?" for c in fields)
     values = list(fields.values()) + [variant_id]
 
     conn = get_db(db_path)
-    cursor = conn.execute(f"UPDATE {table} SET {assignments} WHERE id = ?", values)
+    cursor = conn.execute(f"UPDATE variants SET {assignments} WHERE id = ?", values)
     if cursor.rowcount == 0:
         conn.close()
         return None
     conn.commit()
-    row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (variant_id,)).fetchone()
+    variant = _fetch(conn, variant_id)
     conn.close()
-    return row_to_dict(row)
+    return variant
 
 
-def delete_variant(entity_type: str, variant_id: int, db_path=None) -> bool:
+def delete_variant(variant_id: int, db_path=None) -> bool:
     """Delete a variant by id. Returns True if a row was deleted."""
-    _assert_entity_type(entity_type)
     _assert_positive_id(variant_id, "variant_id")
-    table = VARIANT_TABLE[entity_type]
-
     conn = get_db(db_path)
-    cursor = conn.execute(f"DELETE FROM {table} WHERE id = ?", (variant_id,))
+    cursor = conn.execute("DELETE FROM variants WHERE id = ?", (variant_id,))
     deleted = cursor.rowcount > 0
     conn.commit()
     conn.close()
     return deleted
 
 
-def move_variant(entity_type: str, variant_id: int, to_entity_id: int, db_path=None) -> dict | None:
-    """Move a variant to a different parent entity of the same type."""
-    _assert_entity_type(entity_type)
+def move_variant(variant_id: int, to_entity_id: int, db_path=None) -> dict | None:
+    """Move a variant to a different parent entity of its own type. None if the variant is missing."""
     _assert_positive_id(variant_id, "variant_id")
     _assert_positive_id(to_entity_id, "to_entity_id")
 
-    table = VARIANT_TABLE[entity_type]
-    fk = FK_COLUMN[entity_type]
-    parent_table = TABLE[entity_type]
-
     conn = get_db(db_path)
-    exists = conn.execute(f"SELECT 1 FROM {parent_table} WHERE id = ?", (to_entity_id,)).fetchone()
+    variant = _fetch(conn, variant_id)
+    if variant is None:
+        conn.close()
+        return None
+    entity_type = variant["entity_type"]
+    exists = conn.execute(f"SELECT 1 FROM {TABLE[entity_type]} WHERE id = ?", (to_entity_id,)).fetchone()
     if exists is None:
         conn.close()
         raise ValueError(f"{entity_type.capitalize()} {to_entity_id} not found")
 
-    cursor = conn.execute(f"UPDATE {table} SET {fk} = ? WHERE id = ?", (to_entity_id, variant_id))
-    if cursor.rowcount == 0:
-        conn.close()
-        return None
+    conn.execute(f"UPDATE variants SET {FK_COLUMN[entity_type]} = ? WHERE id = ?", (to_entity_id, variant_id))
     conn.commit()
-    row = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (variant_id,)).fetchone()
+    moved = _fetch(conn, variant_id)
     conn.close()
-    return row_to_dict(row)
+    return moved
 
 
-def update_variant_screenshot(entity_type: str, variant_id: int, screenshot_path: str, db_path=None) -> bool:
-    """Set the screenshot field on a variant of a known type."""
-    _assert_entity_type(entity_type)
+def update_variant_screenshot(variant_id: int, screenshot_path: str, db_path=None) -> bool:
+    """Set the screenshot field on a variant."""
     _assert_positive_id(variant_id, "variant_id")
-    table = VARIANT_TABLE[entity_type]
-
     conn = get_db(db_path)
-    cursor = conn.execute(f"UPDATE {table} SET screenshot = ? WHERE id = ?", (screenshot_path, variant_id))
+    cursor = conn.execute("UPDATE variants SET screenshot = ? WHERE id = ?", (screenshot_path, variant_id))
     conn.commit()
     conn.close()
     return cursor.rowcount > 0

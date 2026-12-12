@@ -15,11 +15,6 @@ from drift.db import get_db, row_to_dict
 ENTITY_TYPES = ("screen", "component", "flow")
 
 TABLE = {"screen": "screens", "component": "components", "flow": "flows"}
-VARIANT_TABLE = {
-    "screen": "screen_variants",
-    "component": "component_variants",
-    "flow": "flow_variants",
-}
 FK_COLUMN = {
     "screen": "screen_id",
     "component": "component_id",
@@ -42,18 +37,31 @@ def _assert_positive_id(value: int, label: str) -> None:
     assert value > 0, f"{label} must be positive: {value}"
 
 
+def variant_dict(row: sqlite3.Row) -> dict:
+    """A variants row as a dict: the one set parent column stays, the two NULL ones go; adds entity_type/entity_id."""
+    d = row_to_dict(row)
+    set_types = [t for t, col in FK_COLUMN.items() if d[col] is not None]
+    assert len(set_types) == 1, f"variant {d['id']} must have exactly one parent"
+    entity_type = set_types[0]
+    for t, col in FK_COLUMN.items():
+        if t != entity_type:
+            del d[col]
+    d["entity_type"] = entity_type
+    d["entity_id"] = d[FK_COLUMN[entity_type]]
+    return d
+
+
 def _fetch_variants(conn: sqlite3.Connection, entity_type: str, entity_id: int) -> list[dict]:
-    table = VARIANT_TABLE[entity_type]
     fk = FK_COLUMN[entity_type]
     cursor = conn.execute(
-        f"SELECT v.*, p.x AS pos_x, p.y AS pos_y FROM {table} v "
-        f"LEFT JOIN board_positions p ON p.entity_type = ? AND p.variant_id = v.id "
+        f"SELECT v.*, p.x AS pos_x, p.y AS pos_y FROM variants v "
+        f"LEFT JOIN board_positions p ON p.variant_id = v.id "
         f"WHERE v.{fk} = ? ORDER BY v.created_at, v.id",
-        (entity_type, entity_id),
+        (entity_id,),
     )
     out = []
     for r in cursor.fetchall():
-        d = row_to_dict(r)
+        d = variant_dict(r)
         x, y = d.pop("pos_x"), d.pop("pos_y")
         d["pos"] = None if x is None else {"x": x, "y": y}
         out.append(d)

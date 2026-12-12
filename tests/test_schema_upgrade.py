@@ -68,7 +68,7 @@ class SchemaUpgradeTests(unittest.TestCase):
         self.assertEqual(_version(old), migrate.LATEST)
         conn = sqlite3.connect(old)
         self.assertEqual(conn.execute("SELECT name FROM screens").fetchall(), [("Home",)])
-        self.assertEqual(conn.execute("SELECT file FROM screen_variants").fetchall(), [("a.html",)])
+        self.assertEqual(conn.execute("SELECT file FROM variants").fetchall(), [("a.html",)])
         conn.close()
         fresh = d / "fresh.db"
         conn = sqlite3.connect(fresh, isolation_level=None)

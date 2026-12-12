@@ -202,7 +202,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
 
   async function selectVariant(variant) {
     try {
-      await api.selectVariant(entityType, variant.id);
+      await api.selectVariant(variant.id);
       // Success broadcasts an SSE "reload"; data() below patches the board in place.
     } catch (err) {
       win.alert(`Failed to select variant: ${err.message}`);

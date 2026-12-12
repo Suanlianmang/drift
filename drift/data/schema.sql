@@ -54,9 +54,11 @@ CREATE TABLE IF NOT EXISTS flows (
     updated_at    TEXT DEFAULT (datetime('now'))
 );
 
-CREATE TABLE IF NOT EXISTS screen_variants (
+CREATE TABLE IF NOT EXISTS variants (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
-    screen_id      INTEGER NOT NULL REFERENCES screens(id) ON DELETE CASCADE,
+    screen_id      INTEGER REFERENCES screens(id) ON DELETE CASCADE,
+    component_id   INTEGER REFERENCES components(id) ON DELETE CASCADE,
+    flow_id        INTEGER REFERENCES flows(id) ON DELETE CASCADE,
     file           TEXT NOT NULL,
     label          TEXT,
     ui_description TEXT,
@@ -65,36 +67,12 @@ CREATE TABLE IF NOT EXISTS screen_variants (
     rationale      TEXT,
     flag           TEXT,
     flag_reason    TEXT,
-    created_at     TEXT DEFAULT (datetime('now'))
+    created_at     TEXT DEFAULT (datetime('now')),
+    CHECK ((screen_id IS NOT NULL) + (component_id IS NOT NULL) + (flow_id IS NOT NULL) = 1)
 );
-
-CREATE TABLE IF NOT EXISTS component_variants (
-    id             INTEGER PRIMARY KEY AUTOINCREMENT,
-    component_id   INTEGER NOT NULL REFERENCES components(id) ON DELETE CASCADE,
-    file           TEXT NOT NULL,
-    label          TEXT,
-    ui_description TEXT,
-    screenshot     TEXT,
-    notes          TEXT,
-    rationale      TEXT,
-    flag           TEXT,
-    flag_reason    TEXT,
-    created_at     TEXT DEFAULT (datetime('now'))
-);
-
-CREATE TABLE IF NOT EXISTS flow_variants (
-    id             INTEGER PRIMARY KEY AUTOINCREMENT,
-    flow_id        INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
-    file           TEXT NOT NULL,
-    label          TEXT,
-    ui_description TEXT,
-    screenshot     TEXT,
-    notes          TEXT,
-    rationale      TEXT,
-    flag           TEXT,
-    flag_reason    TEXT,
-    created_at     TEXT DEFAULT (datetime('now'))
-);
+CREATE INDEX IF NOT EXISTS idx_variants_screen ON variants(screen_id);
+CREATE INDEX IF NOT EXISTS idx_variants_component ON variants(component_id);
+CREATE INDEX IF NOT EXISTS idx_variants_flow ON variants(flow_id);
 
 CREATE TABLE IF NOT EXISTS flow_screens (
     flow_id   INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
@@ -110,7 +88,7 @@ CREATE TABLE IF NOT EXISTS component_usage (
     component_id INTEGER NOT NULL REFERENCES components(id) ON DELETE CASCADE,
     screen_id    INTEGER NOT NULL REFERENCES screens(id) ON DELETE CASCADE,
     origin       TEXT NOT NULL DEFAULT 'manual' CHECK(origin IN ('manual','scanned')),
-    variant_id   INTEGER,
+    variant_id   INTEGER REFERENCES variants(id) ON DELETE SET NULL,
     file         TEXT,
     UNIQUE(component_id, screen_id, origin, file)
 );
@@ -123,7 +101,7 @@ CREATE TABLE IF NOT EXISTS deltas (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     entity_type  TEXT NOT NULL CHECK(entity_type IN ('screen','component','flow')),
     entity_id    INTEGER NOT NULL,
-    variant_id   INTEGER,
+    variant_id   INTEGER REFERENCES variants(id) ON DELETE SET NULL,
     type         TEXT NOT NULL,
     target       TEXT,
     from_val     TEXT,
@@ -293,39 +271,18 @@ CREATE TABLE IF NOT EXISTS color_combo_members (
 
 -- ---------------------------------------------------------------------------
 -- Board positions (g-016): where a variant frame sits on its entity's board.
--- Keyed (entity_type, variant_id); rows go away with their variant (triggers).
+-- Keyed by variant id; a row goes with its variant (FK) or when it moves parent (trigger).
 -- ---------------------------------------------------------------------------
 
 CREATE TABLE IF NOT EXISTS board_positions (
-    entity_type TEXT    NOT NULL CHECK (entity_type IN ('screen', 'component')),
-    variant_id  INTEGER NOT NULL CHECK (variant_id > 0),
-    x           REAL    NOT NULL CHECK (x BETWEEN -1e9 AND 1e9),
-    y           REAL    NOT NULL CHECK (y BETWEEN -1e9 AND 1e9),
-    PRIMARY KEY (entity_type, variant_id)
+    variant_id INTEGER PRIMARY KEY REFERENCES variants(id) ON DELETE CASCADE,
+    x          REAL    NOT NULL CHECK (x BETWEEN -1e9 AND 1e9),
+    y          REAL    NOT NULL CHECK (y BETWEEN -1e9 AND 1e9)
 ) WITHOUT ROWID;
 
-CREATE TRIGGER IF NOT EXISTS board_positions_screen_variant_delete
-AFTER DELETE ON screen_variants
+CREATE TRIGGER IF NOT EXISTS board_positions_variant_move
+AFTER UPDATE OF screen_id, component_id, flow_id ON variants
+WHEN NEW.screen_id IS NOT OLD.screen_id OR NEW.component_id IS NOT OLD.component_id OR NEW.flow_id IS NOT OLD.flow_id
 BEGIN
-    DELETE FROM board_positions WHERE entity_type = 'screen' AND variant_id = OLD.id;
-END;
-
-CREATE TRIGGER IF NOT EXISTS board_positions_component_variant_delete
-AFTER DELETE ON component_variants
-BEGIN
-    DELETE FROM board_positions WHERE entity_type = 'component' AND variant_id = OLD.id;
-END;
-
-CREATE TRIGGER IF NOT EXISTS board_positions_screen_variant_move
-AFTER UPDATE OF screen_id ON screen_variants
-WHEN NEW.screen_id IS NOT OLD.screen_id
-BEGIN
-    DELETE FROM board_positions WHERE entity_type = 'screen' AND variant_id = OLD.id;
-END;
-
-CREATE TRIGGER IF NOT EXISTS board_positions_component_variant_move
-AFTER UPDATE OF component_id ON component_variants
-WHEN NEW.component_id IS NOT OLD.component_id
-BEGIN
-    DELETE FROM board_positions WHERE entity_type = 'component' AND variant_id = OLD.id;
+    DELETE FROM board_positions WHERE variant_id = OLD.id;
 END;

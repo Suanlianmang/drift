@@ -270,7 +270,7 @@ drift add-variant --type screen|component|flow --id N --file "file.html" [--labe
 drift add-variant --type screen|component|flow --id N --from-variant-id N [--label "..."]   # copy an existing variant's file
 # Note: --file accepts absolute paths — drift copies the file into .drift/design/ automatically
 drift screenshot --type screen|component|flow --id N [--width 1280] [--height 800]
-drift screenshot --variant-id N                                                      # capture a specific variant directly (--type only if N exists in 2+ types)
+drift screenshot --variant-id N                                                      # capture a specific variant (plain id)
 drift screenshot --type screen --id N --class ".selector:classname"                  # add class before capture (repeatable)
 drift screenshot --type screen --id N --js "document.querySelector(...).classList.add('expanded')"
 drift screenshot --route elements                  # capture a dashboard page (server must be running)
@@ -295,7 +295,7 @@ drift screenshot --type screen --id 1 \
   --js "document.querySelector('#headerControls').style.display='none'"
 ```
 
-`--route` captures a dashboard page (elements list, element detail, anything behind a `#/...` hash route) instead of a design file. `--route`, `--element`, `--js`, `--class`, and `compare` need this project's server running (`drift serve`); they fail with a plain error otherwise.
+`--route` captures a dashboard page (elements list, element detail, anything behind a `#/...` hash route) instead of a design file. `--route`, `--element`, `--js`, `--class`, and `drift compare --variant-ids 24,31` (a contact-sheet PNG of 1-4 variants, plain ids) need this project's server running (`drift serve`); they fail with a plain error otherwise.
 
 ## Dashboard
 

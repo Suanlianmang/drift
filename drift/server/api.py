@@ -125,8 +125,8 @@ _RE_ENTITY_LIST = re.compile(r"^/api/(screens|components|flows)$")
 _RE_ENTITY_ITEM = re.compile(r"^/api/(screens|components|flows)/(\d+)$")
 _RE_SCREEN_PARENT = re.compile(r"^/api/screens/(\d+)/parent$")
 _RE_ENTITY_VARIANTS = re.compile(r"^/api/(screens|components|flows)/(\d+)/variants$")
-_RE_VARIANT_SELECT = re.compile(r"^/api/(screen|component|flow)-variants/(\d+)/select$")
-_RE_VARIANT_ITEM = re.compile(r"^/api/(screen|component|flow)-variants/(\d+)$")
+_RE_VARIANT_SELECT = re.compile(r"^/api/variants/(\d+)/select$")
+_RE_VARIANT_ITEM = re.compile(r"^/api/variants/(\d+)$")
 _RE_COMPONENT_LINK = re.compile(r"^/api/components/(\d+)/link-screen$")
 _RE_FLOW_LINK = re.compile(r"^/api/flows/(\d+)/link-screen$")
 _RE_ENTITY_POSITIONS = re.compile(r"^/api/(screens|components)/(\d+)/positions$")
@@ -193,17 +193,16 @@ def handle(method: str, path: str, query: dict, body: bytes, db_path=None) -> Re
 
     match = _RE_VARIANT_SELECT.match(path)
     if match and method == "PUT":
-        entity = variants_db.select_variant(match.group(1), int(match.group(2)), db_path)
+        entity = variants_db.select_variant(int(match.group(1)), db_path)
         return _json_response(entity) if entity else _error("variant not found", 404)
 
     match = _RE_VARIANT_ITEM.match(path)
     if match:
-        entity_type = match.group(1)
-        variant_id = int(match.group(2))
-        if method == "PUT":
-            return _update_variant(entity_type, variant_id, data, db_path)
+        variant_id = int(match.group(1))
+        if method == "PATCH":
+            return _update_variant(variant_id, data, db_path)
         if method == "DELETE":
-            deleted = variants_db.delete_variant(entity_type, variant_id, db_path)
+            deleted = variants_db.delete_variant(variant_id, db_path)
             return _json_response({"deleted": True}) if deleted else _error("not found", 404)
 
     match = _RE_COMPONENT_LINK.match(path)
@@ -304,7 +303,7 @@ def _create_entity(entity_type: str, data: dict, db_path) -> Response:
     if first_file:
         try:
             variant = variants_db.create_variant(entity_type, entity["id"], first_file, label="v1", db_path=db_path)
-            variants_db.select_variant(entity_type, variant["id"], db_path)
+            variants_db.select_variant(variant["id"], db_path)
             entity = entities_db.get_entity(entity_type, entity["id"], db_path)
         except (ValueError, AssertionError) as exc:
             return _error(str(exc))
@@ -383,12 +382,12 @@ def _save_positions(entity_type: str, entity_id: int, data: dict, db_path) -> Re
 _VARIANT_ALLOWED_FIELDS = {"label", "ui_description", "notes", "rationale", "flag", "flag_reason"}
 
 
-def _update_variant(entity_type: str, variant_id: int, data: dict, db_path) -> Response:
+def _update_variant(variant_id: int, data: dict, db_path) -> Response:
     clean = {k: v for k, v in data.items() if k in _VARIANT_ALLOWED_FIELDS}
     if not clean:
         return _error("No allowed fields")
     try:
-        result = variants_db.update_variant(entity_type, variant_id, db_path, **clean)
+        result = variants_db.update_variant(variant_id, db_path, **clean)
     except (ValueError, AssertionError) as exc:
         return _error(str(exc))
     return _json_response(result) if result else _error("not found", 404)

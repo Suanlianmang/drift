@@ -33,7 +33,9 @@ export const api = {
   setScreenParent: (id, parentId) => request("PUT", `/api/screens/${id}/parent`, { parent_id: parentId }),
   linkScreen: (type, id, screenId) => request("POST", `/api/${type}s/${id}/link-screen`, { screen_id: screenId }),
   unlinkScreen: (type, id, screenId) => request("DELETE", `/api/${type}s/${id}/link-screen`, { screen_id: screenId }),
-  selectVariant: (entityType, variantId) => request("PUT", `/api/${entityType}-variants/${variantId}/select`),
+  selectVariant: (variantId) => request("PUT", `/api/variants/${variantId}/select`),
+  updateVariant: (variantId, fields) => request("PATCH", `/api/variants/${variantId}`, fields),
+  deleteVariant: (variantId) => request("DELETE", `/api/variants/${variantId}`),
 
   // positions: [{variant_id, x, y}], lane-relative world px; replaces the entity's set.
   savePositions: (entityType, id, positions) => request("PUT", `/api/${entityType}s/${id}/positions`, { positions }),
