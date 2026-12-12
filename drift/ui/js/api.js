@@ -48,5 +48,4 @@ export const api = {
   forkElement: (id, body) => request("POST", `/api/elements/${id}/fork`, body),
   elementUsage: (id) => request("GET", `/api/elements/${id}/usage`),
 
-  colorCombos: (limit) => request("GET", `/api/colors/combos${limit ? `?limit=${limit}` : ""}`),
 };

@@ -219,74 +219,6 @@ def _format_context(result: dict) -> list[str]:
     if entity_type == "component":
         lines += ["", "Rule: components are late extractions — register only when the same UI is confirmed in 2+ approved/finalised screens."]
 
-    lines += ["", "RECENT CHANGES (last 5):"]
-    deltas = result["deltas"]
-    if deltas:
-        for d in deltas:
-            date_str = (d.get("created_at") or "")[:10]
-            change_str = f"{d.get('from_val') or ''!r} → {d.get('to_val') or ''!r}" if (d.get("from_val") or d.get("to_val")) else ""
-            target_str = f"{d.get('target') or ''}: {change_str}" if change_str else (d.get("target") or "")
-            lines.append(f"  {date_str}  {d['type']}   {target_str}")
-            if d.get("reason"):
-                lines.append(f"              Reason:  {d['reason']}")
-            lines.append(f"              Outcome: {d.get('outcome_type') or 'not recorded'}")
-    else:
-        lines.append("  (none)")
-
-    lines += ["", "--- GENERATE AGAINST THIS ---",
-              "Constraints above are not suggestions. Generate from evidence, not from scratch.",
-              "State which patterns constrain this iteration before proposing anything.",
-              "------------------------------"]
-    return lines
-
-
-def _format_start(result: dict) -> list[str]:
-    lines = ["=== SESSION START ===", "", "NEEDS REVIEW"]
-    if result["needs_review"]:
-        for entity_type, item in result["needs_review"]:
-            suffix = f" — {item['hypothesis']}" if item.get("hypothesis") else ""
-            lines.append(f"  {entity_type:<10} #{item['id']}  {item['name']}{suffix}")
-    else:
-        lines.append("  (none)")
-
-    lines += ["", "ACTIVE HYPOTHESES"]
-    if result["hypotheses"]:
-        for entity_type, item in result["hypotheses"]:
-            lines.append(f"  {entity_type:<10} #{item['id']}  {item['name']}  — \"{item['hypothesis']}\"")
-    else:
-        lines.append("  (none)")
-
-    lines += ["", "OPEN (no variants yet)"]
-    if result["open_items"]:
-        for entity_type, item in result["open_items"]:
-            lines.append(f"  {entity_type:<10} #{item['id']}  {item['name']}")
-    else:
-        lines.append("  (none)")
-
-    for title, key in (("RECENT REJECTIONS (last 7 days)", "rejections"), ("RECENT APPROVALS (last 7 days)", "approvals")):
-        lines += ["", title]
-        if result[key]:
-            for d in result[key]:
-                date_str = (d.get("created_at") or "")[:10]
-                reason = d.get("reason") or d.get("target") or ""
-                verb = "rejected" if key == "rejections" else "accepted"
-                lines.append(f"  {date_str}  {d['entity_type']} #{d['entity_id']}  \"{reason}\" → {verb}")
-        else:
-            lines.append("  (none)")
-
-    lines += ["", "---", "Run `drift context --type <type> --id <id>` before iterating on any item.",
-              "State constraints. State the test. Then generate."]
-    return lines
-
-
-def _format_explain(result: dict) -> list[str]:
-    item, entity_type = result["item"], result["entity_type"]
-    lines = [f"=== EXPLAIN: {entity_type.capitalize()} #{item['id']} — {item['name']} ==="]
-    lines.append(f"Status:     {item['status']}")
-    lines.append(f"Selected:   {item.get('selected_file') or '(none)'}")
-    lines.append(f"Hypothesis: {item.get('hypothesis') or '(not set)'}")
-    lines.append(f"Focus:      {item.get('focus') or '(not set)'}")
-
     lines += ["", "WHAT WE'VE TRIED:"]
     deltas = result["deltas"]
     if deltas:
@@ -297,29 +229,20 @@ def _format_explain(result: dict) -> list[str]:
             lines.append(f"  #{d['id']}  {date_str}  {d['type']}  {target_str}")
             if d.get("reason"):
                 lines.append(f"        Reason:  {d['reason']}")
-            lines.append(f"        Outcome: {d.get('outcome_type') or '(none)'}")
-    else:
-        lines.append("  (none)")
-
-    lines += ["", "VARIANTS:"]
-    variants = item.get("variants", [])
-    if variants:
-        for v in variants:
-            marker = _selected_marker(v, item.get("selected_file"))
-            label_str = f" [{v['label']}]" if v.get("label") else ""
-            rat = f"  rationale: {v['rationale']}" if v.get("rationale") else ""
-            flag = f"  [needs-revision: {v.get('flag_reason') or ''}]" if v.get("flag") else ""
-            lines.append(f"  {marker} {v['file']}{label_str}{rat}{flag}")
+            lines.append(f"        Outcome: {d.get('outcome_type') or 'not recorded'}")
     else:
         lines.append("  (none)")
 
     open_questions = [d for d in deltas if not d.get("outcome_type")]
-    lines += ["", "OPEN QUESTIONS:"]
     if open_questions:
+        lines += ["", "OPEN QUESTIONS (no outcome recorded):"]
         for d in open_questions:
-            lines.append(f"  #{d['id']}  {d['type']}  {d.get('target') or ''} — no outcome recorded")
-    else:
-        lines.append("  (none)")
+            lines.append(f"  #{d['id']}  {d['type']}  {d.get('target') or ''}")
+
+    lines += ["", "--- GENERATE AGAINST THIS ---",
+              "Constraints above are not suggestions. Generate from evidence, not from scratch.",
+              "State which patterns constrain this iteration before proposing anything.",
+              "------------------------------"]
     return lines
 
 
@@ -349,22 +272,6 @@ def _format_element_detail(result: dict) -> list[str]:
     return lines
 
 
-def _format_colors_combos(result: dict) -> list[str]:
-    lines = [f"=== COLOR COMBOS ({len(result['combos'])}) ==="]
-    for combo in result["combos"]:
-        hexes = " ".join(c["hex"] for c in combo["colors"])
-        lines.append(f"  #{combo['id']} {combo['name']}  {hexes}")
-    return lines
-
-
-def _format_checklist(result: dict) -> list[str]:
-    lines = [f"=== CHECKLIST: {result['entity_type']} #{result['entity_id']} ==="]
-    for item in result["items"]:
-        marker = {"done": "✓", "na": "-", "pending": " "}[item["status"]]
-        lines.append(f"  [{marker}] {item['item']}")
-    return lines
-
-
 def _format_lines(result: dict) -> list[str]:
     return result["lines"]
 
@@ -376,11 +283,7 @@ _FORMATTERS = {
     "entity_detail": _format_entity_detail,
     "tree": _format_tree,
     "context": _format_context,
-    "start": _format_start,
-    "explain": _format_explain,
     "elements_list": _format_elements_list,
     "element_detail": _format_element_detail,
-    "colors_combos": _format_colors_combos,
-    "checklist": _format_checklist,
     "lines": _format_lines,
 }

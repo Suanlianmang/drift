@@ -17,14 +17,7 @@ export function entityActions(type, entity, { api, win = window, navigate, onBoa
   };
 
   async function setStatus(status) {
-    try {
-      await api.updateEntity(type, id, { status });
-    } catch (err) {
-      const pending = err.status === 400 ? err.data?.pending : null;
-      if (!pending) throw err;
-      const ok = win.confirm(`${name} has pending checklist items: ${pending.join(", ")}. Finalise anyway?`);
-      if (ok) await api.updateEntity(type, id, { status: "finalised", force: true });
-    }
+    await api.updateEntity(type, id, { status });
   }
 
   async function rename() {

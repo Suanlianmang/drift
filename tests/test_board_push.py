@@ -1,5 +1,5 @@
 """
-tests/test_board_push.py — acceptance tests for t-048 (board drag and push, g-016).
+tests/test_board_push.py — the board's drag and push rules.
 
 Real board in headless Chrome (skipped without Chrome, d-046): synthetic pointer
 events in small screen-px steps go through canvas.js -> board.js -> arrange.js,
@@ -8,12 +8,17 @@ in lane world px; frames are 1440 x 900 (tests/js/design/grow.html).
 """
 
 import html
+import http.server
 import json
 import re
+import threading
 import unittest
+from pathlib import Path
 
 from drift.capture import chrome
-from tests import test_board_core as _core
+
+UI = Path(__file__).resolve().parent.parent / "drift" / "ui"
+HARNESS_DIR = Path(__file__).resolve().parent / "js"
 
 GAP = 110
 EPS = 0.5  # style.left/top round world px in the DOM
@@ -34,8 +39,27 @@ def _across(p, q, a):
 
 
 @unittest.skipUnless(chrome.find_chrome(), "Chrome not installed")
-class BoardPush(_core.ZoomHarness):
-    test_zoom_sse_and_keys_modules_in_chrome = None  # inherited; not ours
+class BoardPush(unittest.TestCase):
+    def setUp(self):
+        ui, harness = UI, HARNESS_DIR
+
+        class H(http.server.SimpleHTTPRequestHandler):
+            def translate_path(self, path):
+                path = path.split("?")[0]
+                if path.startswith("/ui/"):
+                    return str(ui / path[len("/ui/"):])
+                return str(harness / path.lstrip("/"))
+
+            def log_message(self, *a):
+                pass
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self._stop)
+
+    def _stop(self):
+        self.srv.shutdown()
+        self.srv.server_close()
 
     def _page(self, page):
         url = f"http://127.0.0.1:{self.srv.server_address[1]}/{page}"
