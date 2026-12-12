@@ -171,11 +171,16 @@ export function createPill({ api, keymap, route, params }) {
 
   let nameBtn = null;
 
+  // Wraps around; a lone sibling has nowhere to go.
+  function stepBoard(direction) {
+    const at = siblings.findIndex(isCurrent);
+    if (at < 0 || siblings.length < 2) return;
+    location.hash = siblings[(at + direction + siblings.length) % siblings.length].hash;
+  }
+
   function mountStepper() {
     const at = siblings.findIndex(isCurrent);
     if (at < 0) return;
-    const step = (d) => `${siblings[(at + d + siblings.length) % siblings.length].hash}`;
-    const go = (d) => () => { if (siblings.length > 1) location.hash = step(d); };
     nameBtn = h("button", { class: "pill-name", type: "button", "aria-label": "Switch board", "data-tip": "Switch board", "data-key": "S", onclick: () => (picker ? closePicker() : openSwitcher()) }, [
       h("span", { class: "pill-name-text" }, siblings[at].label),
       h("span", { class: "cnt" }, `${at + 1} / ${siblings.length}`),
@@ -183,9 +188,9 @@ export function createPill({ api, keymap, route, params }) {
     ]);
     slot.replaceChildren(
       h("span", { class: "sep" }),
-      h("button", { class: "stp", type: "button", "aria-label": "Previous", "data-tip": "Previous", onclick: go(-1) }, chevronLeft()),
+      h("button", { class: "stp", type: "button", "aria-label": "Previous", "data-tip": "Previous", "data-key": "[", onclick: () => stepBoard(-1) }, chevronLeft()),
       nameBtn,
-      h("button", { class: "stp", type: "button", "aria-label": "Next", "data-tip": "Next", onclick: go(1) }, chevronRight()),
+      h("button", { class: "stp", type: "button", "aria-label": "Next", "data-tip": "Next", "data-key": "]", onclick: () => stepBoard(1) }, chevronRight()),
     );
   }
 
@@ -200,6 +205,8 @@ export function createPill({ api, keymap, route, params }) {
   const unbind = keymap.bind({
     "/": openFind,
     s: () => { if (nameBtn) openSwitcher(); },
+    "[": () => { if (nameBtn) stepBoard(-1); },
+    "]": () => { if (nameBtn) stepBoard(1); },
   }, "global");
 
   return { el, dispose() { disposed = true; unbind(); closePicker(); document.removeEventListener("pointerdown", closeMenu, true); document.removeEventListener("drift:info-state", onInfoState); } };

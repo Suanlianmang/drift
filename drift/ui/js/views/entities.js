@@ -10,8 +10,11 @@ import { openMenu } from "/ui/js/board/menu.js";
 import { createTile, entityThumb } from "/ui/js/board/tiles.js";
 
 const HELP = [
+  ["/", "Find"],
   ["F", "Fit all tiles"],
+  ["- =", "Zoom out / in"],
   ["Esc", "Close help, then fit"],
+  ["?", "Show / hide this help"],
   ["Click", "Open the board"],
   ["Drag tile", "Reorder"],
   ["Drag background", "Pan the canvas"],
