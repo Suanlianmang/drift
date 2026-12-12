@@ -14,7 +14,6 @@ Hints, alignment, missing pieces on list board and detail page.
 - [ ] Phone: top-bar Info / `I` still shows the selected variant (phone sheet is selection-first); align with desktop or keep
 - [ ] Elements list tile: "other" kind preview prints the params, and the meta line repeats them; drop one
 - [ ] Element sheet: params shown twice (sample block above the inputs) for "other" kind
-- [ ] Flow tile with no file of its own shows "no variant"; show the first step instead?
 
 ## Planned features (each needs a design talk first)
 - [ ] Constraint spec per screen: target viewport, device, context

@@ -18,7 +18,7 @@ import typer
 
 from drift import ids, paths
 from drift.cli.cmd_entities import Outcome
-from drift.cli.common import ENTITY_TYPES, EntityType, command, place_design_file, root, variant_id_option
+from drift.cli.common import ENTITY_TYPES, EntityType, VariantType, command, place_design_file, root, variant_id_option
 from drift.capture.browser import screenshot as browser_screenshot
 from drift.db import init_db
 from drift.db import deltas as deltas_db
@@ -145,6 +145,9 @@ def context(
             text = content[content.index(start_marker) + len(start_marker):content.index(end_marker)].strip()
             rules_text = text or None
 
+    if type == "flow":
+        from drift import flows as flow_view
+        item = flow_view.checked(item)
     deltas = deltas_db.list_deltas(type, id)
     result = {"item": item, "entity_type": type, "rules_text": rules_text, "deltas": deltas}
     return {"kind": "context", **result, "data": {"item": item, "deltas": deltas}}
@@ -233,7 +236,7 @@ def log(
 
     variant = None
     if variant_id is not None:
-        variant = next((v for v in item["variants"] if v["id"] == variant_id), None)
+        variant = next((v for v in item.get("variants", []) if v["id"] == variant_id), None)
         if variant is None:
             text = f"Error: variant #{variant_id} not found on {type} #{id}."
             return {"kind": "error", "text": text, "data": {"error": text}}
@@ -345,9 +348,9 @@ def _variant_screen_type(entity_type: str, screen_type: str | None, source_varia
     return screen_types_db.resolve(screen_type)
 
 
-@command(root, "add-variant", help="Add a variant to any item type")
+@command(root, "add-variant", help="Add a variant to a screen or component")
 def add_variant(
-    type: EntityType = _TYPE,
+    type: VariantType = _TYPE,
     id: int = typer.Option(..., "--id"),
     file: str | None = typer.Option(None, "--file", help="Source file (path or filename already in .drift/design/)"),
     from_variant_id: int | None = variant_id_option(name="--from-variant-id", help="Copy an existing variant's file instead of --file"),
@@ -542,7 +545,7 @@ def _capture_size(width_arg: int | None, height_arg: int | None, variant: dict |
 
 @command(root, "screenshot", help="Screenshot the selected file, or a specific variant")
 def screenshot(
-    type: EntityType | None = typer.Option(None, "--type",
+    type: VariantType | None = typer.Option(None, "--type",
                                     help="With --id: capture that item's selected variant"),
     id: int | None = typer.Option(None, "--id"),
     variant_id: int | None = variant_id_option(help="Capture this exact variant"),

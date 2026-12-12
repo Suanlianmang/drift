@@ -1,8 +1,8 @@
 """
 db/entities.py — CRUD for the three entity types: screen, component, flow.
 
-All three share an identical shape (name/description/usage/selected_file/
-rationale/hypothesis/focus/needs_review/status), so this module is generic
+All three share an identical shape (name/description/usage/
+rationale/hypothesis/focus/needs_review/status; screens and components add selected_file), so this module is generic
 over `entity_type` rather than tripling the same functions three times.
 Every function takes an explicit db_path so tests can pass ":memory:".
 """
@@ -10,15 +10,16 @@ Every function takes an explicit db_path so tests can pass ":memory:".
 import sqlite3
 
 from drift import clock
-from drift.db import get_db, row_to_dict, screen_types
+from drift.db import flows, get_db, row_to_dict, screen_types
 
 ENTITY_TYPES = ("screen", "component", "flow")
 
 TABLE = {"screen": "screens", "component": "components", "flow": "flows"}
+# Entity types that have variants (design files). A flow has none: it is a graph of screens (db/flows.py).
+VARIANT_TYPES = ("screen", "component")
 FK_COLUMN = {
     "screen": "screen_id",
     "component": "component_id",
-    "flow": "flow_id",
 }
 
 _VALID_STATUSES = {"exploring", "approved", "finalised"}
@@ -38,7 +39,7 @@ def _assert_positive_id(value: int, label: str) -> None:
 
 
 def variant_dict(row: sqlite3.Row) -> dict:
-    """A variants row as a dict: the one set parent column stays, the two NULL ones go; adds entity_type/entity_id."""
+    """A variants row as a dict: the one set parent column stays, the NULL one goes; adds entity_type/entity_id."""
     d = row_to_dict(row)
     set_types = [t for t, col in FK_COLUMN.items() if d[col] is not None]
     assert len(set_types) == 1, f"variant {d['id']} must have exactly one parent"
@@ -105,31 +106,18 @@ def _fetch_component_used_in(conn: sqlite3.Connection, component_id: int) -> lis
     return [row_to_dict(r) for r in cursor.fetchall()]
 
 
-def _fetch_flow_screens(conn: sqlite3.Connection, flow_id: int) -> list[dict]:
-    cursor = conn.execute(
-        """
-        SELECT s.id, s.name, s.parent_id, s.selected_file, s.status
-        FROM flow_screens fs
-        JOIN screens s ON s.id = fs.screen_id
-        WHERE fs.flow_id = ?
-        ORDER BY fs.rowid
-        """,
-        (flow_id,),
-    )
-    return [row_to_dict(r) for r in cursor.fetchall()]
-
-
 def _attach_extras(conn: sqlite3.Connection, entity_type: str, entity: dict) -> dict:
-    """Attach type-specific derived fields (variants, children/used_in/screens)."""
+    """Attach type-specific derived fields (variants, children/used_in, a flow's steps/edges)."""
+    if entity_type == "flow":
+        entity.update(flows.graph_in(conn, entity["id"]))
+        return entity
     entity["variants"] = _fetch_variants(conn, entity_type, entity["id"])
     if entity_type == "screen":
         entity["children"] = _fetch_screen_children(conn, entity["id"])
         entity["components"] = _fetch_screen_components(conn, entity["id"])
         entity["lanes"] = _fetch_lanes(conn, entity["id"], entity["variants"])
-    elif entity_type == "component":
-        entity["used_in"] = _fetch_component_used_in(conn, entity["id"])
     else:
-        entity["screens"] = _fetch_flow_screens(conn, entity["id"])
+        entity["used_in"] = _fetch_component_used_in(conn, entity["id"])
     return entity
 
 
@@ -261,6 +249,8 @@ def update_entity(entity_type: str, entity_id: int, db_path=None, **fields) -> d
     # here because `python -O` strips it, turning the whitelist into a no-op
     # and this into a SQL-injection-via-arbitrary-column-name.
     unknown = set(fields) - _VALID_FIELDS
+    if entity_type == "flow" and "selected_file" in fields:
+        unknown.add("selected_file")
     if unknown:
         raise ValueError(f"Unknown {entity_type} fields: {unknown}")
     if "status" in fields and fields["status"] not in _VALID_STATUSES:
@@ -284,7 +274,7 @@ def update_entity(entity_type: str, entity_id: int, db_path=None, **fields) -> d
 
 
 def delete_entity(entity_type: str, entity_id: int, db_path=None) -> bool:
-    """Delete an entity and cascade its variants. Returns True if deleted."""
+    """Delete an entity and cascade its variants (a flow: its steps and arrows). Returns True if deleted."""
     _assert_entity_type(entity_type)
     _assert_positive_id(entity_id, "entity_id")
     table = TABLE[entity_type]
@@ -414,36 +404,6 @@ def unlink_component_screen(component_id: int, screen_id: int, db_path=None) -> 
     cursor = conn.execute(
         "DELETE FROM component_usage WHERE component_id = ? AND screen_id = ? AND origin = 'manual'",
         (component_id, screen_id),
-    )
-    deleted = cursor.rowcount > 0
-    conn.commit()
-    conn.close()
-    return deleted
-
-
-def link_flow_screen(flow_id: int, screen_id: int, db_path=None) -> bool:
-    """Link a screen to a flow. INSERT OR IGNORE — always True."""
-    _assert_positive_id(flow_id, "flow_id")
-    _assert_positive_id(screen_id, "screen_id")
-
-    conn = get_db(db_path)
-    conn.execute(
-        "INSERT OR IGNORE INTO flow_screens (flow_id, screen_id) VALUES (?, ?)",
-        (flow_id, screen_id),
-    )
-    conn.commit()
-    conn.close()
-    return True
-
-
-def unlink_flow_screen(flow_id: int, screen_id: int, db_path=None) -> bool:
-    """Unlink a screen from a flow. Returns True if a row was deleted."""
-    _assert_positive_id(flow_id, "flow_id")
-    _assert_positive_id(screen_id, "screen_id")
-
-    conn = get_db(db_path)
-    cursor = conn.execute(
-        "DELETE FROM flow_screens WHERE flow_id = ? AND screen_id = ?", (flow_id, screen_id)
     )
     deleted = cursor.rowcount > 0
     conn.commit()

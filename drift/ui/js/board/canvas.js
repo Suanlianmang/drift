@@ -192,7 +192,7 @@ export function createCanvas(container, {
     board.style.backgroundPosition = `${view.x}px ${view.y}px`;
     pct.textContent = `${Math.round(view.s * 100)}%`;
     for (const it of items.values()) {
-      if (it.inert) it.el.classList.toggle("note-tight", (it.rect().x1 - it.rect().x0) * view.s < STUB_SIZE_MIN_PX);
+      if (it.inert || it.note) it.el.classList.toggle("note-tight", (it.rect().x1 - it.rect().x0) * view.s < STUB_SIZE_MIN_PX);
     }
   }
 
@@ -663,5 +663,10 @@ export function createCanvas(container, {
     selectedId: () => selId,
     items: () => items,
     scale: () => view.s,
+    // The world point under a client (viewport) point.
+    toWorld: (clientX, clientY) => {
+      const rect = board.getBoundingClientRect();
+      return { x: (clientX - rect.left - view.x) / view.s, y: (clientY - rect.top - view.y) / view.s };
+    },
   };
 }

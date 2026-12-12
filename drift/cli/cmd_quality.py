@@ -28,7 +28,7 @@ def _file_hash(text: str) -> str:
 def _all_variant_hosts() -> list[tuple[str, int, str]]:
     """Return (host_type, host_id, file) for every variant across all entity types."""
     hosts = []
-    for entity_type in ("screen", "component", "flow"):
+    for entity_type in entities_db.VARIANT_TYPES:
         for entity in entities_db.list_entities(entity_type):
             for variant in entity["variants"]:
                 hosts.append((entity_type, entity["id"], variant["file"]))

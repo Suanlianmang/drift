@@ -914,7 +914,7 @@ a.sheet-chip:hover {
   cursor: text;
 }
 
-/* ---- flow steps (board/flow.js) ---- */
+/* ---- flow board (board/flow.js) ---- */
 .board-step .board-caption {
   display: flex;
   align-items: center;
@@ -922,12 +922,57 @@ a.sheet-chip:hover {
 }
 
 .step-num {
-  padding: 2px 10px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
   border-radius: 99px;
-  background: var(--color-accent);
+  background: #1d1d1f;
   color: #fff;
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 20px;
+  text-align: center;
   font-weight: var(--weight-semibold);
+}
+
+/* The caption is as wide as its frame on screen; the name ellipsizes, then gives way to the number. */
+.board-step .board-caption {
+  width: calc(var(--fw, 1440) * var(--s, 1) * 1px);
+  container-type: inline-size;
+}
+
+.board-step .cap-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.board-step .step-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+@container (max-width: 90px) {
+  .board-step .step-name,
+  .board-step .step-again {
+    display: none;
+  }
+}
+
+/* Flow sheet rows: the text leads, the tag and the button follow on the right. */
+.sheet-row.is-static.flow-row > button:first-of-type {
+  margin-left: 0;
+}
+
+.step-again {
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+/* The lane bands sit under the steps (the world is their stacking context). */
+.board-lane.flow-band {
+  z-index: -1;
 }
 
 svg.board-conn {
@@ -944,6 +989,204 @@ path.conn {
   stroke-width: calc(3px / var(--s, 1));
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+path.conn.is-unwired {
+  stroke: var(--color-warn);
+  stroke-dasharray: calc(8px / var(--s, 1)) calc(6px / var(--s, 1));
+}
+
+path.conn.is-drawing {
+  stroke-dasharray: calc(6px / var(--s, 1)) calc(6px / var(--s, 1));
+}
+
+/* Arrow heads (flow.js heads()): sized by the stroke, so they stay screen-sized at any zoom. */
+#flow-head-wired path { fill: var(--color-accent); }
+#flow-head-unwired path { fill: var(--color-warn); }
+
+.flow-conn path.conn {
+  stroke-width: calc(2px / var(--s, 1));
+  transition: opacity 0.15s, stroke-width 0.15s;
+}
+
+/* A wide invisible stroke under each arrow takes the click. */
+path.conn-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: calc(16px / var(--s, 1));
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.flow-edge.is-hot path.conn,
+.flow-edge.is-sel path.conn {
+  stroke-width: calc(3px / var(--s, 1));
+}
+
+/* A hovered or selected step / arrow: its arrows stay, the rest fade back. */
+.flow-edge,
+.flow-edge-label {
+  transition: opacity 0.15s;
+}
+
+.board.flow-has-focus .flow-edge:not(.is-hot),
+.board.flow-has-focus .flow-edge-label:not(.is-hot) {
+  opacity: 0.22;
+}
+
+/* Arrow labels: world-placed, screen-sized. */
+.flow-edge-label {
+  position: absolute;
+  transform: translate(-50%, -50%) scale(calc(1 / var(--s, 1)));
+  white-space: nowrap;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.flow-edge-label {
+  padding: 2px 9px;
+  border: 1px solid #0a64ff33;
+  border-radius: 99px;
+  background: #fff;
+  color: var(--color-accent);
+  line-height: 16px;
+}
+
+.flow-edge-label.is-unwired {
+  border-color: #a5750f40;
+  color: var(--color-warn);
+}
+
+.flow-edge-label:hover,
+.flow-edge-label.is-sel {
+  border-color: currentColor;
+}
+
+/* Too zoomed out for labels (flow.js): they hide unless their arrow is hovered or selected. */
+.board.flow-labels-off .flow-edge-label:not(.is-hot):not(.is-sel) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Links in the step's file that no arrow covers: a small chip after the name. */
+.step-loose {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 99px;
+  background: #0000000f;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: var(--weight-regular);
+}
+
+.step-loose:hover {
+  background: #0000001f;
+  color: var(--color-text);
+}
+
+/* The handle on a step's right edge: drag it onto another step to draw an arrow. */
+.flow-handle {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--color-accent);
+  box-shadow: 0 1px 3px #0003;
+  transform: translate(50%, -50%) scale(calc(1 / var(--s, 1)));
+  cursor: crosshair;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.flow-handle:hover {
+  background: var(--color-accent);
+}
+
+.board-step:hover .flow-handle,
+.board-step.selected .flow-handle,
+.board.is-dragging .flow-handle {
+  opacity: 1;
+}
+
+.board-step.is-target .board-shot {
+  outline: calc(3px / var(--s)) solid var(--color-accent);
+  outline-offset: calc(4px / var(--s));
+}
+
+/* A step with no variant for this type: a quiet placeholder, not an alarm (the sheet says more). */
+.board-step.board-frame-empty .frame-none {
+  border: calc(1.5px / var(--s)) dashed #00000026;
+  background: #ffffff80;
+}
+
+.board-step .frame-none-note {
+  font-size: 12px;
+}
+
+/* Too small on screen to say it: the dashed box alone says it. */
+.board-step.note-tight .frame-none-note {
+  display: none;
+}
+
+.board-step .frame-none-note b {
+  font-weight: var(--weight-regular);
+  color: var(--color-text-muted);
+}
+
+.flow-tag {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: #0000000d;
+  font-size: 12px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.flow-tag.is-wired {
+  background: #e7f0ff;
+  color: var(--color-accent);
+}
+
+.flow-tag.is-unwired {
+  background: #fff2dc;
+  color: var(--color-warn);
+}
+
+.flow-link {
+  color: var(--color-text);
+  text-align: left;
+}
+
+.flow-link:hover {
+  text-decoration: underline;
+}
+
+.flow-label-input {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  font: inherit;
+}
+
+.zoom-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: var(--weight-semibold);
+}
+
+.play-tri {
+  width: 0;
+  height: 0;
+  border-left: 8px solid currentColor;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
 }
 
 .variant-list {

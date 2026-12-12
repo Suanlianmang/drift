@@ -1,0 +1,70 @@
+/* play.css — ui/play.html: a flow walked through full size, under a thin bar. */
+html, body { height: 100%; }
+body { background: #e9e9ec; overflow: hidden; }
+
+.play-bar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 0 16px;
+  background: #1c1c1e;
+  color: #ddd;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.play-bar b { color: #fff; font-weight: var(--weight-semibold); }
+.play-grow { flex: 1; }
+.play-dim { color: #9a9aa0; }
+
+.play-where { display: inline-flex; gap: 8px; }
+.play-off { color: #ffcf7a; }
+
+.play-next {
+  display: inline-flex;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: #2e2e31;
+  color: #ffcf7a;
+}
+.play-next:hover { background: #3a3a3e; }
+
+.play-seg { display: flex; padding: 2px; border-radius: 7px; background: #2e2e31; }
+.play-seg button { padding: 3px 10px; border-radius: 5px; color: #bbb; }
+.play-seg button.on { background: #4a4a4f; color: #fff; }
+
+.play-btn { color: #ccc; }
+.play-btn:hover { color: #fff; }
+.play-btn:disabled { opacity: 0.35; cursor: default; }
+
+.play-stage {
+  position: fixed;
+  inset: 44px 0 0 0;
+  overflow: hidden;
+}
+/* Centred on the stage by its own box, then scaled down to fit (play.js sets --s). */
+.play-frame {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border: 0;
+  background: #fff;
+  box-shadow: 0 2px 16px #0002;
+  transform: translate(-50%, -50%) scale(var(--s, 1));
+  transition: opacity 0.18s ease-out;
+}
+.play-frame.is-loading { opacity: 0; transition: none; }
+.play-missing {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: 6px;
+  text-align: center;
+  color: var(--color-text-muted);
+}
+.play-missing b { color: var(--color-text); }

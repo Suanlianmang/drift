@@ -414,6 +414,102 @@ def _v7_list_order(conn: StepConn) -> None:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN sort_order INTEGER")
 
 
+# Same text as the matching blocks of schema.sql.
+_FLOW_GRAPH_SQL = """
+CREATE TABLE IF NOT EXISTS flow_steps (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    flow_id    INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
+    screen_id  INTEGER NOT NULL REFERENCES screens(id) ON DELETE CASCADE,
+    position   INTEGER NOT NULL,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_flow_steps_flow ON flow_steps(flow_id);
+
+CREATE TABLE IF NOT EXISTS flow_edges (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    flow_id    INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
+    from_step  INTEGER NOT NULL REFERENCES flow_steps(id) ON DELETE CASCADE,
+    to_step    INTEGER NOT NULL REFERENCES flow_steps(id) ON DELETE CASCADE,
+    label      TEXT,
+    UNIQUE (from_step, to_step),
+    CHECK (from_step <> to_step)
+);
+CREATE INDEX IF NOT EXISTS idx_flow_edges_flow ON flow_edges(flow_id);
+"""
+
+_VARIANTS_V8_SQL = """
+CREATE TABLE IF NOT EXISTS variants (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    screen_id      INTEGER REFERENCES screens(id) ON DELETE CASCADE,
+    component_id   INTEGER REFERENCES components(id) ON DELETE CASCADE,
+    file           TEXT NOT NULL,
+    label          TEXT,
+    ui_description TEXT,
+    screenshot     TEXT,
+    notes          TEXT,
+    rationale      TEXT,
+    flag           TEXT,
+    flag_reason    TEXT,
+    created_at     TEXT DEFAULT (datetime('now')),
+    screen_type_id INTEGER REFERENCES screen_types(id) ON DELETE RESTRICT,
+    CHECK ((screen_id IS NOT NULL) + (component_id IS NOT NULL) = 1),
+    CHECK ((screen_type_id IS NULL) = (screen_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_variants_screen ON variants(screen_id);
+CREATE INDEX IF NOT EXISTS idx_variants_component ON variants(component_id);
+CREATE INDEX IF NOT EXISTS idx_variants_screen_type ON variants(screen_type_id);
+
+CREATE TRIGGER IF NOT EXISTS board_positions_variant_move
+AFTER UPDATE OF screen_id, component_id ON variants
+WHEN NEW.screen_id IS NOT OLD.screen_id OR NEW.component_id IS NOT OLD.component_id
+BEGIN
+    DELETE FROM board_positions WHERE variant_id = OLD.id;
+END;
+"""
+
+_V8_COPY_COLUMNS = ("id", "screen_id", "component_id", *_COPY_COLUMNS, "screen_type_id")
+
+
+def _v8_flow_graph(conn: StepConn) -> None:
+    """Flows become graphs (steps + arrows); flows lose their own variants and selected file.
+
+    Old links become steps in link order, joined in a line. Foreign keys are off during
+    upgrades, so the rows that pointed at flow variants are cleared by hand.
+    """
+    for stmt in split_statements(_FLOW_GRAPH_SQL):
+        conn.execute(stmt)
+    for (flow_id,) in conn.execute("SELECT DISTINCT flow_id FROM flow_screens").fetchall():
+        prev = None
+        rows = conn.execute("SELECT screen_id FROM flow_screens WHERE flow_id = ? ORDER BY rowid", (flow_id,)).fetchall()
+        for pos, (screen_id,) in enumerate(rows):
+            step = conn.execute("INSERT INTO flow_steps (flow_id, screen_id, position) VALUES (?, ?, ?)",
+                                (flow_id, screen_id, pos)).lastrowid
+            if prev is not None:
+                conn.execute("INSERT INTO flow_edges (flow_id, from_step, to_step) VALUES (?, ?, ?)", (flow_id, prev, step))
+            prev = step
+    conn.execute("DROP TABLE flow_screens")
+
+    flow_variants = "SELECT id FROM variants WHERE flow_id IS NOT NULL"
+    conn.execute(f"DELETE FROM board_positions WHERE variant_id IN ({flow_variants})")
+    conn.execute(f"UPDATE deltas SET variant_id = NULL WHERE variant_id IN ({flow_variants})")
+    conn.execute(f"UPDATE component_usage SET variant_id = NULL WHERE variant_id IN ({flow_variants})")
+    conn.execute("DELETE FROM element_usage WHERE host_type = 'flow'")
+    seq = _seq(conn, "variants")
+    conn.execute("PRAGMA legacy_alter_table = ON")
+    conn.execute("ALTER TABLE variants RENAME TO _variants_v7")
+    conn.execute("DROP TRIGGER board_positions_variant_move")
+    for index in ("idx_variants_screen", "idx_variants_component", "idx_variants_flow", "idx_variants_screen_type"):
+        conn.execute(f"DROP INDEX {index}")
+    for stmt in split_statements(_VARIANTS_V8_SQL):
+        conn.execute(stmt)
+    cols = ", ".join(_V8_COPY_COLUMNS)
+    conn.execute(f"INSERT INTO variants ({cols}) SELECT {cols} FROM _variants_v7 WHERE flow_id IS NULL")
+    conn.execute("DROP TABLE _variants_v7")
+    _set_seq(conn, "variants", seq)
+    conn.execute("PRAGMA legacy_alter_table = OFF")
+    conn.execute("ALTER TABLE flows DROP COLUMN selected_file")
+
+
 MIGRATIONS: tuple[Step, ...] = (
     Step(1, "baseline", _v1_baseline),
     Step(2, "board_positions", _v2_board_positions),
@@ -422,6 +518,7 @@ MIGRATIONS: tuple[Step, ...] = (
     Step(5, "drop_dead_tables", _v5_drop_dead_tables),
     Step(6, "screen_type_na", _v6_screen_type_na),
     Step(7, "list_order", _v7_list_order),
+    Step(8, "flow_graph", _v8_flow_graph),
 )
 
 

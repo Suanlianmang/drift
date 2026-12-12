@@ -165,7 +165,7 @@ Before finalising, check the design's empty, overflow, error and loading states.
 
 ## Screen types
 
-A screen type is a named viewport size (`desktop 1280x800`, `mobile 375x667`), not a variant: every screen variant has exactly one, and is designed for that size. New projects start with `desktop` 1280x800. While the project has one type, new screen variants get it; with more than one, pass `--screen-type NAME` to `drift add-variant --type screen` or `drift screens add --file`, or drift refuses. `drift screenshot` uses the type's width and height unless `--width`/`--height` are given. Renaming or resizing a type keeps its variants. `drift screen-type rm` refuses while variants use the type (move them with `drift screens set-variant-type`) and for the last type. Components and flows have no screen type.
+A screen type is a named viewport size (`desktop 1280x800`, `mobile 375x667`), not a variant: every screen variant has exactly one, and is designed for that size. New projects start with `desktop` 1280x800. While the project has one type, new screen variants get it; with more than one, pass `--screen-type NAME` to `drift add-variant --type screen` or `drift screens add --file`, or drift refuses. `drift screenshot` uses the type's width and height unless `--width`/`--height` are given. Renaming or resizing a type keeps its variants. `drift screen-type rm` refuses while variants use the type (move them with `drift screens set-variant-type`) and for the last type. Components have no screen type; a flow shows each step at every type (see Flows).
 
 A screen should have a variant for every screen type, or be marked N/A for the types it does not need (a cart drawer that only exists on mobile is N/A for `desktop`). `drift screens set-na --id N --screen-type NAME` marks it; `drift screens clear-na` removes the mark. `set-na` refuses while the screen already has a variant of that type, and adding a variant of that type later clears the mark. The board shows an N/A lane instead of the dashed "missing" one, and `drift context --type screen --id N` prints a coverage line such as `coverage: phone missing, tablet N/A, desktop ✓`: add the missing variants or mark them N/A.
 
@@ -191,8 +191,8 @@ drift screens set-description --id N --description "..."
 drift screens rename --id N --name "..."
 drift screens delete --id N
 drift screens set-parent --id N --parent N              # screens only
-drift components link --id N --screen N                 # components/flows only; a flow's steps follow link order
-drift components unlink --id N --screen N                # components/flows only
+drift components link --id N --screen N                 # components only
+drift components unlink --id N --screen N                # components only
 drift screens select-variant --variant-id N
 drift screens select-variant --id N --file "filename.html" [--rationale "..."]
 drift screens remove-variant --variant-id N
@@ -209,7 +209,17 @@ drift screens record-outcome --delta-id N --outcome accepted|rejected|revised
 drift screens set-variant-rationale --variant-id N --rationale "..."
 drift screens flag-variant --variant-id N [--reason "..."]
 drift screens unflag-variant --variant-id N
-# (same command surface for `components` and `flows`; components also take --force on `add`)
+# (same surface for `components`; components also take --force on `add`. `flows` share the entity
+#  commands (add/show/set-status/rename/change/...) but have no variants: see Flows below)
+
+# Flows: steps (screens, a screen may appear more than once) joined by arrows
+drift flows add --name "Checkout"
+drift flows add-step --id N --screen N [--after STEP] [--label "..."] [--no-arrow]   # no --after: last, arrow from the old last step
+drift flows arrow --from STEP --to STEP [--label "..."]     # re-run to change the label
+drift flows rm-arrow --from STEP --to STEP
+drift flows move-step --step STEP --to K                     # K = place in the order, 1 = first
+drift flows rm-step --step STEP
+drift flows show --id N                                      # steps with ids, arrows with wiring per screen type, links with no arrow
 
 # Element identities (data-drift="role/variant")
 drift scan [--force]
@@ -241,10 +251,10 @@ drift log --type screen|component|flow --id N [--outcome accepted|rejected|revis
 drift log --type screen|component|flow --id N --variant-id N [--outcome ...] "what changed and why"
 
 # Shared
-drift add-variant --type screen|component|flow --id N --file "file.html" [--label "..."] [--rationale "..."] [--screen-type NAME]
-drift add-variant --type screen|component|flow --id N --from-variant-id N [--label "..."]   # copy an existing variant's file (and its screen type)
-# Note: --file (here and on `screens|components|flows add`) accepts absolute paths or paths with a directory — drift copies the file into .drift/design/ automatically. A bare name must already be in .drift/design/ (drift warns if not)
-drift screenshot --type screen|component|flow --id N [--width W] [--height H]
+drift add-variant --type screen|component --id N --file "file.html" [--label "..."] [--rationale "..."] [--screen-type NAME]
+drift add-variant --type screen|component --id N --from-variant-id N [--label "..."]   # copy an existing variant's file (and its screen type)
+# Note: --file (here and on `screens|components add`) accepts absolute paths or paths with a directory — drift copies the file into .drift/design/ automatically. A bare name must already be in .drift/design/ (drift warns if not)
+drift screenshot --type screen|component --id N [--width W] [--height H]
 drift screenshot --variant-id N                                                      # capture a specific variant (plain id)
 drift screenshot --type screen --id N --class ".selector:classname"                  # add class before capture (repeatable)
 drift screenshot --type screen --id N --js "document.querySelector(...).classList.add('expanded')"
@@ -261,7 +271,7 @@ drift update
 
 ## Screenshot options
 
-A screen variant is captured at its screen type's size unless `--width`/`--height` are given (components and flows: 1280x800). `--class SELECTOR:CLASSNAME` (repeatable) adds a class to an element before capture. `--js JS` runs JS in the page before capture. `--element SELECTOR` captures just that element's box. Combine freely. The HTML file is never touched; the browser applies them at capture time.
+A screen variant is captured at its screen type's size unless `--width`/`--height` are given (components: 1280x800). `--class SELECTOR:CLASSNAME` (repeatable) adds a class to an element before capture. `--js JS` runs JS in the page before capture. `--element SELECTOR` captures just that element's box. Combine freely. The HTML file is never touched; the browser applies them at capture time.
 
 ```bash
 drift screenshot --type screen --id 1 \
@@ -282,6 +292,7 @@ Nav order: **Elements → Components → Screens → Flows** — systems before 
 
 - **Elements** page: one board, tiles grouped by kind; the pill filters them (all, drifted, proposed, unused). Click an element for its sheet: edit, add or remove values (typing repaints the tile and the previews), approve one value or all for this element, its role or globally, undo an approval, fork or delete it (⋯), see where it is used (each screen or component by name, with live previews of the files) and its value history. With nothing selected (`I`), the sheet shows the role and global defaults every element inherits and a form for a new element.
 - **Components** page: one board, a lane per component with its variants as live frames (hover, press, type inside them). Click a caption for the variant's sheet, a lane or its name for the component's. Drag a caption to move that variant (the others are pushed aside; positions are saved); drag a lane to reorder components. Tidy (`T`) lines each lane up in one row, `⇧T` returns to creation order. The variant sheet's Styles section lists the elements that variant uses, with their params editable in place: typing repaints every frame, leaving the field saves. Values written straight into the file are not listed. Below it: Differences from the chosen variant (each changed style, element by element), States (rest, hover, focus, pressed, disabled side by side, flagged "no style" when the file has none for a state) and Widths (the page at 320, 600 and 960 px). `B` cycles the frame background: the page as designed, light, dark, checkerboard. The Structure section's screens and components link to their boards.
+- **Flows** page: one board per flow, a lane per screen type (smallest first); each step shows its screen's chosen variant when it is of that type, else that type's first, else a "missing" box. A screen placed twice is two steps, the later marked "again". Arrows are solid when the from-step's file links `/screen/<to>` for that type, dashed amber when not ("not wired"); links in a file that no arrow covers hang under the step ("off flow" / "no arrow"). Drag a step's handle (right edge) onto another step to draw an arrow; click an arrow for its sheet (wiring per file, label, remove). A step's sheet (its ⓘ) lists its arrows and stray links (Draw arrow / Add as step), Play from here, Open screen; ⋯ moves or removes the step. `+ Step` adds a screen after the selected step (or last). `P` / Play opens the flow in a new tab: the real pages at the type's size, their `/screen/` links move along the arrows, a link to a screen outside the flow says "off flow", and the bar offers the arrows the page does not wire yet, the screen type, Back and Restart.
 - Design file edits live-reload the page.
 
 ---
@@ -311,7 +322,9 @@ Link screens by ID with `/screen/<id>`. The server resolves it to the currently 
 <button onclick="location.href='/screen/5'">Review →</button>
 ```
 
-Requires the server running. 404 if no screen matches the ID or the screen has no variants.
+`/screen/<id>?type=mobile` serves that screen type's variant instead (the chosen one when it is of that type, else the type's first). Requires the server running. 404 if no screen matches the ID or the screen has no variants (of that type).
+
+Flows check these links: an arrow is "wired" for a screen type when the from-step's file for that type contains `/screen/<to-screen id>` (component includes counted). Wire every arrow before finalising a flow; `drift flows show --id N` lists the ones that are not.
 
 ---
 

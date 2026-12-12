@@ -32,7 +32,7 @@ export function entityActions(type, entity, { api, win = window, navigate, onBoa
   }
 
   async function remove() {
-    if (!win.confirm(`Delete ${type} "${name}" and its variants?`)) return;
+    if (!win.confirm(`Delete ${type} "${name}" and its ${type === "flow" ? "steps" : "variants"}?`)) return;
     await api.deleteEntity(type, id);
     if (onBoard) navigate(`${type}s`);
   }
@@ -48,7 +48,7 @@ export function entityActions(type, entity, { api, win = window, navigate, onBoa
   }
 
   async function linkRows() {
-    const linked = new Set((entity.used_in || entity.screens || []).map((s) => s.id));
+    const linked = new Set((entity.used_in || []).map((s) => s.id));
     const free = (await api.listScreens()).filter((s) => !linked.has(s.id));
     return free.map((s) => ({ label: s.name, key: `link:${s.id}`, action: attempt("link screen", () => api.linkScreen(type, id, s.id)) }));
   }
@@ -65,16 +65,20 @@ export function entityActions(type, entity, { api, win = window, navigate, onBoa
   const items = [];
   if (!onBoard) items.push({ label: "Open board", key: "open", action: () => navigate(type, { id }) });
   items.push(
-    {
-      label: "View selected file", key: "view", hint: "new tab", disabled: !entity.selected_file,
-      action: () => win.open(`/design/${entity.selected_file}`, "_blank", "noopener"),
-    },
+    type === "flow"
+      ? {
+        label: "Play", key: "play", hint: "new tab", disabled: !(entity.steps || []).length,
+        action: () => win.open(`/ui/play.html?flow=${id}`, "_blank", "noopener"),
+      }
+      : {
+        label: "View selected file", key: "view", hint: "new tab", disabled: !entity.selected_file,
+        action: () => win.open(`/design/${entity.selected_file}`, "_blank", "noopener"),
+      },
     "sep",
     { label: "Rename", key: "rename", action: attempt("rename", rename) },
     { label: "Edit description", key: "description", action: attempt("update description", describe) },
-    type === "screen"
-      ? { label: "Set parent", key: "parent", submenu: safeRows(parentRows, "list screens") }
-      : { label: "Link a screen", key: "link", submenu: safeRows(linkRows, "list screens") },
+    type === "screen" ? { label: "Set parent", key: "parent", submenu: safeRows(parentRows, "list screens") } : null,
+    type === "component" ? { label: "Link a screen", key: "link", submenu: safeRows(linkRows, "list screens") } : null,
     "sep",
     { group: "Status" },
     ...STATUSES.map((s) => ({
@@ -88,5 +92,5 @@ export function entityActions(type, entity, { api, win = window, navigate, onBoa
     },
     { label: "Delete", key: "delete", danger: true, action: attempt("delete", remove) },
   );
-  return items;
+  return items.filter(Boolean);
 }

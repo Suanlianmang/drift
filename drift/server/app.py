@@ -26,6 +26,7 @@ from starlette.staticfiles import StaticFiles
 
 from drift import paths
 from drift.db import entities as entities_db
+from drift.db import screen_types as screen_types_db
 from drift.db import variants as variants_db
 from drift.server import api, liveness, sse, static
 
@@ -79,13 +80,25 @@ async def design_file(request: Request) -> Response:
 
 
 async def screen_page(request: Request) -> Response:
+    """The screen's chosen variant. ?type=<screen type name>: that type's variant instead (the chosen
+    one when it is of that type, else the type's first); 404 when the screen has none of the type."""
     screen_id = request.path_params["id"]
     screen = entities_db.get_entity("screen", screen_id, None)
     if screen is None:
         raise HTTPException(404, f"No screen with id {screen_id}")
+    variants = screen.get("variants", [])
+    type_name = request.query_params.get("type")
+    if type_name:
+        screen_type = screen_types_db.get_by_name(type_name)
+        if screen_type is None:
+            raise HTTPException(404, f"No screen type {type_name!r}")
+        files = [v["file"] for v in variants if v["screen_type_id"] == screen_type["id"]]
+        if not files:
+            raise HTTPException(404, f"Screen has no {type_name} variant")
+        selected = screen.get("selected_file") if screen.get("selected_file") in files else files[0]
+        return static.design_response(paths.DESIGN_DIR, selected)
     selected = screen.get("selected_file")
     if not selected:
-        variants = screen.get("variants", [])
         if not variants:
             raise HTTPException(404, "Screen has no variants")
         selected = variants[0]["file"]
