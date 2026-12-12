@@ -69,7 +69,7 @@ export function entityListView(entityType, label) {
       }
       const rec = { file: e.selected_file, entity: e, rect: null };
       rec.tile = createTile({
-        id, ...fieldsOf(e), thumb: entityThumb(e.selected_file),
+        id, ...fieldsOf(e), thumb: entityThumb(e.selected_file, { fit: entityType === "component" }),
         // Reads rec.entity at click time: data() swaps in the fresh entity.
         onMore: (anchor) => openMenu({ anchor, keymap, items: entityActions(entityType, rec.entity, { api, navigate, onBoard: false }) }),
       });

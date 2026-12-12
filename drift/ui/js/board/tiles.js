@@ -3,18 +3,53 @@
 
 import { h } from "/ui/js/dom.js";
 import { dotsIcon } from "/ui/js/icons.js";
+import { contentBox } from "/ui/js/board/content-box.js";
 
 const THUMB_W = 320;
+const THUMB_H = 200; // the grid slot (gridLayout defaults)
 const PAGE_W = 1440;
 const PAGE_H = 900;
 
-export function entityThumb(file) {
+// fit: crop the thumbnail to the page's content (components) instead of the whole page.
+export function entityThumb(file, { fit = false } = {}) {
   if (!file) return h("div", { class: "tile-none" }, "no variant");
   const iframe = h("iframe", { src: `/design/${file}`, loading: "lazy", tabIndex: -1, title: file });
   iframe.style.width = `${PAGE_W}px`;
   iframe.style.height = `${PAGE_H}px`;
   iframe.style.transform = `scale(${THUMB_W / PAGE_W})`;
+  if (fit) iframe.addEventListener("load", () => fitThumb(iframe));
   return iframe;
+}
+
+// Scale the content box down to fit the slot (never up), shrink the shot box and
+// meta line to it. A null box keeps the whole-page look.
+function fitThumb(iframe) {
+  const shot = iframe.closest(".tile-shot");
+  const tile = iframe.closest(".board-tile");
+  if (!shot || !tile) return;
+  let box = null;
+  try {
+    box = contentBox(iframe.contentDocument);
+  } catch (_err) {
+    box = null;
+  }
+  if (!box) {
+    shot.classList.remove("fit");
+    tile.classList.remove("fit");
+    iframe.style.height = `${PAGE_H}px`;
+    iframe.style.transform = `scale(${THUMB_W / PAGE_W})`;
+    return;
+  }
+  const s = Math.min(1, THUMB_W / box.w, THUMB_H / box.h);
+  const shotW = box.w * s;
+  const shotH = box.h * s;
+  iframe.style.height = `${Math.max(PAGE_H, box.y + box.h)}px`;
+  iframe.style.transform = `scale(${s}) translate(${-box.x}px, ${-box.y}px)`;
+  shot.style.width = `${shotW}px`;
+  shot.style.height = `${shotH}px`;
+  tile.style.setProperty("--fit-h", `${shotH}px`);
+  shot.classList.add("fit");
+  tile.classList.add("fit");
 }
 
 function captionNodes({ title, status, needsReview }) {

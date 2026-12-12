@@ -265,16 +265,17 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
   // A frame is kept across syncs only while its size rule is unchanged (d-077, d-081).
   function frameFor(v, { key, width, height }) {
     const fixed = key !== null;
+    const fit = key === null; // components: the frame takes its content's size
     const id = `variant:${v.id}`;
     variants.set(id, v);
     const old = frames.get(id);
-    if (old && old.width === width && old.fixed === fixed && (!fixed || old.height === height)) {
+    if (old && (fit || old.width === width) && old.fixed === fixed && (!fixed || old.height === height)) {
       old.setCaption(frameLabel(v), isChosen(v));
       return old;
     }
     // Screen-type lanes show frames at exactly the type size (d-081); the
     // components pseudo-lane (key null) keeps growing to content height.
-    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", tools: { onOpen: () => openVariant(v), onDetails: () => { canvas.select(id); canvas.showSheet(); } }, onMeasured: () => measured(id) });
+    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, fit, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", tools: { onOpen: () => openVariant(v), onDetails: () => { canvas.select(id); canvas.showSheet(); } }, onMeasured: () => measured(id) });
     f.setCaption(frameLabel(v), isChosen(v));
     f.variantId = v.id;
     frames.set(id, f);
