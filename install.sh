@@ -1,35 +1,35 @@
 #!/bin/sh
+# Install drift into ~/.drift: a uv-managed venv with its dependencies,
+# plus a ~/.drift/bin/drift wrapper on PATH.
+#
+#   sh install.sh            install from this checkout
+#   sh install.sh <source>   install from any pip source (path, tarball URL, git+URL)
 set -e
 
-# Verify python3 is available.
-if ! command -v python3 >/dev/null 2>&1; then
-    echo "Error: python3 not found. Install Python 3 and try again." >&2
+if ! command -v uv >/dev/null 2>&1; then
+    echo "Error: uv not found. Install it first:" >&2
+    echo "  curl -LsSf https://astral.sh/uv/install.sh | sh" >&2
     exit 1
 fi
 
-# Create target directories.
-mkdir -p "$HOME/.drift/lib"
-mkdir -p "$HOME/.drift/bin"
+SOURCE="${1:-$(cd "$(dirname "$0")" && pwd)}"
+VENV="$HOME/.drift/venv"
+BIN="$HOME/.drift/bin"
 
-# Copy the drift package wholesale (recursive — the old flat-copy approach
-# dropped ui/css and ui/js subdirectories; this doesn't).
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-rm -rf "$HOME/.drift/lib/drift"
-cp -R "$SCRIPT_DIR/drift" "$HOME/.drift/lib/drift"
+# Fresh venv each time: re-running is the update path.
+rm -rf "$VENV" "$HOME/.drift/lib"   # lib/ is the old copy-the-package install
+uv venv --quiet --python ">=3.11" "$VENV"
+uv pip install --quiet --python "$VENV/bin/python" "$SOURCE"
 
-# Write the drift wrapper script.
-cat > "$HOME/.drift/bin/drift" <<'EOF'
+mkdir -p "$BIN"
+cat > "$BIN/drift" <<'EOF'
 #!/bin/sh
-PYTHONPATH="$HOME/.drift/lib:$PYTHONPATH" exec python3 -m drift.cli "$@"
+exec "$HOME/.drift/venv/bin/drift" "$@"
 EOF
-chmod +x "$HOME/.drift/bin/drift"
+chmod +x "$BIN/drift"
 
-# Detect shell rc file.
-RC_FILE=""
 case "$SHELL" in
-    */zsh)
-        RC_FILE="$HOME/.zshrc"
-        ;;
+    */zsh)  RC_FILE="$HOME/.zshrc" ;;
     */bash)
         if [ -f "$HOME/.bash_profile" ]; then
             RC_FILE="$HOME/.bash_profile"
@@ -37,15 +37,11 @@ case "$SHELL" in
             RC_FILE="$HOME/.bashrc"
         fi
         ;;
-    *)
-        RC_FILE="$HOME/.profile"
-        ;;
+    *) RC_FILE="$HOME/.profile" ;;
 esac
 
-# Append PATH export only if not already present.
 if ! grep -q '\.drift/bin' "$RC_FILE" 2>/dev/null; then
     printf '\nexport PATH="$HOME/.drift/bin:$PATH"\n' >> "$RC_FILE"
 fi
 
-RC_NAME="$(basename "$RC_FILE")"
-echo "drift installed. Restart your shell or run: source ~/$RC_NAME"
+echo "drift installed. Restart your shell or run: source ~/$(basename "$RC_FILE")"
