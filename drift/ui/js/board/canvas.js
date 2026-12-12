@@ -4,16 +4,18 @@
 //   { id: string, el: HTMLElement.board-item, rect: () => {x0,y0,x1,y1}, iframe? }
 // All state lives in this closure; setItems patches it in place and never moves
 // the view after the first fit (d-045).
-// The inspector is a side sheet (bottom sheet on a phone), shown only for a selection
-// (class has-sel) or while Info is open with nothing selected (has-info). inspector(selId)
-// returns {title, subtitle?, chips, tools, sections}; the sheet adds the close button. Info toggles with
-// I or the pill's info button: the pill and the canvas talk over two document events,
+// The inspector is a side sheet on a desktop, a bottom sheet on a phone. Desktop: one open/closed
+// state (class has-sheet), toggled by I, the pill's info button, the sheet's close button and Esc;
+// selecting a frame never opens it. Its content follows the selection: the variant, or the entity
+// when nothing is selected. inspector(selId) returns {title, subtitle?, chips, tools, sections};
+// the sheet adds the close button. The pill and the canvas talk over two document events,
 // "drift:info-toggle" (pill to canvas) and "drift:info-state" {open} (canvas to pill).
-// On a desktop the board slides to make room: when the sheet shows or hides and the view
-// is still the last fit (atFit), it fits again into the new free width; if the user has
-// moved the view it only pans a selected frame out from under the sheet. The sheet hides
-// while a frame is focused (the focus fit uses the full width); leaving focus also deselects and closes info.
-// Esc steps back: leave focus, close help, close info, deselect, then fit. Backspace calls onExit (back to the list), if given.
+// The board slides to make room: when the sheet opens or closes and the view is still the last
+// fit (atFit), it fits again into the new free width; if the user moved the view it only pans a
+// selected frame out from under the sheet (also when the selection changes while open). The sheet
+// hides while a frame is focused; leaving focus also deselects and closes it. Phone: a selection
+// opens the bottom sheet (has-sel). Esc steps back: leave focus, close help, close sheet, deselect,
+// then fit. Backspace calls onExit (back to the list), if given.
 
 import { h } from "/ui/js/dom.js";
 import { closeIcon } from "/ui/js/icons.js";
@@ -76,7 +78,7 @@ export function createCanvas(container, {
   const pointers = new Map(); // touch pointers on the board: id -> {x, y}, for pinch
   let pinch = null; // {d, mx, my}: last distance and midpoint of the two touches
   let tap = null; // last touch tap on an item: {id, t, x, y}, for double-tap focus
-  let infoOpen = false; // the entity-level card, shown with nothing selected
+  let sheetOpen = false; // desktop: the side sheet is open
   let sheet = "peek"; // phone inspector state: peek | half | full
   let sheetDrag = null; // {y}: a grip/title press on the sheet
   let gestureScale = 1;
@@ -124,7 +126,7 @@ export function createCanvas(container, {
     const rect = board.getBoundingClientRect();
     if (phone()) return phoneViewport(rect);
     // Reserve the card only while it shows: its left edge, in board coordinates.
-    const shown = inspectorEl && !focusId && (selId !== null || infoOpen);
+    const shown = inspectorEl && !focusId && sheetOpen;
     const reserved = shown ? rect.right - inspectorEl.getBoundingClientRect().left : 0;
     // The zoom pill floats over the board's bottom edge: the viewport ends ZOOM_CLEAR above its top.
     const pillTop = zoomPill.offsetHeight > 0 ? zoomPill.getBoundingClientRect().top - rect.top : rect.height;
@@ -141,10 +143,10 @@ export function createCanvas(container, {
   function phoneViewport(rect) {
     const bar = doc.querySelector(".pill");
     const top = (bar ? bar.getBoundingClientRect().bottom - rect.top : PILL_CLEAR) + PHONE_CAPTION;
-    const sheetOpen = inspectorEl && selId !== null && !focusId && sheet !== "full";
+    const sheetUp = inspectorEl && selId !== null && !focusId && sheet !== "full";
     let bottom;
     if (focusId) bottom = rect.height - PHONE_DONE_CLEAR;
-    else if (sheetOpen) bottom = rect.height - sheetHeight(rect) - 8;
+    else if (sheetUp) bottom = rect.height - sheetHeight(rect) - 8;
     else bottom = zoomPill.offsetHeight > 0 ? zoomPill.getBoundingClientRect().top - rect.top - 12 : rect.height - 12;
     return { l: 8, t: top, r: Math.max(rect.width - 8, MIN_VIEWPORT), b: Math.max(bottom, top + MIN_VIEWPORT) };
   }
@@ -227,7 +229,7 @@ export function createCanvas(container, {
     const head = h("div", { class: "sheet-top" }, [
       h("div", { class: "sheet-heading" }, [h("h1", { class: "sheet-title" }, title), subtitle ? h("div", { class: "sheet-sub" }, subtitle) : null]),
       ...chips.filter(Boolean),
-      h("span", { class: "sheet-tools" }, [...tools, h("button", { type: "button", class: "sheet-btn", title: "Close (Esc)", "aria-label": "Close", onclick: closeSheet }, closeIcon())]),
+      h("span", { class: "sheet-tools" }, [...tools, h("button", { type: "button", class: "sheet-btn", title: "Close (Esc)", "aria-label": "Close", onclick: closeInfo }, closeIcon())]),
     ]);
     inspectorEl.replaceChildren(grip, head, h("div", { class: "sheet-body" }, sections.filter(Boolean)));
     inspectorEl.dataset.st = sheet;
@@ -263,7 +265,7 @@ export function createCanvas(container, {
     }
   }
 
-  const sheetWanted = () => Boolean(inspectorEl) && !phone() && !focusId && (selId !== null || infoOpen);
+  const sheetWanted = () => Boolean(inspectorEl) && !phone() && !focusId && sheetOpen;
 
   // Call after any change of selection or info: slide the board (see the header) when the sheet
   // went hidden <-> shown, or keep a newly selected frame clear of a sheet that stays up.
@@ -289,8 +291,8 @@ export function createCanvas(container, {
   }
 
   function setInfo(open) {
-    infoOpen = open;
-    board.classList.toggle("has-info", open);
+    sheetOpen = open;
+    board.classList.toggle("has-sheet", open);
     doc.dispatchEvent(new win.CustomEvent("drift:info-state", { detail: { open } }));
   }
 
@@ -299,19 +301,17 @@ export function createCanvas(container, {
     sheetChanged();
   }
 
-  const closeSheet = () => (selId !== null ? select(null) : closeInfo());
-
-  // Info shows the entity card only while nothing is selected; a selection has its own card.
   function toggleInfo() {
-    if (selId === null) {
-      setInfo(!infoOpen);
-      sheetChanged();
-    }
+    setInfo(!sheetOpen);
+    sheetChanged();
+  }
+
+  function showSheet() {
+    if (!sheetOpen) toggleInfo();
   }
 
   function select(id) {
     if (id !== selId) sheet = "peek";
-    if (id !== null) setInfo(false);
     selId = id;
     board.classList.toggle("has-sel", id !== null);
     for (const it of items.values()) it.el.classList.toggle("selected", it.id === id);
@@ -563,9 +563,7 @@ export function createCanvas(container, {
     const moved = drag.moved;
     drag = null;
     if (!moved && !focusId) {
-      setInfo(false);
       select(null);
-      sheetChanged();
     }
   }
 
@@ -645,7 +643,7 @@ export function createCanvas(container, {
     Escape: () => {
       if (focusId) leaveFocus();
       else if (!helpCard.hidden) helpCard.hidden = true;
-      else if (infoOpen) closeInfo();
+      else if (sheetOpen) closeInfo();
       else if (selId) select(null);
       else fit();
     },
@@ -668,7 +666,7 @@ export function createCanvas(container, {
   paint();
 
   return {
-    board, world, setItems, overlay, place, select, focus: focusItem, fit, refit, refreshInspector, dispose,
+    board, world, setItems, overlay, place, select, showSheet, focus: focusItem, fit, refit, refreshInspector, dispose,
     selectedId: () => selId,
     focusedId: () => focusId,
     items: () => items,

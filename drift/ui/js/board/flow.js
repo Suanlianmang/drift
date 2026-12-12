@@ -15,7 +15,7 @@ const STEP_GAP = 220;
 const HELP = [
   ["F", "Fit all steps"],
   ["1", "Actual size (selected step, or centre)"],
-  ["I", "Show / hide info"],
+  ["I", "Show / hide details"],
   ["Esc", "Leave step, close sheet, deselect, then fit"],
   ["\u232b", "Back to the list"],
   ["Click", "Select a step"],

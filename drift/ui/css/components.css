@@ -319,9 +319,9 @@
   font-size: 13px;
 }
 
-/* Desktop: the card exists only for a selection or the Info toggle. */
+/* Desktop: the sheet exists only while open (has-sheet). */
 @media (min-width: 601px) {
-  .board:not(.has-sel):not(.has-info) .board-inspector,
+  .board:not(.has-sheet) .board-inspector,
   .board.is-focus .board-inspector {
     display: none;
   }
@@ -1110,7 +1110,7 @@ path.conn {
     transition: height 0.28s cubic-bezier(0.25, 0.1, 0.25, 1), transform 0.28s cubic-bezier(0.25, 0.1, 0.25, 1);
   }
 
-  .board:not(.has-sel):not(.has-info) .board-inspector,
+  .board:not(.has-sel) .board-inspector,
   .board.is-focus .board-inspector {
     transform: translateY(105%);
     box-shadow: none;

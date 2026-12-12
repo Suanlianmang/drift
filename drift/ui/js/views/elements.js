@@ -25,7 +25,7 @@ const LIST_HELP = [
 const DETAIL_HELP = [
   ["F", "Fit all frames"],
   ["1", "Actual size (selected frame, or centre)"],
-  ["I", "Show / hide info"],
+  ["I", "Show / hide details"],
   ["Esc", "Leave frame, close sheet, deselect, then fit"],
   ["\u232b", "Back to the list"],
   ["Click", "Select a frame"],

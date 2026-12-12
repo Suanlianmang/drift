@@ -18,7 +18,7 @@ import { openMenu } from "/ui/js/board/menu.js";
 const HELP = [
   ["F", "Fit all frames"],
   ["1", "Actual size (selected frame, or centre)"],
-  ["I", "Show / hide info"],
+  ["I", "Show / hide details"],
   ["Esc", "Leave frame, close sheet, deselect, then fit"],
   ["\u232b", "Back to the list"],
   ["Click", "Select a frame"],
@@ -265,7 +265,7 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
     }
     // Screen-type lanes show frames at exactly the type size (d-081); the
     // components pseudo-lane (key null) keeps growing to content height.
-    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", tools: { onEnter: () => canvas.focus(id), onDetails: () => canvas.select(id) }, onMeasured: () => measured(id) });
+    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", tools: { onEnter: () => canvas.focus(id), onDetails: () => { canvas.select(id); canvas.showSheet(); } }, onMeasured: () => measured(id) });
     f.setCaption(frameLabel(v), isChosen(v));
     f.variantId = v.id;
     frames.set(id, f);
