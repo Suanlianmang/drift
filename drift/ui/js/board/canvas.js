@@ -13,10 +13,11 @@
 // The board slides to make room: when the sheet opens or closes and the view is still the last
 // fit (atFit), it fits again into the new free width; if the user moved the view it only pans a
 // selected frame out from under the sheet (also when the selection changes while open). The sheet
-// Frames are never interactive (inert iframes): Enter on the selected frame, a double-click or a
-// double-tap calls onOpen(id) (the owner opens it in a new tab). Phone: a selection opens the
-// bottom sheet (has-sel). Esc steps back: close help, close sheet, deselect, then fit. Backspace
-// calls onExit (back to the list), if given.
+// Frames are never interactive (inert iframes). A double-click or double-tap focuses a frame: a
+// view-only zoom to the full board width with the sheet hidden; Esc or Done leaves it, closing the
+// sheet and deselecting. Enter on the selected frame calls onOpen(id) (the owner opens it in a new
+// tab). Phone: a selection opens the bottom sheet (has-sel). Esc steps back: leave focus, close
+// help, close sheet, deselect, then fit. Backspace calls onExit (back to the list), if given.
 
 import { h } from "/ui/js/dom.js";
 import { closeIcon } from "/ui/js/icons.js";
@@ -44,6 +45,7 @@ const PILL_CLEAR = 60;
 const PHONE_QUERY = "(max-width: 600px)";
 const PHONE_PAD = 8;
 const PHONE_CAPTION = 40;
+const PHONE_DONE_CLEAR = 72;
 const SHEET_PEEK_PX = 132;
 const SHEET_HALF = 0.55;
 const SHEET_STATES = ["peek", "half", "full"];
@@ -63,6 +65,7 @@ export function createCanvas(container, {
 
   let view = { x: 0, y: 0, s: 1 };
   let selId = null;
+  let focusId = null; // the frame zoomed to full width (view only: frames stay inert)
   let tween = null;
   let raf = 0;
   let drag = null;
@@ -87,7 +90,9 @@ export function createCanvas(container, {
   const phone = () => win.matchMedia(PHONE_QUERY).matches;
   const pct = h("span", { class: "zoom-pct" }, "100%");
   const zoomBtn = (label, title, fn, extra = "") => h("button", { class: `zoom-btn ${extra}`.trim(), title, "aria-label": title, onclick: fn }, label);
+  const doneBtn = h("button", { class: "zoom-done", title: "Leave focus", "aria-label": "Leave focus", onclick: () => leaveFocus() }, "Done");
   const zoomPill = h("div", { class: "board-zoom" }, [
+    doneBtn,
     zoomBtn("−", "Zoom out", () => stepZoom(1 / ZOOM_STEP)),
     pct,
     zoomBtn("+", "Zoom in", () => stepZoom(ZOOM_STEP)),
@@ -122,7 +127,7 @@ export function createCanvas(container, {
     const rect = board.getBoundingClientRect();
     if (phone()) return phoneViewport(rect);
     // Reserve the card only while it shows: its left edge, in board coordinates.
-    const shown = inspectorEl && sheetOpen;
+    const shown = inspectorEl && !focusId && sheetOpen;
     const reserved = shown ? rect.right - inspectorEl.getBoundingClientRect().left : 0;
     // The zoom pill floats over the board's bottom edge: the viewport ends ZOOM_CLEAR above its top.
     const pillTop = zoomPill.offsetHeight > 0 ? zoomPill.getBoundingClientRect().top - rect.top : rect.height;
@@ -134,14 +139,15 @@ export function createCanvas(container, {
     };
   }
 
-  // Phone: below the nav bar; above the bottom sheet while one
+  // Phone: below the nav bar; above the Done chip while focused, above the bottom sheet while one
   // is open, else above the zoom pill. Mock phone-board avail().
   function phoneViewport(rect) {
     const bar = doc.querySelector(".pill");
     const top = (bar ? bar.getBoundingClientRect().bottom - rect.top : PILL_CLEAR) + PHONE_CAPTION;
-    const sheetUp = inspectorEl && selId !== null && sheet !== "full";
+    const sheetUp = inspectorEl && selId !== null && !focusId && sheet !== "full";
     let bottom;
-    if (sheetUp) bottom = rect.height - sheetHeight(rect) - 8;
+    if (focusId) bottom = rect.height - PHONE_DONE_CLEAR;
+    else if (sheetUp) bottom = rect.height - sheetHeight(rect) - 8;
     else bottom = zoomPill.offsetHeight > 0 ? zoomPill.getBoundingClientRect().top - rect.top - 12 : rect.height - 12;
     return { l: 8, t: top, r: Math.max(rect.width - 8, MIN_VIEWPORT), b: Math.max(bottom, top + MIN_VIEWPORT) };
   }
@@ -258,7 +264,7 @@ export function createCanvas(container, {
     }
   }
 
-  const sheetWanted = () => Boolean(inspectorEl) && !phone() && sheetOpen;
+  const sheetWanted = () => Boolean(inspectorEl) && !phone() && !focusId && sheetOpen;
 
   // Call after any change of selection or info: slide the board (see the header) when the sheet
   // went hidden <-> shown, or keep a newly selected frame clear of a sheet that stays up.
@@ -266,7 +272,7 @@ export function createCanvas(container, {
     const shown = sheetWanted();
     const changed = shown !== sheetShown;
     sheetShown = shown;
-    if (!items.size) return;
+    if (focusId || !items.size) return;
     if (changed && atFit) fitAnimated();
     else if (shown) revealSelection();
   }
@@ -312,9 +318,28 @@ export function createCanvas(container, {
     sheetChanged();
   }
 
+  function leaveFocus() {
+    focusId = null;
+    board.classList.remove("is-focus");
+    // The sheet stayed hidden while focused; closing it here keeps it from popping up now.
+    setInfo(false);
+    select(null);
+  }
+
+  function focusItem(id) {
+    const it = items.get(id);
+    if (!it || !it.iframe) return;
+    if (focusId && focusId !== id) leaveFocus();
+    focusId = id;
+    select(id);
+    board.classList.add("is-focus");
+    animateTo(fitView(it.rect(), viewport(), fitPad()));
+  }
+
   // ---- items -----------------------------------------------------------------
   function drop(id) {
     const it = items.get(id);
+    if (focusId === id) leaveFocus();
     if (selId === id) {
       selId = null;
       board.classList.remove("has-sel");
@@ -334,6 +359,7 @@ export function createCanvas(container, {
         continue;
       }
       if (old) {
+        if (focusId === it.id) leaveFocus();
         old.el.replaceWith(it.el);
         it.el.classList.toggle("selected", selId === it.id);
       } else {
@@ -397,7 +423,7 @@ export function createCanvas(container, {
     tween = null;
     swallowClick = false;
     const hit = itemAt(e);
-    if (hit && dragItems) {
+    if (hit && dragItems && !focusId) {
       itemDrag = { id: hit.id, x: e.clientX, y: e.clientY, moved: false };
       return;
     }
@@ -467,13 +493,13 @@ export function createCanvas(container, {
     jumpTo(panBy(view, dx, dy));
   }
 
-  // Two touches in quick succession on one item open it, like a double-click (mock phone-board).
+  // Two touches in quick succession on one item focus it, like a double-click (mock phone-board).
   function noteTap(e) {
     const it = itemAt(e);
     const now = e.timeStamp;
     if (it && tap && tap.id === it.id && now - tap.t < DOUBLE_TAP_MS && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < DOUBLE_TAP_PX) {
       tap = null;
-      if (onOpen) onOpen(it.id);
+      if (it.id !== focusId) focusItem(it.id);
     } else {
       tap = it ? { id: it.id, t: now, x: e.clientX, y: e.clientY } : null;
     }
@@ -488,7 +514,7 @@ export function createCanvas(container, {
         drag = null;
         return;
       }
-      if (!onChrome(e.target) && !(itemDrag?.moved) && !(drag?.moved)) noteTap(e);
+      if (!focusId && !onChrome(e.target) && !(itemDrag?.moved) && !(drag?.moved)) noteTap(e);
     }
     if (itemDrag) {
       const { id, moved } = itemDrag;
@@ -502,7 +528,7 @@ export function createCanvas(container, {
     if (!drag) return;
     const moved = drag.moved;
     drag = null;
-    if (!moved) select(null);
+    if (!moved && !focusId) select(null);
   }
 
   function onClick(e) {
@@ -512,14 +538,14 @@ export function createCanvas(container, {
     }
     if (onChrome(e.target)) return;
     const it = itemAt(e);
-    if (!it) return;
+    if (!it || focusId) return;
     if (onPick) onPick(it.id);
     else select(it.id);
   }
 
   function onDblClick(e) {
     const it = itemAt(e);
-    if (it && onOpen && !onChrome(e.target)) onOpen(it.id);
+    if (it && it.id !== focusId && !onChrome(e.target)) focusItem(it.id);
   }
 
   board.addEventListener("wheel", onWheel, { passive: false });
@@ -544,7 +570,7 @@ export function createCanvas(container, {
 
   function fit() {
     const all = allRect();
-    if (all) fitAnimated();
+    if (!focusId && all) fitAnimated();
   }
 
   function fitAnimated() {
@@ -562,11 +588,12 @@ export function createCanvas(container, {
   }
 
   function actualSize() {
-    if (!items.size) return;
+    if (focusId || !items.size) return;
     animateTo(centreView(selId ? items.get(selId).rect() : null, viewport(), 1, view));
   }
 
   function stepZoom(factor) {
+    if (focusId) return;
     const vp = viewport();
     animateTo(zoomAt(view, (vp.l + vp.r) / 2, (vp.t + vp.b) / 2, factor));
   }
@@ -578,7 +605,8 @@ export function createCanvas(container, {
     f: fit,
     "Shift+1": fit,
     Escape: () => {
-      if (!helpCard.hidden) helpCard.hidden = true;
+      if (focusId) leaveFocus();
+      else if (!helpCard.hidden) helpCard.hidden = true;
       else if (sheetOpen) closeInfo();
       else if (selId) select(null);
       else fit();
@@ -602,7 +630,7 @@ export function createCanvas(container, {
   paint();
 
   return {
-    board, world, setItems, overlay, place, select, showSheet, fit, refit, refreshInspector, dispose,
+    board, world, setItems, overlay, place, select, showSheet, focus: focusItem, fit, refit, refreshInspector, dispose,
     selectedId: () => selId,
     items: () => items,
     scale: () => view.s,
