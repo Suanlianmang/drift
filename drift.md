@@ -67,7 +67,7 @@ Never write a `var()` fallback (`var(--radius, 8px)`). A missing param must visi
 
 `drift lint` also flags every `var(--x)` no drift source defines for the file (`unregistered-param`, one per name): x must be a param on one of the file's data-drift elements, or a role/global pref. Declaring `--x` in the file's own CSS doesn't count — register it with `drift elements set`. Files with no data-drift element get no drift params at all.
 
-Lint names the data-drift key governing each flagged var() by matching the rule's selector against the file's markup, including markup strings in `<script>`. Selector support is limited (tag, class, id, attribute, compounds, descendant/`>`, `:root`). If no element governs the var, lint says to tag the element first; if it can't map the selector, it lists the file's keys. To see what every var() resolves to: `drift elements resolve --file f.html [--line N] [--var x] [--unresolved]`.
+Lint names the data-drift key governing each flagged var() by loading the file in a real browser and asking which elements the rule's selector (or the inline style) lands on, scripts included. `:hover`-style states and `::before`-style pseudo-elements are ignored when matching. If no element governs the var, lint says to tag the element first; if the selector matches nothing (a class only JS adds later, a nested `&` rule), it lists the file's keys. To see what every var() resolves to: `drift elements resolve --file f.html [--line N] [--var x] [--unresolved]`.
 
 data-drift inside `<script>` is scanned too: write literal keys (no `${...}` interpolation). After upgrading drift, run `drift scan --force` once. `drift scan` otherwise runs automatically on server start and after add-variant.
 

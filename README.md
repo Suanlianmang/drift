@@ -64,9 +64,9 @@ drift/
   data/            schema.sql, system.md template
   db/              connection + schema init, split by domain: entities, variants, elements,
                    prefs, deltas, positions, screen types, scan cache. SQL lives here, nowhere else.
-  analysis/        scan, lint, normalize, selectors — pure str -> result
-                   functions, no file I/O, testable with string literals
-  capture/         browser.py — every headless-browser job, through Playwright
+  analysis/        scan, lint, normalize, var_scope — str -> result functions;
+                   var_scope asks the browser which elements a selector hits
+  capture/         browser.py — every headless-browser job (screenshots, lint matching), through Playwright
   server/          app.py (router/socket glue), api.py (pure handle(method,path,query,body)),
                    static.py, inline.py, sse.py
   cli/             __init__.py (main(argv, out)), cmd_*.py per command group, render.py
@@ -89,7 +89,7 @@ Mechanics moved out of the `/drift` skill file (`drift.md`) to keep it short.
 
 **The server is per project.** Each project runs its own server (`.drift/server.pid` holds an flock, `.drift/server.json` the port); a second `drift serve` in the same project reports the running one, and different projects run side by side, each auto-picking a free port from 7842 up. `drift serve --status` prints the URL for the current project. `--route` needs that server running and fails with a plain error otherwise; a design-file capture with no server falls back to `file://` (with the usual "drift params unresolved" warning).
 
-**Lint selector mapping.** Lint matches the rule's selector against the file's markup, including markup strings in `<script>`. Supported selectors: tag, `*`, `.class`, `#id`, `[attr]`/`[attr=v]`, compounds, descendant/`>`, `:root`. Other pseudos are ignored; `:not/:has/:is/:where`, `+`/`~` and nesting are not mapped. Classes that only JS adds (`.done`, `.open`) are ignored when matching. Elements created with `createElement` + `className` can't be mapped.
+**Lint selector mapping.** Lint loads the design file (`file://`) in Playwright's Chromium, once per process, and runs each var()-using rule's selector through `querySelectorAll` on the live page, after scripts ran. User-action states (`:hover`, `:focus`, ...) and pseudo-elements are stripped first. Nested `&` rules are not matched. Inline `style=""` uses are matched by the attribute's text. Without the browser, lint still runs with generic hints.
 
 **Script scan.** data-drift inside `<script>` is scanned: markup strings (`innerHTML`, template literals), `setAttribute('data-drift', 'role/variant')`, `el.dataset.drift = 'role/variant'`. Interpolated keys (`${...}`) are ignored, and a `data-drift="..."` written inside a `//` line comment is scanned as if live.
 

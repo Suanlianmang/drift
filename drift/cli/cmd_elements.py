@@ -12,8 +12,8 @@ from drift.db import prefs as prefs_db
 
 _CANDIDATE_CAP = 6
 _NO_TARGET_REASON = {
-    "no-match": "no markup match (script-built / JS-added class)",
-    "unsupported": "selector unsupported (script-built markup or unsupported selector grammar)",
+    "no-match": "matches nothing on the page (JS-added class?)",
+    "unsupported": "not checked (nested rule, invalid selector, or browser unavailable)",
 }
 
 
@@ -271,17 +271,12 @@ def _rhs_tail(target: Target, bare_name: str, params_by_key: ParamsByKey, define
     multi-target sub-line already shows the chain in its own "[...]" bracket.
     """
     if not target.chain:
-        if target.complete:
-            return f"UNRESOLVED — tag {target.element} or an ancestor"
-        return "UNRESOLVED — outer ancestry unknown (built in <script>)"
+        return f"UNRESOLVED — tag {target.element} or an ancestor"
 
     resolution = var_scope.resolve(target, bare_name, params_by_key)
     if resolution is not None:
         inherited = ", inherited" if resolution.inherited else ""
         return f"{resolution.value} ({resolution.source} @ {resolution.key}{inherited})"
-    if not target.complete:
-        return "? (built in <script>; outer ancestry unknown)"
-
     defined_str = ", ".join(defined_on) if defined_on else "—"
     if with_chain:
         chain_str = " › ".join(target.chain)
@@ -291,8 +286,7 @@ def _rhs_tail(target: Target, bare_name: str, params_by_key: ParamsByKey, define
 
 def _rhs_single_target(target: Target, bare_name: str, params_by_key: ParamsByKey, defined_on: tuple[str, ...]) -> str:
     if not target.chain:
-        prefix = "(no data-drift ancestor) " if target.complete else "(ancestry unknown — built in <script>) "
-        return prefix + _rhs_tail(target, bare_name, params_by_key, defined_on, with_chain=True)
+        return "(no data-drift ancestor) " + _rhs_tail(target, bare_name, params_by_key, defined_on, with_chain=True)
 
     label = target.chain[0] + (f" ×{target.count}" if target.count > 1 else "")
     return f"{label} = {_rhs_tail(target, bare_name, params_by_key, defined_on, with_chain=True)}"
@@ -312,8 +306,7 @@ def _format_resolve_use(use: VarScope, params_by_key: ParamsByKey, report: Scope
 
     lines = [f"{header}{len(use.targets)} targets"]
     for target in use.targets:
-        incomplete_marker = " › ?" if not target.complete else ""
-        chain_str = " › ".join(target.chain) + incomplete_marker
+        chain_str = " › ".join(target.chain)
         tail = _rhs_tail(target, bare_name, params_by_key, defined_on, with_chain=False)
         lines.append(f"      {target.element} [{chain_str}] = {tail}")
     return lines
@@ -331,8 +324,8 @@ def _use_to_json(use: VarScope, params_by_key: ParamsByKey, report: ScopeReport,
                 "source": resolution.source, "inherited": resolution.inherited,
             }
         targets_json.append({
-            "element": target.element, "origin": target.origin, "count": target.count,
-            "chain": list(target.chain), "chain_complete": target.complete, "resolved": resolved_json,
+            "element": target.element, "count": target.count,
+            "chain": list(target.chain), "resolved": resolved_json,
         })
 
     show_candidates = use.match in ("no-match", "unsupported") or not var_scope.governing_keys(use.targets)
@@ -352,7 +345,7 @@ def _cmd_resolve(args: argparse.Namespace) -> dict:
         error_text = f"Error: not found or unreadable in .drift/design/: {file_name}"
         return {"kind": "error", "text": error_text, "data": {"error": error_text}}
 
-    report = var_scope.analyze(text)
+    report = var_scope.analyze(text, (paths.DESIGN_DIR / file_name).resolve().as_uri())
     scan_keys = [element.key for element in scan_html(text).elements]
     params_by_key = cmd_quality.params_by_key(_ordered_key_union(report, scan_keys))
 
