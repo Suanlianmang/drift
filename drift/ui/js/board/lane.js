@@ -21,6 +21,9 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
   let order = []; // variant frames in variant order; each carries variantId
   let rects = []; // lane-relative, parallel to order
   const pos = new Map(); // frame id -> {x, y}, lane-relative world px
+  // Frames whose position layout() picked (after the rightmost frame), not saved, dragged or
+  // tidied: placed afresh on every layout, so a frame that changes width (fit) reflows the rest.
+  const auto = new Set();
   let box = null; // laneBounds of rects (grown while dragging, d-041), see bounds()
   let top = 0; // world y of lane-relative y = 0
   let stub = null; // the inert empty frame of a type without variants (d-076)
@@ -70,6 +73,7 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
   // Adopt rects as the layout (unsaved); `grow` keeps the lane from shrinking mid-drag.
   function apply(next, grow = false) {
     rects = next;
+    auto.clear();
     order.forEach((f, i) => {
       pos.set(f.id, { x: next[i].x0, y: next[i].y0 });
       f.rect = () => world(rects[i]);
@@ -83,13 +87,17 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
   // frames that grew are pushed apart. Never saved here.
   function layout() {
     const acc = [];
+    const placed = [];
     for (const f of order) {
-      const p = pos.get(f.id);
-      acc.push(p ? { x0: p.x, y0: p.y, x1: p.x + width, y1: p.y + f.height } : placeAfter(acc, f.height, { w: width }));
+      const p = drag || !auto.has(f.id) ? pos.get(f.id) : null;
+      const w = f.width ?? width; // fit frames (components) take their content's width
+      if (!p) placed.push(f.id);
+      acc.push(p ? { x0: p.x, y0: p.y, x1: p.x + w, y1: p.y + f.height } : placeAfter(acc, f.height, { w }));
     }
     const next = resolve(acc);
     const ended = drag ? !rekeyDrag(next) : false;
     apply(next, Boolean(drag));
+    for (const id of placed) auto.add(id);
     if (ended) onDrop(lane);
   }
 
@@ -172,6 +180,7 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
     for (const f of frames) {
       if (drag && pos.has(f.id)) continue; // an SSE refresh mid-drag must not snap back
       const p = saved.get(f.id);
+      auto.delete(f.id);
       if (p) pos.set(f.id, { x: p.x, y: p.y });
       else pos.delete(f.id);
     }

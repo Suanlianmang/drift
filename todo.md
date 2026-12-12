@@ -14,7 +14,6 @@ Hints, alignment, missing pieces on list board and detail page.
 - [ ] Phone: top-bar Info / `I` still shows the selected variant (phone sheet is selection-first); align with desktop or keep
 - [ ] Elements list tile: "other" kind preview prints the params, and the meta line repeats them; drop one
 - [ ] Element sheet: params shown twice (sample block above the inputs) for "other" kind
-- [ ] Component tiles and frames render at 1280×800, so a small component is a speck in the corner; crop or fit to content?
 - [ ] Flow tile with no file of its own shows "no variant"; show the first step instead?
 
 ## Planned features (each needs a design talk first)
@@ -30,6 +29,7 @@ Hints, alignment, missing pieces on list board and detail page.
 - [ ] `CLAUDE.md` is gitignored, so the hints convention and test count live on this machine only; decide whether to track it
 
 ## Done (this round)
+- [x] Component tiles and board frames take their content's size
 - [x] Unified hover hints with shortcut key chips (#35)
 - [x] Top-bar Info / `I` always shows board details; frame ⓘ shows the variant (#36)
 - [x] Tile `…` button centered (#37)
