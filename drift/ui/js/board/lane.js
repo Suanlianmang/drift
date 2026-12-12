@@ -13,7 +13,7 @@ function need(ok, msg) {
   if (!ok) throw new Error(msg);
 }
 
-export function createLane({ key, name = null, width, height, win, onChange, onDrop }) {
+export function createLane({ key, name = null, width, height, win, onChange, onDrop, label = null, stub: makeStub = null }) {
   need(Number.isInteger(width) && width > 0, `lane width must be a positive integer: ${width}`);
   need(Number.isInteger(height) && height > 0, `lane height must be a positive integer: ${height}`);
   need(typeof onChange === "function" && typeof onDrop === "function", "lane needs onChange and onDrop");
@@ -37,7 +37,8 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
   const sizeEl = h("span", { class: "board-lane-size" });
   const countEl = h("span", { class: "board-lane-count" });
   // Spaces between the parts keep textContent readable; the grid ignores them.
-  const labelEl = name === null ? null : h("div", { class: "board-lane-label" }, [nameEl, " ", sizeEl, " ", countEl]);
+  // The components board passes its own `label` node (and `stub`, the item of a lane without frames) and never drags.
+  const labelEl = label || (name === null ? null : h("div", { class: "board-lane-label" }, [nameEl, " ", sizeEl, " ", countEl]));
   const el = h("div", { class: "board-lane" }, labelEl ? [labelEl] : []);
   const stubRect = { x0: 0, y0: 0, x1: width, y1: height };
   // A screen-type lane never shrinks past one type frame at its origin (mock B
@@ -63,7 +64,7 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
   }
 
   function drawLabel(laneName, count, na) {
-    if (!labelEl) return;
+    if (!labelEl || label) return; // an owner's label is kept current by the owner
     const [n, size, c] = laneLabel({ name: laneName, width, height, count, na });
     nameEl.textContent = n;
     sizeEl.textContent = size;
@@ -163,7 +164,7 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
   }
 
   function stubFrame(laneName, na) {
-    const f = createFrame({ id: `empty:${key}`, file: null, caption: null, width, height, empty: true, na, onMeasured() {} });
+    const f = makeStub ? makeStub() : createFrame({ id: `empty:${key}`, file: null, caption: null, width, height, empty: true, na, onMeasured() {} });
     f.rect = () => world(stubRect);
     stubName = laneName;
     stubNa = na;

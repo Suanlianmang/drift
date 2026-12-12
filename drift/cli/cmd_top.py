@@ -555,7 +555,7 @@ def screenshot(
     element: str | None = typer.Option(None, "--element", metavar="SELECTOR", help="Capture just this element's box"),
     route: str | None = typer.Option(None, "--route", metavar="ROUTE",
                                      help='Capture a dashboard route instead of a design file, e.g. "elements", '
-                                          '"#/element?key=button/primary". Server must be running.'),
+                                          '"#/elements?key=button/primary". Server must be running.'),
 ) -> dict:
     if route is not None:
         conflicts = type is not None or id is not None or variant_id is not None or bool(element or js or classes)

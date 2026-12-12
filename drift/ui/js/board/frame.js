@@ -1,4 +1,4 @@
-// board/frame.js — one inert design frame (an iframe of /design/<file>) for the
+// board/frame.js — one design frame (an iframe of /design/<file>, inert unless `live`) for the
 // canvas. The owner supplies `rect` (where it sits) and gets onMeasured() once
 // the page's real height is known.
 
@@ -15,10 +15,12 @@ import { contentBox } from "/ui/js/board/content-box.js";
 // na (with empty) draws the type's N/A stub instead: a tinted box that says "N/A" (mock B .stub.na).
 // fit: the frame takes the size of the page's content box (components), measured on every load;
 // the iframe keeps the page size, shifted so the box sits at the frame's origin. No box: as unfit.
+// live: the page is interactive (hover, press, focus, typing work inside it) instead of a picture; the
+// frame carries class "live" and the owner selects it through its caption.
 // sizeNote: a string turns the caption into mock B's .cap (name, size, Chosen pill); "" leaves the size out.
 // tools: {onOpen, onDetails} adds two small icon buttons after the caption, shown on hover and when selected.
 export function createFrame({
-  id, file, caption, onMeasured, width = FRAME_W, height = START_H, empty = false, na = false, fixed = false, fit = false, sizeNote = null, tools = null,
+  id, file, caption, onMeasured, width = FRAME_W, height = START_H, empty = false, na = false, fixed = false, fit = false, live = false, sizeNote = null, tools = null,
 }) {
   if (!file) {
     const note = empty
@@ -47,12 +49,12 @@ export function createFrame({
       else pill.remove();
     };
   }
-  // inert: no click, selection, caret or keyboard focus ever reaches the page; it is a picture (open it in a tab to use it).
-  const iframe = h("iframe", { src: `/design/${file}`, tabIndex: -1, title: file, inert: "" });
+  // Not live: inert, so no click, selection, caret or keyboard focus ever reaches the page; it is a picture (open it in a tab to use it).
+  const iframe = h("iframe", live ? { src: `/design/${file}`, title: file } : { src: `/design/${file}`, tabIndex: -1, title: file, inert: "" });
   iframe.style.width = `${width}px`;
   iframe.style.height = `${height}px`;
   const shot = h("div", { class: "board-shot" }, [iframe]);
-  const el = h("div", { class: "board-frame board-item" }, [cap, shot]);
+  const el = h("div", { class: `board-frame board-item${live ? " live" : ""}` }, [cap, shot]);
   const frame = {
     id, el, iframe, file, width, height, cap, fixed, setCaption,
     reload() {

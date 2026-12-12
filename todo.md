@@ -29,6 +29,7 @@ Hints, alignment, missing pieces on list board and detail page.
 - [ ] `CLAUDE.md` is gitignored, so the hints convention and test count live on this machine only; decide whether to track it
 
 ## Done (this round)
+- [x] Components and Elements: one board each, no detail page; live component frames; elements edited in place
 - [x] Component tiles and board frames take their content's size
 - [x] Unified hover hints with shortcut key chips (#35)
 - [x] Top-bar Info / `I` always shows board details; frame ⓘ shows the variant (#36)

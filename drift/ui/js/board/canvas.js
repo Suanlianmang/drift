@@ -14,7 +14,8 @@
 // The board slides to make room: when the sheet opens or closes and the view is still the last
 // fit (atFit), it fits again into the new free width; if the user moved the view it only pans a
 // selected frame out from under the sheet (also when the selection changes while open). The sheet
-// Frames are never interactive (inert iframes). A double-click or double-tap focuses a frame: a
+// Frames are inert pictures unless the owner makes them live (frame.js; then the iframe takes the
+// pointer and selection goes through the caption). A double-click or double-tap focuses a frame: a
 // view-only zoom to the full board width with the sheet hidden; Esc or Done leaves it, closing the
 // sheet and deselecting. Enter on the selected frame calls onOpen(id) (the owner opens it in a new
 // tab). Phone: a selection opens the bottom sheet (has-sel). Esc steps back: leave focus, close
@@ -595,11 +596,12 @@ export function createCanvas(container, {
     atFit = true;
   }
 
-  // The first fit ran before the frames knew their heights. The owner calls this
-  // once when they all have; it fits again unless the view was moved since (d-080).
-  function refit() {
+  // The first fit ran before the frames knew their sizes. The owner calls this once when they all
+  // have; it fits again unless the view was moved since (d-080). `rect` fits that world rect
+  // instead of everything (a component lane to focus).
+  function refit(rect = null) {
     if (viewMoved || !items.size) return;
-    view = fitView(allRect(), fitViewport(), fitPad());
+    view = fitView(rect || allRect(), fitViewport(), fitPad());
     atFit = true;
     paint();
   }

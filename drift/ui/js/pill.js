@@ -1,5 +1,5 @@
 // pill.js — the floating top-centre nav pill on every route (d-042, d-043).
-// Left to right: icon-only Find, tabs, then on an entity board [< name n / N >] to step
+// Left to right: icon-only Find, tabs, then on a screen or flow board [< name n / N >] to step
 // through that tab's entities in creation order (d-047), an icon-only Info toggle for
 // the board's side sheet, and an icon-only grid Back to the list (Backspace does the same from
 // the board). Info talks to the board's canvas over document events (see canvas.js):
@@ -16,9 +16,10 @@ const TABS = [
   { name: "flows", label: "Flows" },
 ];
 
-// Detail routes (singular) map to the list route (plural) they sit under.
-const DETAIL_TO_LIST = { element: "elements", component: "components", screen: "screens", flow: "flows" };
-const ENTITY_ROUTES = new Set(["element", "component", "screen", "flow"]);
+// Detail routes (singular) map to the list route (plural) they sit under. Elements and components
+// have none: each tab is one board, so only screens and flows get the stepper, Info and Back.
+const DETAIL_TO_LIST = { screen: "screens", flow: "flows" };
+const ENTITY_ROUTES = new Set(["screen", "flow"]);
 
 const chevronLeft = () => icon(["path", { d: "M10.25 3.5 5.75 8l4.5 4.5" }]);
 const gridIcon = () => icon(
@@ -34,12 +35,14 @@ const searchIcon = () => icon(["circle", { cx: 7, cy: 7, r: 4.6 }], ["path", { d
 async function loadTab(api, tab) {
   if (tab === "elements") {
     const items = (await api.listElements()).slice().sort((a, b) => a.id - b.id);
-    return items.map((e) => ({ id: e.id, key: e.key, label: e.key, hash: `#/element?key=${encodeURIComponent(e.key)}` }));
+    return items.map((e) => ({ id: e.id, key: e.key, label: e.key, hash: `#/elements?key=${encodeURIComponent(e.key)}` }));
   }
   const type = tab.slice(0, -1);
   const list = { screen: api.listScreens, component: api.listComponents, flow: api.listFlows }[type];
   const items = (await list()).slice().sort((a, b) => a.id - b.id);
-  return items.map((e) => ({ id: e.id, label: e.name, hash: `#/${type}?id=${e.id}` }));
+  // Components are lanes of one board: find scrolls to the lane and opens its sheet.
+  const hashOf = (id) => (type === "component" ? `#/components?focus=${id}` : `#/${type}?id=${id}`);
+  return items.map((e) => ({ id: e.id, label: e.name, hash: hashOf(e.id) }));
 }
 
 // A modal-ish popup with a filter input and a keyboard-driven result list.

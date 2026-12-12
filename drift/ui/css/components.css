@@ -183,6 +183,15 @@
   pointer-events: none;
 }
 
+/* A live frame (components): the page takes the pointer; the caption is the handle that selects it. */
+.board-frame.live iframe {
+  pointer-events: auto;
+}
+
+.board-frame.live .board-caption {
+  cursor: pointer;
+}
+
 .board-caption {
   position: absolute;
   bottom: calc(100% + 12px / var(--s));
@@ -266,6 +275,14 @@
   color: #555;
   font-size: var(--font-size-sm);
   white-space: nowrap;
+}
+
+a.sheet-chip {
+  text-decoration: none;
+}
+
+a.sheet-chip:hover {
+  text-decoration: underline;
 }
 
 .sheet-chip.chosen {
@@ -556,21 +573,6 @@
   border-radius: calc(6px / var(--s));
   box-shadow: 0 calc(1px / var(--s)) calc(3px / var(--s)) #0003;
   background: #fff;
-}
-
-/* Component tiles crop to their content: the shot (sized inline) hugs the top-left, the meta line sits under it. */
-.tile-shot.fit {
-  right: auto;
-  bottom: auto;
-  background: transparent;
-}
-
-.tile-shot.fit iframe {
-  background: transparent;
-}
-
-.board-tile.fit .tile-meta {
-  top: calc(var(--fit-h) + 8px / var(--s));
 }
 
 .board-tile:hover .tile-shot,
@@ -949,6 +951,16 @@ path.conn {
   gap: 2px;
   text-align: right;
   white-space: nowrap;
+}
+
+/* The component board's lane label is a button for the component's sheet; the band itself ignores the pointer. */
+.board-lane-label.lane-pick {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.board-lane-label.lane-pick:hover .board-lane-name {
+  text-decoration: underline;
 }
 
 .board-lane-name {

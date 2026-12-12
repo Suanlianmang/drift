@@ -249,7 +249,7 @@ drift screenshot --variant-id N                                                 
 drift screenshot --type screen --id N --class ".selector:classname"                  # add class before capture (repeatable)
 drift screenshot --type screen --id N --js "document.querySelector(...).classList.add('expanded')"
 drift screenshot --route elements                  # capture a dashboard page (server must be running)
-drift screenshot --route "#/element?key=button/primary"
+drift screenshot --route "#/elements?key=button/primary"
 drift serve [--port N]             # per project; auto-picks a free port from N (default 7842) up
 drift serve --status               # this project's URL, or "not running" (exit 1); `drift --json serve --status` gives {state, port, pid}
 drift serve --stop
@@ -269,7 +269,7 @@ drift screenshot --type screen --id 1 \
   --js "document.querySelector('#headerControls').style.display='none'"
 ```
 
-`--route` captures a dashboard page (elements list, element detail, anything behind a `#/...` hash route) instead of a design file. `--route` needs this project's server running (`drift serve`). Without the server, design files are captured from `file://` with drift params unresolved (the command warns).
+`--route` captures a dashboard page (the elements board, an element's sheet, anything behind a `#/...` hash route) instead of a design file. `--route` needs this project's server running (`drift serve`). Without the server, design files are captured from `file://` with drift params unresolved (the command warns).
 
 ## Dashboard
 
@@ -280,7 +280,8 @@ drift serve --stop
 
 Nav order: **Elements → Components → Screens → Flows** — systems before screens.
 
-- **Elements** page: edit params inline; resolved preferred defaults and a live grid of every screen using that identity show alongside.
+- **Elements** page: one board; click an element to edit its params in the side sheet, with the resolved preferred defaults and the files that use it alongside.
+- **Components** page: one board, a lane per component with its variants as live frames (hover, press, type inside them); click a caption or a name for the side sheet.
 - Design file edits live-reload the page.
 
 ---

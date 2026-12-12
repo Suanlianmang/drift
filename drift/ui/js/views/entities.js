@@ -1,4 +1,4 @@
-// views/entities.js — #/screens, #/components, #/flows: every entity as a tile on
+// views/entities.js — #/screens, #/flows: every entity as a tile on
 // the pan/zoom board. A click opens the entity's board; the overflow menu carries
 // the other actions (board/entity-actions.js).
 
@@ -25,11 +25,10 @@ const HELP = [
 
 // Same query as the canvas's phone layout: a one-finger drag pans there, so tiles do not reorder.
 const PHONE_QUERY = "(max-width: 600px)";
-const KIND = { screen: "screens", component: "components", flow: "flows" };
-const LIST = { screen: "listScreens", component: "listComponents", flow: "listFlows" };
+const KIND = { screen: "screens", flow: "flows" };
+const LIST = { screen: "listScreens", flow: "listFlows" };
 const EXAMPLE = {
   screen: 'drift screens add --name "Home"',
-  component: 'drift components add --name "Button"',
   flow: 'drift flows add --name "Sign up"',
 };
 
@@ -69,7 +68,7 @@ export function entityListView(entityType, label) {
       }
       const rec = { file: e.selected_file, entity: e, rect: null };
       rec.tile = createTile({
-        id, ...fieldsOf(e), thumb: entityThumb(e.selected_file, { fit: entityType === "component" }),
+        id, ...fieldsOf(e), thumb: entityThumb(e.selected_file),
         // Reads rec.entity at click time: data() swaps in the fresh entity.
         onMore: (anchor) => openMenu({ anchor, keymap, items: entityActions(entityType, rec.entity, { api, navigate, onBoard: false }) }),
       });

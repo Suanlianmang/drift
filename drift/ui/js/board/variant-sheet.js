@@ -1,0 +1,67 @@
+// board/variant-sheet.js — the side-sheet pieces for one variant, shared by the
+// screens board (board.js) and the components board (components-board.js): the
+// selected variant's sheet, the Variants rows, and the Select action.
+
+import { h } from "/ui/js/dom.js";
+import { externalIcon } from "/ui/js/icons.js";
+import { factList, sheetSection } from "/ui/js/board/inspector-parts.js";
+
+// Phone sheet header (mock phone-board .hd): name, "Chosen · <where>", Select / Chosen ✓ and, when
+// the board can open a variant, Open ↗. Hidden on desktop, where the sheet header carries the same.
+function sheetHead({ caption, chosen, where, onSelect, onOpen }) {
+  return h("div", { class: "sheet-head" }, [
+    h("div", { class: "sh-ti" }, [
+      h("b", {}, caption),
+      h("span", {}, `${chosen ? "Chosen" : "Not chosen"}${where ? ` · ${where}` : ""}`),
+    ]),
+    chosen
+      ? h("button", { class: "sh-btn sh-done", type: "button" }, "Chosen ✓")
+      : h("button", { class: "sh-btn sh-main", type: "button", onclick: onSelect }, "Select"),
+    onOpen ? h("button", { class: "sh-btn sh-open", type: "button", onclick: onOpen }, "Open ↗") : null,
+  ]);
+}
+
+// The selected variant's sheet. `where` is the lane it sits in ("desktop 1280×800") or null;
+// `onOpen` null leaves the open-in-new-tab button out; `sections` follow About. On a phone the body
+// opens with sheetHead and the sheet header hides.
+export function variantSheet({ variant, caption, chosen, where = null, onSelect, onOpen = null, sections }) {
+  const open = onOpen
+    ? h("button", { type: "button", class: "sheet-btn", "data-tip": "Open in new tab", "data-key": "↵", "aria-label": "Open in new tab", onclick: onOpen }, externalIcon())
+    : null;
+  const about = [["Rationale", variant.rationale], ["Notes", variant.notes]].filter(([, text]) => text);
+  return {
+    title: caption,
+    subtitle: [variant.file, where].filter(Boolean).join(" · "),
+    chips: [chosen ? h("span", { class: "sheet-chip chosen" }, "Chosen") : null],
+    tools: [chosen ? null : h("button", { type: "button", class: "btn", onclick: onSelect }, "Select"), open].filter(Boolean),
+    sections: [
+      h("div", { class: "inspector-section sheet-phone" }, sheetHead({ caption, chosen, where, onSelect, onOpen })),
+      about.length ? sheetSection("About", factList(about)) : null,
+      ...sections,
+    ],
+  };
+}
+
+// One row per variant: caption, Chosen badge, optional meta text. A click calls onPick(variant).
+export function variantsSection({ variants, caption, selectedFile, meta, onPick }) {
+  const rows = variants.map((v) => {
+    const text = meta(v);
+    return h("button", { type: "button", class: "sheet-row", onclick: () => onPick(v) }, [
+      h("span", {}, caption(v)),
+      v.file === selectedFile ? h("span", { class: "sheet-chip chosen" }, "Chosen") : null,
+      text ? h("span", { class: "meta" }, text) : null,
+    ]);
+  });
+  return sheetSection(`Variants · ${variants.length}`, ...rows);
+}
+
+// Select a variant. Success broadcasts an SSE "reload" that the board's data() patches in; a failure
+// alerts and calls rerender() to put the board back as the server has it.
+export async function chooseVariant(api, variant, { win, rerender }) {
+  try {
+    await api.selectVariant(variant.id);
+  } catch (err) {
+    win.alert(`Failed to select variant: ${err.message}`);
+    await rerender();
+  }
+}
