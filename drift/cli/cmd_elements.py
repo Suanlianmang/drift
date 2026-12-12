@@ -1,12 +1,15 @@
 """cli/cmd_elements.py — `drift elements ...` (P5): identity CRUD, set, approve, fork, usage."""
 
-import argparse
+from typing import Literal
+
+import typer
 
 from drift import paths
 from drift.analysis import var_scope
 from drift.analysis.scan import scan_html
 from drift.analysis.var_scope import ParamsByKey, ScopeReport, Target, VarScope
 from drift.cli import cmd_quality
+from drift.cli.common import command, error, group, lines, message
 from drift.db import elements as elements_db
 from drift.db import prefs as prefs_db
 
@@ -17,211 +20,123 @@ _NO_TARGET_REASON = {
 }
 
 
-def build_elements_subparser(sub) -> None:
-    p = sub.add_parser("elements", help="Element identity commands")
-    cmds = p.add_subparsers(dest="command", required=True)
+app = group("elements", "Element identity commands")
 
-    cmds.add_parser("list", help="List all element identities")
-
-    p_show = cmds.add_parser("show", help="Show one element: current vs preferred params, usage")
-    p_show.add_argument("--key", required=True, help='e.g. "button/primary"')
-
-    p_add = cmds.add_parser("add", help="Manually create an element identity")
-    p_add.add_argument("--role", required=True)
-    p_add.add_argument("--variant", required=True)
-
-    p_del = cmds.add_parser("delete", help="Delete an element identity")
-    p_del.add_argument("--id", type=int, required=True)
-
-    p_set = cmds.add_parser("set", help="Set a param's current value")
-    p_set.add_argument("--key", required=True)
-    p_set.add_argument("--param", required=True)
-    p_set.add_argument("--value", required=True)
-
-    p_unset = cmds.add_parser("unset", help="Remove a param's current value from an element")
-    p_unset.add_argument("--key", required=True)
-    p_unset.add_argument("--param", required=True)
-
-    p_appr = cmds.add_parser("approve", help="Promote current value(s) into preferred defaults")
-    p_appr.add_argument("--key", required=True)
-    p_appr.add_argument("--param", default=None, help="Approve one param; omit to approve all current params")
-    p_appr.add_argument("--scope", choices=["element", "role", "global"], default="element")
-
-    p_unappr = cmds.add_parser("unapprove", help="Remove a preferred default (undo approve). --key required for element/role scope")
-    p_unappr.add_argument("--param", required=True)
-    p_unappr.add_argument("--scope", choices=["element", "role", "global"], required=True)
-    p_unappr.add_argument("--key", default=None, help="Required for --scope element or --scope role")
-
-    p_fork = cmds.add_parser("fork", help="Create a new identity forked from an existing one")
-    p_fork.add_argument("--from", dest="from_key", required=True)
-    p_fork.add_argument("--variant", required=True)
-    p_fork.add_argument("--reason", required=True)
-
-    p_usage = cmds.add_parser("usage", help="Where an element identity is referenced")
-    p_usage.add_argument("--key", required=True)
-
-    p_resolve = cmds.add_parser("resolve", help="For each var() in a design file: governing data-drift key(s) and what it resolves to")
-    p_resolve.add_argument("--file", required=True, help="File name in .drift/design/")
-    p_resolve.add_argument("--line", type=int, default=None, help="Only var() uses on this line")
-    p_resolve.add_argument("--var", default=None, help='Only this param, e.g. "radius" (for the dashed '
-                            'form use --var=--radius — argparse treats a bare "--radius" as another flag)')
-    p_resolve.add_argument("--unresolved", action="store_true", help="Only uses whose status isn't fully resolved")
+Scope = Literal["element", "role", "global"]
 
 
-def _get_by_key(key: str) -> dict | None:
-    return elements_db.get_element_by_key(key)
+def _not_found(key: str) -> dict:
+    return error(f"element {key!r} not found.")
 
 
-def dispatch_elements(args: argparse.Namespace) -> dict:
-    command = args.command
-
-    if command == "list":
-        items = elements_db.list_elements()
-        return {"kind": "elements_list", "items": items, "data": items}
-
-    if command == "show":
-        element = _get_by_key(args.key)
-        if element is None:
-            text = f"Error: element {args.key!r} not found."
-            return {"kind": "error", "text": text, "data": {"error": text}}
-        diff = prefs_db.diff_current_vs_preferred(element["id"])
-        usage = elements_db.list_usage(element["id"])
-        data = {"item": element, "diff": diff, "usage": usage}
-        return {"kind": "element_detail", **data, "data": data}
-
-    if command == "add":
-        try:
-            element = elements_db.create_element(args.role, args.variant)
-        except ValueError as exc:
-            return {"kind": "error", "text": f"Error: {exc}", "data": {"error": str(exc)}}
-        text = f"Created element #{element['id']}: {element['key']}"
-        return {"kind": "message", "text": text, "data": element}
-
-    if command == "delete":
-        deleted = elements_db.delete_element(args.id)
-        if not deleted:
-            text = f"Error: element #{args.id} not found."
-            return {"kind": "error", "text": text, "data": {"error": text}}
-        return {"kind": "message", "text": f"Element #{args.id} deleted.", "data": {"deleted": True}}
-
-    if command == "set":
-        element = _get_by_key(args.key)
-        if element is None:
-            text = f"Error: element {args.key!r} not found."
-            return {"kind": "error", "text": text, "data": {"error": text}}
-        result = elements_db.set_param(element["id"], args.param, args.value, source="set")
-        text = f"{args.key}: {args.param} = {args.value}"
-        return {"kind": "message", "text": text, "data": result}
-
-    if command == "unset":
-        return _cmd_unset(args)
-
-    if command == "approve":
-        try:
-            result = prefs_db.approve_element(args.key, args.param, args.scope)
-        except ValueError as exc:
-            return {"kind": "error", "text": f"Error: {exc}", "data": {"error": str(exc)}}
-        param_desc = args.param or "all current params"
-        text = f"Approved {param_desc} on {args.key} at scope={args.scope}"
-        return {"kind": "message", "text": text, "data": result}
-
-    if command == "unapprove":
-        return _cmd_unapprove(args)
-
-    if command == "fork":
-        source = _get_by_key(args.from_key)
-        if source is None:
-            text = f"Error: element {args.from_key!r} not found."
-            return {"kind": "error", "text": text, "data": {"error": text}}
-        resolved = prefs_db.resolve_all(source["key"], source["role"])
-        resolved_values = {k: v[0] for k, v in resolved.items()}
-        try:
-            result = elements_db.fork_element(args.from_key, args.variant, args.reason, resolved_values)
-        except ValueError as exc:
-            return {"kind": "error", "text": f"Error: {exc}", "data": {"error": str(exc)}}
-        text = f"Forked {result['key']} from {args.from_key} — {args.reason}"
-        return {"kind": "message", "text": text, "data": result}
-
-    if command == "usage":
-        element = _get_by_key(args.key)
-        if element is None:
-            text = f"Error: element {args.key!r} not found."
-            return {"kind": "error", "text": text, "data": {"error": text}}
-        usage = elements_db.list_usage(element["id"])
-        lines = [f"=== USAGE: {args.key} ==="]
-        for u in usage:
-            lines.append(f"  {u['host_type']} #{u['host_id']}  {u['file']}")
-        if not usage:
-            lines.append("  (none)")
-        return {"kind": "lines", "lines": lines, "data": usage}
-
-    if command == "resolve":
-        return _cmd_resolve(args)
-
-    text = f"Error: Unknown elements command: {command!r}"
-    return {"kind": "error", "text": text, "data": {"error": text}}
+@command(app, "list", help="List all element identities")
+def list_() -> dict:
+    items = elements_db.list_elements()
+    return {"kind": "elements_list", "items": items, "data": items}
 
 
-def _cmd_unset(args: argparse.Namespace) -> dict:
-    element = _get_by_key(args.key)
+@command(app, "show", help="Show one element: current vs preferred params, usage")
+def show(key: str = typer.Option(..., "--key", help='e.g. "button/primary"')) -> dict:
+    element = elements_db.get_element_by_key(key)
     if element is None:
-        text = f"Error: element {args.key!r} not found."
-        return {"kind": "error", "text": text, "data": {"error": text}}
+        return _not_found(key)
+    data = {"item": element, "diff": prefs_db.diff_current_vs_preferred(element["id"]),
+            "usage": elements_db.list_usage(element["id"])}
+    return {"kind": "element_detail", **data, "data": data}
 
-    removed = elements_db.unset_param(element["id"], args.param)
+
+@command(app, "add", help="Manually create an element identity")
+def add(role: str = typer.Option(..., "--role"), variant: str = typer.Option(..., "--variant")) -> dict:
+    element = elements_db.create_element(role, variant)
+    return message(f"Created element #{element['id']}: {element['key']}", element)
+
+
+@command(app, "delete", help="Delete an element identity")
+def delete(id: int = typer.Option(..., "--id")) -> dict:
+    if not elements_db.delete_element(id):
+        return error(f"element #{id} not found.")
+    return message(f"Element #{id} deleted.", {"deleted": True})
+
+
+@command(app, "set", help="Set a param's current value")
+def set_(key: str = typer.Option(..., "--key"), param: str = typer.Option(..., "--param"),
+         value: str = typer.Option(..., "--value")) -> dict:
+    element = elements_db.get_element_by_key(key)
+    if element is None:
+        return _not_found(key)
+    result = elements_db.set_param(element["id"], param, value, source="set")
+    return message(f"{key}: {param} = {value}", result)
+
+
+@command(app, "unset", help="Remove a param's current value from an element")
+def unset(key: str = typer.Option(..., "--key"), param: str = typer.Option(..., "--param")) -> dict:
+    element = elements_db.get_element_by_key(key)
+    if element is None:
+        return _not_found(key)
+
+    removed = elements_db.unset_param(element["id"], param)
     if removed is None:
         current = ", ".join(sorted(element["params"])) or "(none)"
-        text = f"Error: {args.key} has no param {args.param!r} (current: {current})."
-        return {"kind": "error", "text": text, "data": {"error": text}}
+        return error(f"{key} has no param {param!r} (current: {current}).")
 
-    lines = [f"{args.key}: {args.param} unset (was {removed['value']})"]
+    out = [f"{key}: {param} unset (was {removed['value']})"]
     notes = []
     if removed["source"] == "scan":
-        note = (
-            f'came from an inline style="--{args.param}:…" in a design file '
-            "— the next scan re-adds it; remove it there."
-        )
-        lines.append(f"  note: {note}")
-        notes.append(note)
-
-    resolved = prefs_db.resolve_all(element["key"], element["role"])
-    pref = resolved.get(args.param)
+        notes.append(f'came from an inline style="--{param}:…" in a design file '
+                     "— the next scan re-adds it; remove it there.")
+    pref = prefs_db.resolve_all(element["key"], element["role"]).get(param)
     if pref is not None:
         value, scope = pref
-        key_part = f" --key {args.key}" if scope != "global" else ""
-        note = (
-            f"still resolves to {value} via {scope} pref — "
-            f"`drift elements unapprove --param {args.param} --scope {scope}{key_part}`"
-        )
-        lines.append(f"  note: {note}")
-        notes.append(note)
-
-    data = {"key": args.key, "param": args.param, "removed": removed, "notes": notes}
-    return {"kind": "lines", "lines": lines, "data": data}
+        key_part = f" --key {key}" if scope != "global" else ""
+        notes.append(f"still resolves to {value} via {scope} pref — "
+                     f"`drift elements unapprove --param {param} --scope {scope}{key_part}`")
+    out += [f"  note: {note}" for note in notes]
+    return lines(out, {"key": key, "param": param, "removed": removed, "notes": notes})
 
 
-def _cmd_unapprove(args: argparse.Namespace) -> dict:
-    scope = args.scope
-    if scope != "global" and not args.key:
-        text = f"Error: --scope {scope} requires --key."
-        return {"kind": "error", "text": text, "data": {"error": text}}
-    if scope == "global" and args.key:
-        text = "Error: --scope global does not take --key."
-        return {"kind": "error", "text": text, "data": {"error": text}}
+@command(app, "approve", help="Promote current value(s) into preferred defaults")
+def approve(key: str = typer.Option(..., "--key"),
+            param: str | None = typer.Option(None, "--param", help="Approve one param; omit to approve all current params"),
+            scope: Scope = typer.Option("element", "--scope")) -> dict:
+    result = prefs_db.approve_element(key, param, scope)
+    return message(f"Approved {param or 'all current params'} on {key} at scope={scope}", result)
 
-    try:
-        scope_key = prefs_db.scope_key_for(scope, args.key)
-    except ValueError as exc:
-        return {"kind": "error", "text": f"Error: {exc}", "data": {"error": str(exc)}}
 
-    removed = prefs_db.delete_pref(scope, scope_key, args.param)
+@command(app, "unapprove", help="Remove a preferred default (undo approve). --key required for element/role scope")
+def unapprove(param: str = typer.Option(..., "--param"),
+              scope: Scope = typer.Option(..., "--scope"),
+              key: str | None = typer.Option(None, "--key", help="Required for --scope element or --scope role")) -> dict:
+    if scope != "global" and not key:
+        return error(f"--scope {scope} requires --key.")
+    if scope == "global" and key:
+        return error("--scope global does not take --key.")
+    scope_key = prefs_db.scope_key_for(scope, key)
+    removed = prefs_db.delete_pref(scope, scope_key, param)
     if removed is None:
         suffix = f" on {scope_key}" if scope != "global" else ""
-        text = f"Error: no {scope} pref for {args.param!r}{suffix}."
-        return {"kind": "error", "text": text, "data": {"error": text}}
+        return error(f"no {scope} pref for {param!r}{suffix}.")
+    return message(f"Unapproved {param} at scope={scope} ({scope_key}) (was {removed['value']})", removed)
 
-    text = f"Unapproved {args.param} at scope={scope} ({scope_key}) (was {removed['value']})"
-    return {"kind": "message", "text": text, "data": removed}
+
+@command(app, "fork", help="Create a new identity forked from an existing one")
+def fork(from_key: str = typer.Option(..., "--from"), variant: str = typer.Option(..., "--variant"),
+         reason: str = typer.Option(..., "--reason")) -> dict:
+    source = elements_db.get_element_by_key(from_key)
+    if source is None:
+        return _not_found(from_key)
+    resolved = {k: v[0] for k, v in prefs_db.resolve_all(source["key"], source["role"]).items()}
+    result = elements_db.fork_element(from_key, variant, reason, resolved)
+    return message(f"Forked {result['key']} from {from_key} — {reason}", result)
+
+
+@command(app, "usage", help="Where an element identity is referenced")
+def usage(key: str = typer.Option(..., "--key")) -> dict:
+    element = elements_db.get_element_by_key(key)
+    if element is None:
+        return _not_found(key)
+    rows = elements_db.list_usage(element["id"])
+    out = [f"=== USAGE: {key} ==="] + [f"  {u['host_type']} #{u['host_id']}  {u['file']}" for u in rows]
+    return lines(out if rows else out + ["  (none)"], rows)
 
 
 def _read_design_file(name: str) -> str | None:
@@ -338,8 +253,13 @@ def _use_to_json(use: VarScope, params_by_key: ParamsByKey, report: ScopeReport,
     }
 
 
-def _cmd_resolve(args: argparse.Namespace) -> dict:
-    file_name = args.file
+@command(app, "resolve", help="For each var() in a design file: governing data-drift key(s) and what it resolves to")
+def resolve(
+    file_name: str = typer.Option(..., "--file", help="File name in .drift/design/"),
+    line: int | None = typer.Option(None, "--line", help="Only var() uses on this line"),
+    var: str | None = typer.Option(None, "--var", help='Only this param, e.g. "radius" or "--radius"'),
+    unresolved: bool = typer.Option(False, "--unresolved", help="Only uses whose status isn't fully resolved"),
+) -> dict:
     text = _read_design_file(file_name)
     if text is None:
         error_text = f"Error: not found or unreadable in .drift/design/: {file_name}"
@@ -350,16 +270,16 @@ def _cmd_resolve(args: argparse.Namespace) -> dict:
     params_by_key = cmd_quality.params_by_key(_ordered_key_union(report, scan_keys))
 
     uses = list(report.uses)
-    if args.line is not None:
-        uses = [use for use in uses if use.line == args.line]
-    if args.var:
-        wanted_name = args.var[2:] if args.var.startswith("--") else args.var
+    if line is not None:
+        uses = [use for use in uses if use.line == line]
+    if var:
+        wanted_name = var[2:] if var.startswith("--") else var
         uses = [use for use in uses if use.name[2:] == wanted_name]
 
     # VarScope/Target are NamedTuples of only hashable fields, so `use` itself
     # is a safe, collision-free dict key here (no need for id()).
     statuses = {use: var_scope.use_status(use, params_by_key) for use in uses}
-    if args.unresolved:
+    if unresolved:
         uses = [use for use in uses if statuses[use] != "resolved"]
 
     counts = {"total": len(uses), "resolved": 0, "unresolved": 0, "partial": 0, "unknown": 0}

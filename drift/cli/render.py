@@ -3,26 +3,54 @@ cli/render.py — the ONLY place CLI output is printed.
 
 Every command function returns a result dict: {"kind": ..., "data": ...,
 plus kind-specific fields used only for human formatting}. render() prints
-JSON (from "data") or a human-formatted rendering, depending on json_mode.
+JSON (from "data") or the human text. Text goes through Rich: headers,
+errors and warnings are styled on a terminal, plain when piped; never
+wrapped, never read as markup.
 """
 
 import json
+import sys
+
+from rich.console import Console
+from rich.text import Text
+
+_STYLES = (
+    ("Error:", "bold red"),
+    ("===", "bold"),
+    ("Warning:", "yellow"),
+    ("warning:", "yellow"),
+    ("  [warn]", "yellow"),
+    ("lint: clean", "green"),
+    ("lint:", "yellow"),
+)
 
 
-def render(result: dict, json_mode: bool, out) -> None:
+def _console(out) -> Console:
+    return Console(file=out, highlight=False, markup=False, emoji=False, soft_wrap=True)
+
+
+def _style(line: str, kind: str) -> str | None:
+    if kind == "error":
+        return "red"
+    return next((style for prefix, style in _STYLES if line.startswith(prefix)), None)
+
+
+def render(result: dict, json_mode: bool, out=None) -> None:
     assert "kind" in result, f"result missing 'kind': {result!r}"
     assert "data" in result, f"result missing 'data': {result!r}"
+    out = out or sys.stdout
 
     if json_mode:
         print(json.dumps(result["data"]), file=out)
         return
 
+    console = _console(out)
     if result.get("upgrade_line"):
-        print(result["upgrade_line"], file=out)
+        console.print(Text(result["upgrade_line"], style="dim"))
 
     formatter = _FORMATTERS.get(result["kind"], _format_message)
     for line in formatter(result):
-        print(line, file=out)
+        console.print(Text(line, style=_style(line, result["kind"]) or ""))
 
 
 def _format_message(result: dict) -> list[str]:
