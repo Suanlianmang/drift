@@ -237,6 +237,10 @@
   margin: 0;
 }
 
+.per-type dd.per-type-chosen {
+  font-weight: var(--weight-semibold);
+}
+
 .board-inspector .section-title {
   margin-bottom: var(--space-3);
   font-size: 12px;
@@ -765,6 +769,12 @@ path.conn {
   border-radius: calc(8px / var(--s));
 }
 
+/* N/A for this type (mock B .stub.na): a faint filled box, no dashed outline. */
+.board-frame-na .frame-none {
+  border: none;
+  background: #0000000d;
+}
+
 .frame-none-note {
   display: grid;
   gap: 4px;
@@ -773,6 +783,10 @@ path.conn {
   font-size: 15px;
   color: var(--color-text-muted);
   transform: scale(calc(1 / var(--s)));
+}
+
+.board-frame-none.note-tight .frame-none-note span {
+  display: none;
 }
 
 .frame-none-note b {

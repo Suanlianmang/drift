@@ -141,3 +141,61 @@ def resolve(name: str | None, db_path=None) -> int:
         return rows[0]["id"]
     names = ", ".join(r["name"] for r in rows)
     raise ValueError(f"this project has {len(rows)} screen types ({names}); pass a screen type.")
+
+
+def clear_na_in(conn: sqlite3.Connection, screen_id: int, screen_type_id: int) -> bool:
+    """Drop the N/A mark of a screen for a type; no commit. True when a mark was there."""
+    assert isinstance(screen_id, int) and isinstance(screen_type_id, int), "ids must be int"
+    cursor = conn.execute(
+        "DELETE FROM screen_type_na WHERE screen_id = ? AND screen_type_id = ?", (screen_id, screen_type_id)
+    )
+    return cursor.rowcount > 0
+
+
+def na_type_ids_in(conn: sqlite3.Connection, screen_id: int) -> set[int]:
+    """The ids of the screen types this screen is marked N/A for."""
+    assert isinstance(screen_id, int), "screen_id must be int"
+    rows = conn.execute("SELECT screen_type_id FROM screen_type_na WHERE screen_id = ?", (screen_id,)).fetchall()
+    return {r["screen_type_id"] for r in rows}
+
+
+def set_na(screen_id: int, name: str, db_path=None) -> dict:
+    """Mark a screen N/A for a type. ValueError when the screen or type is missing or the screen has a variant of that type."""
+    assert isinstance(screen_id, int) and screen_id > 0, "screen_id must be a positive int"
+    conn = get_db(db_path)
+    try:
+        current = _fetch(conn, name)
+        if current is None:
+            raise _not_found(name)
+        if conn.execute("SELECT 1 FROM screens WHERE id = ?", (screen_id,)).fetchone() is None:
+            raise ValueError(f"Screen {screen_id} not found.")
+        used = conn.execute(
+            "SELECT COUNT(*) FROM variants WHERE screen_id = ? AND screen_type_id = ?", (screen_id, current["id"])
+        ).fetchone()[0]
+        if used > 0:
+            raise ValueError(f"screen #{screen_id} already has {used} {name} variant(s); remove them before marking N/A.")
+        conn.execute(
+            "INSERT OR IGNORE INTO screen_type_na (screen_id, screen_type_id) VALUES (?, ?)", (screen_id, current["id"])
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return {"screen_id": screen_id, "screen_type": name, "na": True}
+
+
+def clear_na(screen_id: int, name: str, db_path=None) -> dict:
+    """Remove a screen's N/A mark for a type. ValueError when the screen or type is missing or there was no mark."""
+    assert isinstance(screen_id, int) and screen_id > 0, "screen_id must be a positive int"
+    conn = get_db(db_path)
+    try:
+        current = _fetch(conn, name)
+        if current is None:
+            raise _not_found(name)
+        if conn.execute("SELECT 1 FROM screens WHERE id = ?", (screen_id,)).fetchone() is None:
+            raise ValueError(f"Screen {screen_id} not found.")
+        if not clear_na_in(conn, screen_id, current["id"]):
+            raise ValueError(f"screen #{screen_id} is not marked N/A for {name}.")
+        conn.commit()
+    finally:
+        conn.close()
+    return {"screen_id": screen_id, "screen_type": name, "na": False}

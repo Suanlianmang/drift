@@ -10,7 +10,7 @@ Every function takes an explicit db_path so tests can pass ":memory:".
 import sqlite3
 
 from drift import clock
-from drift.db import get_db, row_to_dict
+from drift.db import get_db, row_to_dict, screen_types
 
 ENTITY_TYPES = ("screen", "component", "flow")
 
@@ -125,7 +125,7 @@ def _attach_extras(conn: sqlite3.Connection, entity_type: str, entity: dict) -> 
     if entity_type == "screen":
         entity["children"] = _fetch_screen_children(conn, entity["id"])
         entity["components"] = _fetch_screen_components(conn, entity["id"])
-        entity["lanes"] = _fetch_lanes(conn, entity["variants"])
+        entity["lanes"] = _fetch_lanes(conn, entity["id"], entity["variants"])
     elif entity_type == "component":
         entity["used_in"] = _fetch_component_used_in(conn, entity["id"])
     else:
@@ -133,19 +133,21 @@ def _attach_extras(conn: sqlite3.Connection, entity_type: str, entity: dict) -> 
     return entity
 
 
-def _fetch_lanes(conn: sqlite3.Connection, variants: list[dict]) -> list[dict]:
+def _fetch_lanes(conn: sqlite3.Connection, screen_id: int, variants: list[dict]) -> list[dict]:
     """One lane per screen type, smallest first (width, height, id; mock B) with the ids of its variants.
 
     A type with no variant is still a lane, with [] ids: the board draws it an
-    empty frame (d-076). Every variant lands in exactly one lane because the
+    empty frame (d-076), or an N/A one when the screen is marked N/A for it ("na"). Every variant lands in exactly one lane because the
     schema makes screen_type_id NOT NULL for screen variants.
     """
     assert isinstance(variants, list), "variants must be a list"
     rows = conn.execute("SELECT id, name, width, height FROM screen_types ORDER BY width, height, id").fetchall()
+    na_ids = screen_types.na_type_ids_in(conn, screen_id)
     lanes = [
         {
             "type_id": row["id"], "name": row["name"], "width": row["width"], "height": row["height"],
             "variant_ids": [v["id"] for v in variants if v["screen_type_id"] == row["id"]],
+            "na": row["id"] in na_ids,
         }
         for row in rows
     ]

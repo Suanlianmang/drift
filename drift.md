@@ -167,6 +167,8 @@ Before finalising, check the design's empty, overflow, error and loading states.
 
 A screen type is a named viewport size (`desktop 1280x800`, `mobile 375x667`), not a variant: every screen variant has exactly one, and is designed for that size. New projects start with `desktop` 1280x800. While the project has one type, new screen variants get it; with more than one, pass `--screen-type NAME` to `drift add-variant --type screen` or `drift screens add --file`, or drift refuses. `drift screenshot` uses the type's width and height unless `--width`/`--height` are given. Renaming or resizing a type keeps its variants. `drift screen-type rm` refuses while variants use the type (move them with `drift screens set-variant-type`) and for the last type. Components and flows have no screen type.
 
+A screen should have a variant for every screen type, or be marked N/A for the types it does not need (a cart drawer that only exists on mobile is N/A for `desktop`). `drift screens set-na --id N --screen-type NAME` marks it; `drift screens clear-na` removes the mark. `set-na` refuses while the screen already has a variant of that type, and adding a variant of that type later clears the mark. The board shows an N/A lane instead of the dashed "missing" one, and `drift context --type screen --id N` prints a coverage line such as `coverage: phone missing, tablet N/A, desktop ✓`: add the missing variants or mark them N/A.
+
 ---
 
 ## CLI Reference
@@ -196,6 +198,8 @@ drift screens select-variant --id N --file "filename.html" [--rationale "..."]
 drift screens remove-variant --variant-id N
 drift screens move-variant --variant-id N --to N
 drift screens set-variant-type --variant-id N --screen-type NAME     # screens only
+drift screens set-na --id N --screen-type NAME           # screens only: no variant of this type needed
+drift screens clear-na --id N --screen-type NAME         # screens only
 drift screens set-hypothesis --id N --hypothesis "..."
 drift screens set-focus --id N --area "..."
 drift screens needs-review --id N

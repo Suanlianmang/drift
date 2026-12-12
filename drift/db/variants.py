@@ -63,6 +63,8 @@ def create_variant(entity_type: str, entity_id: int, file: str, label: str | Non
     )
     variant_id = cursor.lastrowid
     assert variant_id is not None, "INSERT into variants returned no rowid"
+    if screen_type_id is not None:
+        screen_types.clear_na_in(conn, entity_id, screen_type_id)  # a variant of the type means it is not N/A
     conn.commit()
     variant = _fetch(conn, variant_id)
     conn.close()
@@ -88,6 +90,7 @@ def set_screen_type(variant_id: int, screen_type_id: int, db_path=None) -> dict 
         if not _screen_type_exists(conn, screen_type_id):
             raise ValueError(f"screen type {screen_type_id} not found.")
         conn.execute("UPDATE variants SET screen_type_id = ? WHERE id = ?", (screen_type_id, variant_id))
+        screen_types.clear_na_in(conn, variant["screen_id"], screen_type_id)
         conn.commit()
         updated = _fetch(conn, variant_id)
     finally:

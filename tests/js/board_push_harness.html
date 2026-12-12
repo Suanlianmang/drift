@@ -82,7 +82,8 @@ try {
     const by = {};
     for (const el of document.querySelectorAll(".board-frame")) {
       const x0 = parseFloat(el.style.left), y0 = parseFloat(el.style.top);
-      by[el.querySelector(".board-caption").textContent] = [x0, y0, x0 + parseFloat(el.style.width), y0 + parseFloat(el.style.height)];
+      // captions read "V<n> <label>"; frames are keyed by the label
+      by[el.querySelector(".board-caption").textContent.replace(/^V\d+ /, "")] = [x0, y0, x0 + parseFloat(el.style.width), y0 + parseFloat(el.style.height)];
     }
     for (const l of Object.keys(by)) if (!labels.includes(l)) labels.push(l);
     return labels.map((l) => by[l] || null);

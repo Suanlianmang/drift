@@ -9,7 +9,7 @@ import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
 import { deltaLog, entitySection } from "/ui/js/board/inspector-parts.js";
 import { createLane } from "/ui/js/board/lane.js";
-import { LANE_GAP, stackLanes } from "/ui/js/board/lanes.js";
+import { LANE_GAP, laneChoice, stackLanes, variantCaption } from "/ui/js/board/lanes.js";
 import { LANE_PAD } from "/ui/js/board/arrange.js";
 import { FRAME_W, START_H } from "/ui/js/board/layout.js";
 import { openMenu } from "/ui/js/board/menu.js";
@@ -28,14 +28,13 @@ const HELP = [
   ["Ctrl/Cmd + scroll", "Zoom at the pointer"],
 ];
 
-const frameLabel = (v) => v.label || v.file;
 
 // The lanes the entity asks for: one per screen type (screens), else one
 // unlabelled pseudo-lane holding every variant (components, older payloads).
 function laneSpecs(ent) {
   const list = ent.variants || [];
   if (!ent.lanes) return [{ key: null, name: null, width: FRAME_W, height: START_H, ids: list.map((v) => v.id) }];
-  return ent.lanes.map((l) => ({ key: l.type_id, name: l.name, width: l.width, height: l.height, ids: l.variant_ids }));
+  return ent.lanes.map((l) => ({ key: l.type_id, name: l.name, width: l.width, height: l.height, ids: l.variant_ids, na: Boolean(l.na) }));
 }
 
 export function createBoard(container, { entityType, entity, deltas, api, keymap, rerender, navigate, win = window }) {
@@ -44,6 +43,8 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   let lanes = [];
   const frames = new Map(); // item id -> variant frame
   const variants = new Map(); // item id -> variant
+  const ordinals = new Map(); // variant id -> 1-based place among the entity's variants, creation order
+  const frameLabel = (v) => variantCaption({ ordinal: ordinals.get(v.id), label: v.label, file: v.file });
   // The lane that stays put on screen while the others stack around it: the
   // last dragged lane (d-078), by key; starts as lane 0 at world y 0.
   let anchorKey;
@@ -180,9 +181,23 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     ]);
   }
 
+  // Mock B "Selected per type": per lane, N/A, the selected variant when it is of that type, or why not.
+  function perTypeSection() {
+    if (!current.lanes) return null;
+    const rows = current.lanes.flatMap((l) => {
+      const chosen = (current.variants || []).find((v) => v.file === current.selected_file && l.variant_ids.includes(v.id));
+      const text = laneChoice({ na: Boolean(l.na), count: l.variant_ids.length, chosenCaption: chosen ? frameLabel(chosen) : null });
+      return [h("dt", {}, l.name), h("dd", { class: chosen ? "per-type-chosen" : "" }, text)];
+    });
+    return h("div", { class: "inspector-section" }, [
+      h("div", { class: "section-title" }, "Selected per type"),
+      h("dl", { class: "inspector-facts per-type" }, rows),
+    ]);
+  }
+
   function inspector(selId) {
     const v = variants.get(selId);
-    return [v ? variantSection(v) : entitySection(current, { onMore }), deltaLog(log)];
+    return [v ? variantSection(v) : entitySection(current, { onMore }), v ? perTypeSection() : null, deltaLog(log)].filter(Boolean);
   }
 
   const tidyBtn = h("button", { class: "zoom-btn", title: "Tidy (T)", "aria-label": "Tidy (T)", onclick: tidyNow }, "Tidy");
@@ -228,6 +243,8 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
 
   function sync(ent) {
     const specs = laneSpecs(ent);
+    ordinals.clear();
+    (ent.variants || []).forEach((v, i) => ordinals.set(v.id, i + 1));
     const byId = new Map((ent.variants || []).map((v) => [v.id, v]));
     const next = specs.map(laneFor);
     for (const l of lanes) {
@@ -243,7 +260,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
       const laneFrames = list.map((v) => frameFor(v, spec));
       for (const f of laneFrames) keep.add(f.id);
       const saved = new Map(list.map((v) => [`variant:${v.id}`, v.pos || null]));
-      lanes[k].sync({ name: spec.name, frames: laneFrames, saved });
+      lanes[k].sync({ name: spec.name, frames: laneFrames, saved, na: spec.na === true });
     });
     for (const id of [...frames.keys()]) {
       if (keep.has(id)) continue;
