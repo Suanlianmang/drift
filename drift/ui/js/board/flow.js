@@ -5,7 +5,7 @@ import { h } from "/ui/js/dom.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
-import { deltaLog, entitySection } from "/ui/js/board/inspector-parts.js";
+import { aboutSection, deltaLog, entityHead, sheetSection } from "/ui/js/board/inspector-parts.js";
 import { connectorPath, rowLayout } from "/ui/js/board/layout.js";
 import { openMenu } from "/ui/js/board/menu.js";
 
@@ -72,16 +72,10 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   }
 
   function stepSection(screen, n) {
-    return h("div", { class: "inspector-section" }, [
-      h("div", { class: "inspector-name" }, [
-        h("span", { class: "inspector-title" }, `Step ${n}: ${screen.name}`),
-        h("span", { class: `badge status-${screen.status}` }, screen.status),
-      ]),
-      h("div", { class: "card-actions" }, [
-        h("button", { class: "btn", onclick: () => navigate("screen", { id: screen.id }) }, "Open screen"),
-        h("button", { class: "btn", onclick: () => run("unlink screen", () => api.unlinkScreen("flow", current.id, screen.id)) }, "Unlink"),
-      ]),
-    ]);
+    return sheetSection(`Step ${n} of ${order.length}`, h("div", { class: "card-actions" }, [
+      h("button", { class: "btn", onclick: () => navigate("screen", { id: screen.id }) }, "Open screen"),
+      h("button", { class: "btn", onclick: () => run("unlink screen", () => api.unlinkScreen("flow", current.id, screen.id)) }, "Unlink"),
+    ]));
   }
 
   function variantRow(v) {
@@ -96,18 +90,19 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
 
   function variantsSection() {
     const list = current.variants || [];
-    return h("div", { class: "inspector-section" }, [
-      h("div", { class: "section-title" }, `Variants (${list.length})`),
+    return sheetSection(
+      `Variants \u00b7 ${list.length}`,
       list.length ? h("div", { class: "variant-list" }, list.map(variantRow)) : h("div", { class: "card-meta" }, "No variants yet."),
-    ]);
+    );
   }
 
   function inspector(selId) {
     const screen = screens.get(selId);
-    const parts = [];
-    if (screen) parts.push(stepSection(screen, order.findIndex((f) => f.id === selId) + 1));
-    parts.push(entitySection(current, { onMore }), variantsSection(), deltaLog(log));
-    return parts;
+    if (screen) {
+      const n = order.findIndex((f) => f.id === selId) + 1;
+      return { title: screen.name, chips: [h("span", { class: "sheet-chip" }, screen.status)], sections: [stepSection(screen, n), variantsSection(), deltaLog(log)] };
+    }
+    return { ...entityHead(current, { onMore }), sections: [aboutSection(current), variantsSection(), deltaLog(log)] };
   }
 
   const canvas = createCanvas(container, {

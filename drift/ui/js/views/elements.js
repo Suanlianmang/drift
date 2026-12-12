@@ -177,17 +177,14 @@ export async function elementDetailView(container, { api, params, keymap, rerend
     const names = [...new Set([...Object.keys(element.params), ...Object.keys(diff)])];
     swatch = elementSample(element, kind);
     const files = new Set(usage.map((u) => u.file)).size;
-    return [h("div", { class: "inspector-section" }, [
+    const section = h("div", { class: "inspector-section" }, [
       h("div", { class: "section-title" }, "Element"),
-      h("div", { class: "inspector-name" }, [
-        h("span", { class: "inspector-title" }, element.key),
-        h("span", { class: `st status-${element.state}` }, element.state),
-      ]),
       h("div", { class: "card-meta" }, `Used in ${files} file${files === 1 ? "" : "s"} · edits show on every frame`),
       swatch,
       ...names.map((n) => paramRow(n, diff[n])),
       h("div", { class: "card-actions" }, h("button", { class: "btn primary", "data-action": "approve", onclick: approve }, "Approve current values")),
-    ])];
+    ]);
+    return { title: element.key, chips: [h("span", { class: "sheet-chip" }, element.state)], sections: [section] };
   }
 
   const emptyNote = h("div", { class: "board-empty-hint" }, [

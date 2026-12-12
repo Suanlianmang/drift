@@ -1,7 +1,9 @@
 // pill.js — the floating top-centre nav pill on every route (d-042, d-043).
-// On an entity board an icon-only grid (all screens) Back to the list comes first (Esc does the same
-// from the board). Then tabs, then [< name n / N >] to step through that tab's
-// entities in creation order (d-047), then an icon-only Find. Keys go through
+// Left to right: icon-only Find, tabs, then on an entity board [< name n / N >] to step
+// through that tab's entities in creation order (d-047), an icon-only Info toggle for
+// the board's side sheet, and an icon-only grid Back to the list (Esc does the same from
+// the board). Info talks to the board's canvas over document events (see canvas.js):
+// it sends "drift:info-toggle" and mirrors "drift:info-state" in aria-pressed. Keys go through
 // keys.js with scope "global" (d-049), so they stay silent in text fields.
 
 import { h } from "/ui/js/dom.js";
@@ -39,6 +41,7 @@ const gridIcon = () => icon(
 const chevronRight = () => icon(["path", { d: "M5.75 3.5 10.25 8l-4.5 4.5" }]);
 const chevronUpDown = () => icon(["path", { d: "M5 6.5 8 3.5l3 3M5 9.5l3 3 3-3" }]);
 const chevronDown = () => { const svg = icon(["path", { d: "M4 6l4 4 4-4" }]); svg.setAttribute("class", "pill-caret"); return svg; };
+const infoIcon = () => icon(["circle", { cx: 8, cy: 8, r: 6 }], ["path", { d: "M8 7.2v3.6M8 5.1v.1" }]);
 const searchIcon = () => icon(["circle", { cx: 7, cy: 7, r: 4.6 }], ["path", { d: "M10.5 10.5 14 14" }]);
 
 // Every searchable thing of one tab as {label, hash}, in creation order.
@@ -132,9 +135,14 @@ export function createPill({ api, keymap, route, params }) {
   const backBtn = onBoard
     ? h("a", { class: "pill-back", href: `#/${listTab}`, "aria-label": `Back to ${backLabel}`, "data-tip": `Back to ${backLabel}  Esc` }, gridIcon())
     : null;
+  const infoBtn = onBoard
+    ? h("button", { class: "pill-info", type: "button", "aria-label": "Info", "aria-pressed": "false", "data-tip": "Info  I", onclick: () => document.dispatchEvent(new CustomEvent("drift:info-toggle")) }, infoIcon())
+    : null;
+  const onInfoState = (e) => infoBtn.setAttribute("aria-pressed", String(e.detail.open));
+  if (infoBtn) document.addEventListener("drift:info-state", onInfoState);
   const dropHost = h("div", { class: "pick-host" });
   const el = h("div", { class: "pill-wrap" }, [
-    h("div", { class: "pill" }, [...(backBtn ? [backBtn, h("span", { class: "sep" })] : []), menuBtn, tabsBox, slot, h("span", { class: "sep" }), findBtn]),
+    h("div", { class: "pill" }, [findBtn, h("span", { class: "sep" }), menuBtn, tabsBox, slot, ...(onBoard ? [h("span", { class: "sep" }), infoBtn, backBtn] : [])]),
     dropHost,
   ]);
 
@@ -208,5 +216,5 @@ export function createPill({ api, keymap, route, params }) {
     s: () => { if (nameBtn) openSwitcher(); },
   }, "global");
 
-  return { el, dispose() { disposed = true; unbind(); closePicker(); document.removeEventListener("pointerdown", closeMenu, true); } };
+  return { el, dispose() { disposed = true; unbind(); closePicker(); document.removeEventListener("pointerdown", closeMenu, true); document.removeEventListener("drift:info-state", onInfoState); } };
 }

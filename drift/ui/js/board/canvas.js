@@ -4,9 +4,12 @@
 //   { id: string, el: HTMLElement.board-item, rect: () => {x0,y0,x1,y1}, iframe? }
 // All state lives in this closure; setItems patches it in place and never moves
 // the view after the first fit (d-045).
-// The inspector card is shown only for a selection (class has-sel) or while the
-// Info toggle (button or I) is open with nothing selected (has-info). Esc steps
-// back: leave focus, close help, close info, deselect, then onExit (else fit).
+// The inspector is a side sheet (bottom sheet on a phone), shown only for a selection
+// (class has-sel) or while Info is open with nothing selected (has-info). inspector(selId)
+// returns {title, chips, tools, sections}; the sheet adds the close button. Info toggles with
+// I or the pill's info button: the pill and the canvas talk over two document events,
+// "drift:info-toggle" (pill to canvas) and "drift:info-state" {open} (canvas to pill).
+// Esc steps back: leave focus, close help, close info, deselect, then onExit (else fit).
 
 import { h } from "/ui/js/dom.js";
 import { worldDelta } from "/ui/js/board/arrange.js";
@@ -78,7 +81,6 @@ export function createCanvas(container, {
   const pct = h("span", { class: "zoom-pct" }, "100%");
   const zoomBtn = (label, title, fn, extra = "") => h("button", { class: `zoom-btn ${extra}`.trim(), title, "aria-label": title, onclick: fn }, label);
   const doneBtn = h("button", { class: "zoom-done", title: "Leave focus", "aria-label": "Leave focus", onclick: () => leaveFocus() }, "Done");
-  const infoBtn = inspector ? zoomBtn("Info", "Info (I)", () => toggleInfo(), "zoom-info") : null;
   const zoomPill = h("div", { class: "board-zoom" }, [
     doneBtn,
     zoomBtn("−", "Zoom out", () => stepZoom(1 / ZOOM_STEP)),
@@ -87,7 +89,7 @@ export function createCanvas(container, {
     h("span", { class: "zoom-sep" }),
     zoomBtn("Fit", "Fit all (F)", () => fit(), "zoom-fit"),
     zoomBtn("100%", "Actual size (1)", () => actualSize()),
-    ...(pillExtras.length || infoBtn ? [h("span", { class: "zoom-sep" }), ...pillExtras, ...(infoBtn ? [infoBtn] : [])] : []),
+    ...(pillExtras.length ? [h("span", { class: "zoom-sep" }), ...pillExtras] : []),
   ]);
   const helpCard = h("div", { class: "board-help", hidden: true }, [
     h("div", { class: "help-title" }, "Board keys"),
@@ -212,7 +214,13 @@ export function createCanvas(container, {
   function refreshInspector() {
     if (!inspectorEl) return;
     const grip = h("div", { class: "sheet-grip", "data-canvas-ignore": "" }, h("i"));
-    inspectorEl.replaceChildren(grip, ...inspector(selId));
+    const { title, chips = [], tools = [], sections } = inspector(selId);
+    const head = h("div", { class: "sheet-top" }, [
+      h("h1", { class: "sheet-title" }, title),
+      ...chips.filter(Boolean),
+      h("span", { class: "sheet-tools" }, [...tools, h("button", { type: "button", class: "sheet-btn", title: "Close (Esc)", "aria-label": "Close", onclick: closeSheet }, closeIcon())]),
+    ]);
+    inspectorEl.replaceChildren(grip, head, h("div", { class: "sheet-body" }, sections.filter(Boolean)));
     inspectorEl.dataset.st = sheet;
   }
 
@@ -228,7 +236,7 @@ export function createCanvas(container, {
   const fitPad = () => (phone() ? PHONE_PAD : 48);
 
   function onSheetDown(e) {
-    if (!e.target.closest(".sheet-grip, .sh-ti, .inspector-title")) return;
+    if (!e.target.closest(".sheet-grip, .sh-ti")) return;
     sheetDrag = { y: e.clientY };
     inspectorEl.setPointerCapture(e.pointerId);
   }
@@ -249,7 +257,19 @@ export function createCanvas(container, {
   function setInfo(open) {
     infoOpen = open;
     board.classList.toggle("has-info", open);
-    infoBtn?.setAttribute("aria-pressed", String(open));
+    doc.dispatchEvent(new win.CustomEvent("drift:info-state", { detail: { open } }));
+  }
+
+  const closeSheet = () => (selId !== null ? select(null) : setInfo(false));
+
+  function closeIcon() {
+    const svg = doc.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("aria-hidden", "true");
+    const path = doc.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M4 4l8 8M12 4l-8 8");
+    svg.appendChild(path);
+    return svg;
   }
 
   // Info shows the entity card only while nothing is selected; a selection has its own card.
@@ -571,6 +591,8 @@ export function createCanvas(container, {
     animateTo(zoomAt(view, (vp.l + vp.r) / 2, (vp.t + vp.b) / 2, factor));
   }
 
+  if (inspectorEl) doc.addEventListener("drift:info-toggle", toggleInfo);
+
   const unbind = keymap.bind({
     "1": actualSize,
     f: fit,
@@ -588,6 +610,7 @@ export function createCanvas(container, {
 
   function dispose() {
     unbind();
+    doc.removeEventListener("drift:info-toggle", toggleInfo);
     if (raf) win.cancelAnimationFrame(raf);
     raf = 0;
     tween = null;
