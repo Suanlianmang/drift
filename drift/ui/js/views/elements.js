@@ -14,8 +14,11 @@ import { createTile } from "/ui/js/board/tiles.js";
 import { elementKind, KIND_LABEL, KINDS } from "/ui/js/elements-model.js";
 
 const LIST_HELP = [
+  ["/", "Find"],
   ["F", "Fit all tiles"],
+  ["- =", "Zoom out / in"],
   ["Esc", "Close help, then fit"],
+  ["?", "Show / hide this help"],
   ["Click", "Open the element's board"],
   ["Drag", "Pan the canvas"],
   ["Scroll", "Pan"],
@@ -23,14 +26,19 @@ const LIST_HELP = [
 ];
 
 const DETAIL_HELP = [
+  ["/", "Find"],
+  ["S", "Switch board"],
+  ["[ ]", "Previous / next board"],
+  ["\u232b", "Back to the list"],
   ["F", "Fit all frames"],
   ["1", "Actual size (selected frame, or centre)"],
+  ["- =", "Zoom out / in"],
   ["I", "Show / hide board details"],
+  ["\u21b5", "Open selected in new tab"],
   ["Esc", "Leave focus, close help, close sheet, deselect, then fit"],
-  ["\u232b", "Back to the list"],
+  ["?", "Show / hide this help"],
   ["Click", "Select a frame"],
   ["Dbl-click, double-tap", "Focus a frame"],
-  ["\u21b5", "Open selected in new tab"],
   ["Drag", "Pan the canvas"],
   ["Scroll", "Pan"],
   ["Ctrl/Cmd + scroll, pinch", "Zoom at the pointer"],

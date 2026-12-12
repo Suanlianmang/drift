@@ -95,9 +95,9 @@ export function createCanvas(container, {
   const doneBtn = h("button", { class: "zoom-done", "data-tip": "Leave focus", "data-key": "Esc", "data-tip-place": "above", "aria-label": "Leave focus", onclick: () => leaveFocus() }, "Done");
   const zoomPill = h("div", { class: "board-zoom" }, [
     doneBtn,
-    zoomBtn("−", "Zoom out", () => stepZoom(1 / ZOOM_STEP)),
+    zoomBtn("−", "Zoom out", () => stepZoom(1 / ZOOM_STEP), "", "-"),
     pct,
-    zoomBtn("+", "Zoom in", () => stepZoom(ZOOM_STEP)),
+    zoomBtn("+", "Zoom in", () => stepZoom(ZOOM_STEP), "", "="),
     h("span", { class: "zoom-sep" }),
     zoomBtn("Fit", "Fit all", () => fit(), "zoom-fit", "F"),
     zoomBtn("100%", "Actual size", () => actualSize(), "", "1"),
@@ -107,7 +107,8 @@ export function createCanvas(container, {
     h("div", { class: "help-title" }, "Board keys"),
     ...help.map(([key, what]) => h("div", { class: "help-row" }, [h("kbd", {}, key), h("span", {}, what)])),
   ]);
-  const helpBtn = h("button", { class: "board-help-btn", "data-tip": "Board keys", "data-tip-place": "above", "aria-label": "Board keys", onclick: () => { helpCard.hidden = !helpCard.hidden; } }, "?");
+  const helpBtn = h("button", { class: "board-help-btn", "data-tip": "Board keys", "data-key": "?", "data-tip-place": "above", "aria-label": "Board keys", onclick: toggleHelp }, "?");
+  function toggleHelp() { helpCard.hidden = !helpCard.hidden; }
   const empty = h("div", { class: "board-empty" }, emptyNote);
   const board = h("div", { class: "board" }, [world, empty, inspectorEl, zoomPill, helpBtn, helpCard]);
   container.appendChild(board);
@@ -614,6 +615,10 @@ export function createCanvas(container, {
     "1": actualSize,
     f: fit,
     "Shift+1": fit,
+    "-": () => stepZoom(1 / ZOOM_STEP),
+    "=": () => stepZoom(ZOOM_STEP),
+    "Shift++": () => stepZoom(ZOOM_STEP),
+    "Shift+?": toggleHelp,
     Escape: () => {
       if (focusId) leaveFocus();
       else if (!helpCard.hidden) helpCard.hidden = true;
