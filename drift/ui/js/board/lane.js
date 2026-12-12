@@ -144,7 +144,7 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
   function stubFrame(laneName) {
     const text = `No ${laneName} variant`;
     const f = createFrame({
-      id: `empty:${key}`, file: null, caption: text, emptyText: text, width, height, empty: true, onMeasured() {},
+      id: `empty:${key}`, file: null, caption: null, emptyText: text, width, height, empty: true, onMeasured() {},
     });
     f.rect = () => world(stubRect);
     stubName = laneName;
