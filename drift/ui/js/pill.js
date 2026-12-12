@@ -1,5 +1,5 @@
 // pill.js — the floating top-centre nav pill on every route (d-042, d-043).
-// On an entity board an icon-only Back to the list comes first (Esc does the same
+// On an entity board an icon-only grid (all screens) Back to the list comes first (Esc does the same
 // from the board). Then tabs, then [< name n / N >] to step through that tab's
 // entities in creation order (d-047), then an icon-only Find. Keys go through
 // keys.js with scope "global" (d-049), so they stay silent in text fields.
@@ -32,6 +32,10 @@ function icon(...paths) {
 }
 
 const chevronLeft = () => icon(["path", { d: "M10.25 3.5 5.75 8l4.5 4.5" }]);
+const gridIcon = () => icon(
+  ["rect", { x: 2.5, y: 2.5, width: 4, height: 4, rx: 1 }], ["rect", { x: 9.5, y: 2.5, width: 4, height: 4, rx: 1 }],
+  ["rect", { x: 2.5, y: 9.5, width: 4, height: 4, rx: 1 }], ["rect", { x: 9.5, y: 9.5, width: 4, height: 4, rx: 1 }],
+);
 const chevronRight = () => icon(["path", { d: "M5.75 3.5 10.25 8l-4.5 4.5" }]);
 const chevronUpDown = () => icon(["path", { d: "M5 6.5 8 3.5l3 3M5 9.5l3 3 3-3" }]);
 const chevronDown = () => { const svg = icon(["path", { d: "M4 6l4 4 4-4" }]); svg.setAttribute("class", "pill-caret"); return svg; };
@@ -126,7 +130,7 @@ export function createPill({ api, keymap, route, params }) {
   const findBtn = h("button", { class: "pill-find", type: "button", "aria-label": "Find", "data-tip": "Find  /", onclick: () => openFind() }, searchIcon());
   const backLabel = TABS.find((t) => t.name === listTab)?.label || "list";
   const backBtn = onBoard
-    ? h("a", { class: "pill-back", href: `#/${listTab}`, "aria-label": `Back to ${backLabel}`, "data-tip": `Back to ${backLabel}  Esc` }, chevronLeft())
+    ? h("a", { class: "pill-back", href: `#/${listTab}`, "aria-label": `Back to ${backLabel}`, "data-tip": `Back to ${backLabel}  Esc` }, gridIcon())
     : null;
   const dropHost = h("div", { class: "pick-host" });
   const el = h("div", { class: "pill-wrap" }, [
