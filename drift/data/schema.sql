@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS screens (
     status        TEXT NOT NULL DEFAULT 'exploring'
                   CHECK(status IN ('exploring','approved','finalised')),
     created_at    TEXT DEFAULT (datetime('now')),
-    updated_at    TEXT DEFAULT (datetime('now'))
+    updated_at    TEXT DEFAULT (datetime('now')),
+    sort_order    INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS components (
@@ -35,7 +36,8 @@ CREATE TABLE IF NOT EXISTS components (
     status        TEXT NOT NULL DEFAULT 'exploring'
                   CHECK(status IN ('exploring','approved','finalised')),
     created_at    TEXT DEFAULT (datetime('now')),
-    updated_at    TEXT DEFAULT (datetime('now'))
+    updated_at    TEXT DEFAULT (datetime('now')),
+    sort_order    INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS flows (
@@ -51,7 +53,8 @@ CREATE TABLE IF NOT EXISTS flows (
     status        TEXT NOT NULL DEFAULT 'exploring'
                   CHECK(status IN ('exploring','approved','finalised')),
     created_at    TEXT DEFAULT (datetime('now')),
-    updated_at    TEXT DEFAULT (datetime('now'))
+    updated_at    TEXT DEFAULT (datetime('now')),
+    sort_order    INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS screen_types (

@@ -21,6 +21,9 @@ export const api = {
   listComponents: () => request("GET", "/api/components"),
   listFlows: () => request("GET", "/api/flows"),
 
+  // kind is plural ("screens" | "components" | "flows"); ids: every id of the kind, in list order.
+  saveListOrder: (kind, ids) => request("PUT", `/api/${kind}/order`, { ids }),
+
   // entityType is singular: "screen" | "component" | "flow". The entity
   // GET already embeds a `variants` array (server/db/entities.py's
   // _attach_extras) — there is no separate GET for the plural /variants

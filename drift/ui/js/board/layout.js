@@ -28,6 +28,17 @@ export function gridLayout(n, { cols = 4, w = 320, h = 200, gapX = 80, gapY = 12
   });
 }
 
+// The slot (0..n-1) of the gridLayout(n, opts) cell nearest the world point (x, y): the nearest
+// column and row (cells repeat every w + gapX / h + gapY), clamped, then clamped to the last tile.
+export function gridSlotAt(x, y, n, { cols = 4, w = 320, h = 200, gapX = 80, gapY = 120 } = {}) {
+  need(Number.isInteger(n) && n > 0, `n must be a positive integer: ${n}`);
+  need(Number.isFinite(x) && Number.isFinite(y), `x and y must be finite: ${x}, ${y}`);
+  const rows = Math.ceil(n / cols);
+  const col = Math.min(cols - 1, Math.max(0, Math.floor((x - w / 2 + (w + gapX) / 2) / (w + gapX))));
+  const row = Math.min(rows - 1, Math.max(0, Math.floor((y - h / 2 + (h + gapY) / 2) / (h + gapY))));
+  return Math.min(n - 1, row * cols + col);
+}
+
 // SVG path d: a line from a's right edge to b's left edge (each inset by pad)
 // at the height of the shorter frame's middle, ending in an arrow head at b.
 export function connectorPath(a, b, pad = 24) {

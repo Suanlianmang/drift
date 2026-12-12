@@ -501,6 +501,25 @@
 .board-tile {
   position: absolute;
   cursor: pointer;
+  /* Tiles glide to their slot when the grid reflows (reorder drag, live refresh). */
+  transition: left 0.15s ease, top 0.15s ease;
+}
+
+/* The tile under the pointer while reordering: follows it with no easing, above the others. */
+.board-tile.lifted {
+  z-index: 5;
+  transition: none;
+  cursor: grabbing;
+}
+
+.board-tile.lifted .tile-shot {
+  box-shadow: 0 calc(8px / var(--s)) calc(24px / var(--s)) #0006;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-tile {
+    transition: none;
+  }
 }
 
 .tile-shot {

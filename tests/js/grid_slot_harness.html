@@ -1,0 +1,9 @@
+<!doctype html>
+<html><head></head><body><pre id="result">pending</pre>
+<script type="module">
+// Exposes board/layout.js as window.L so tests/test_list_order.py can call
+// gridLayout / gridSlotAt with arbitrary arguments through page.evaluate.
+import * as L from "/ui/js/board/layout.js";
+window.L = L;
+document.getElementById("result").textContent = "ready";
+</script></body></html>

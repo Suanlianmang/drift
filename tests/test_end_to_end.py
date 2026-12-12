@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -146,6 +147,50 @@ class EndToEnd(unittest.TestCase):
         self.server.wait(timeout=SERVER_TIMEOUT)
         status = json.loads(self.drift("--json", "serve", "--status", ok=(0, 1)))
         self.assertEqual(status["state"], "stopped")
+
+    def _request(self, method, url, body):
+        req = urllib.request.Request(
+            url, method=method, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as err:
+            return err.code, json.loads(err.read())
+
+    def test_list_order_saved_and_validated(self):
+        self.drift("init")
+        for name in ("One", "Two", "Three"):
+            self.drift("screens", "add", "--name", name)
+        self.server = subprocess.Popen(
+            [sys.executable, "-m", "drift.cli", "serve", "--port", str(_free_port())],
+            cwd=self.project, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self._env(),
+        )
+        base = f"http://127.0.0.1:{self._wait_running()['port']}"
+
+        def names():
+            with urllib.request.urlopen(f"{base}/api/screens", timeout=10) as r:
+                return [s["name"] for s in json.loads(r.read())]
+
+        self.assertEqual(names(), ["One", "Two", "Three"])
+        status, body = self._request("PUT", f"{base}/api/screens/order", {"ids": [3, 2, 1]})
+        self.assertEqual((status, body), (200, {"ok": True}))
+        self.assertEqual(names(), ["Three", "Two", "One"])
+        self.assertEqual(json.loads(self.drift("--json", "screens", "list"))[0]["name"], "Three")
+
+        # A new screen has no sort_order yet, so it appends after the ordered ones.
+        self.drift("screens", "add", "--name", "Four")
+        self.assertEqual(names(), ["Three", "Two", "One", "Four"])
+
+        for bad in ({"ids": [1, 2]}, {"ids": [1, 1, 2, 3, 4]}, {"ids": [1, 2, 3, 99]}, {"ids": "x"}, {}):
+            status, _ = self._request("PUT", f"{base}/api/screens/order", bad)
+            self.assertEqual(status, 400, bad)
+        self.assertEqual(names(), ["Three", "Two", "One", "Four"])
+        status, _ = self._request("PUT", f"{base}/api/bogus/order", {"ids": []})
+        self.assertEqual(status, 404)
+
+        self.drift("serve", "--stop")
+        self.server.wait(timeout=SERVER_TIMEOUT)
 
 
 if __name__ == "__main__":
