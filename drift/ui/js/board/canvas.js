@@ -89,23 +89,23 @@ export function createCanvas(container, {
   const inspectorEl = inspector ? h("aside", { class: "board-inspector", "data-st": "peek" }) : null;
   const phone = () => win.matchMedia(PHONE_QUERY).matches;
   const pct = h("span", { class: "zoom-pct" }, "100%");
-  const zoomBtn = (label, title, fn, extra = "") => h("button", { class: `zoom-btn ${extra}`.trim(), title, "aria-label": title, onclick: fn }, label);
-  const doneBtn = h("button", { class: "zoom-done", title: "Leave focus", "aria-label": "Leave focus", onclick: () => leaveFocus() }, "Done");
+  const zoomBtn = (label, tip, fn, extra = "", key = null) => h("button", { class: `zoom-btn ${extra}`.trim(), "data-tip": tip, "data-key": key, "data-tip-place": "above", "aria-label": tip, onclick: fn }, label);
+  const doneBtn = h("button", { class: "zoom-done", "data-tip": "Leave focus", "data-key": "Esc", "data-tip-place": "above", "aria-label": "Leave focus", onclick: () => leaveFocus() }, "Done");
   const zoomPill = h("div", { class: "board-zoom" }, [
     doneBtn,
     zoomBtn("−", "Zoom out", () => stepZoom(1 / ZOOM_STEP)),
     pct,
     zoomBtn("+", "Zoom in", () => stepZoom(ZOOM_STEP)),
     h("span", { class: "zoom-sep" }),
-    zoomBtn("Fit", "Fit all (F)", () => fit(), "zoom-fit"),
-    zoomBtn("100%", "Actual size (1)", () => actualSize()),
+    zoomBtn("Fit", "Fit all", () => fit(), "zoom-fit", "F"),
+    zoomBtn("100%", "Actual size", () => actualSize(), "", "1"),
     ...(pillExtras.length ? [h("span", { class: "zoom-sep" }), ...pillExtras] : []),
   ]);
   const helpCard = h("div", { class: "board-help", hidden: true }, [
     h("div", { class: "help-title" }, "Board keys"),
     ...help.map(([key, what]) => h("div", { class: "help-row" }, [h("kbd", {}, key), h("span", {}, what)])),
   ]);
-  const helpBtn = h("button", { class: "board-help-btn", title: "Board keys", "aria-label": "Board keys", onclick: () => { helpCard.hidden = !helpCard.hidden; } }, "?");
+  const helpBtn = h("button", { class: "board-help-btn", "data-tip": "Board keys", "data-tip-place": "above", "aria-label": "Board keys", onclick: () => { helpCard.hidden = !helpCard.hidden; } }, "?");
   const empty = h("div", { class: "board-empty" }, emptyNote);
   const board = h("div", { class: "board" }, [world, empty, inspectorEl, zoomPill, helpBtn, helpCard]);
   container.appendChild(board);
@@ -228,7 +228,7 @@ export function createCanvas(container, {
     const head = h("div", { class: "sheet-top" }, [
       h("div", { class: "sheet-heading" }, [h("h1", { class: "sheet-title" }, title), subtitle ? h("div", { class: "sheet-sub" }, subtitle) : null]),
       ...chips.filter(Boolean),
-      h("span", { class: "sheet-tools" }, [...tools, h("button", { type: "button", class: "sheet-btn", title: "Close (Esc)", "aria-label": "Close", onclick: closeInfo }, closeIcon())]),
+      h("span", { class: "sheet-tools" }, [...tools, h("button", { type: "button", class: "sheet-btn", "data-tip": "Close", "data-key": "Esc", "aria-label": "Close", onclick: closeInfo }, closeIcon())]),
     ]);
     inspectorEl.replaceChildren(grip, head, h("div", { class: "sheet-body" }, sections.filter(Boolean)));
     inspectorEl.dataset.st = sheet;

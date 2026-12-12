@@ -21,6 +21,8 @@ const HELP = [
   ["Click", "Select a step"],
   ["Double-click", "Focus a step"],
   ["\u21b5", "Open selected in new tab"],
+  ["/", "Find"],
+  ["S", "Switch board"],
   ["Drag", "Pan the canvas"],
   ["Scroll", "Pan"],
   ["Ctrl/Cmd + scroll", "Zoom at the pointer"],

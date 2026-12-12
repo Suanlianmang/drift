@@ -35,7 +35,7 @@ function deltaRow(delta) {
 
 // Header of the entity-level card: name, status, "needs review", and the ⋯ actions button.
 export function entityHead(entity, { onMore }) {
-  const more = h("button", { type: "button", class: "sheet-btn", title: "More actions", "aria-label": "More actions", onclick: () => onMore(more) }, dotsIcon());
+  const more = h("button", { type: "button", class: "sheet-btn", "data-tip": "More actions", "aria-label": "More actions", onclick: () => onMore(more) }, dotsIcon());
   return {
     title: entity.name,
     chips: [

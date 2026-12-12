@@ -112,43 +112,6 @@
   stroke-linejoin: round;
 }
 
-.pill-find,
-.pill-back,
-.pill-info {
-  position: relative;
-}
-
-.pill-find::after,
-.pill-back::after,
-.pill-info::after {
-  content: attr(data-tip);
-  position: absolute;
-  top: calc(100% + 12px);
-  left: 50%;
-  transform: translate(-50%, -4px);
-  padding: 5px 12px;
-  border-radius: 99px;
-  background: #1d1d1f;
-  color: #fff;
-  font-size: 13px;
-  font-weight: var(--weight-regular);
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 200ms cubic-bezier(0.25, 0.1, 0.25, 1), transform 200ms cubic-bezier(0.25, 0.1, 0.25, 1);
-}
-
-.pill-find:hover::after,
-.pill-back:hover::after,
-.pill-info:hover::after,
-.pill-find:focus-visible::after,
-.pill-back:focus-visible::after,
-.pill-info:focus-visible::after {
-  opacity: 1;
-  transform: translate(-50%, 0);
-  transition-delay: 300ms;
-}
-
 /* Switcher dropdown and Find popup share one list look. */
 .pick {
   background: var(--color-surface);
@@ -370,10 +333,7 @@
     white-space: nowrap;
   }
 
-  .pill .sep,
-  .pill-find::after,
-  .pill-back::after,
-  .pill-info::after {
+  .pill .sep {
     display: none;
   }
 
