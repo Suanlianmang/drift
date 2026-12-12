@@ -124,7 +124,7 @@ export function createPill({ api, keymap, route, params }) {
   const infoBtn = onBoard
     ? h("button", { class: "pill-info", type: "button", "aria-label": "Info", "aria-pressed": "false", "data-tip": "Info", "data-key": "I", onclick: () => document.dispatchEvent(new CustomEvent("drift:info-toggle")) }, infoIcon())
     : null;
-  const onInfoState = (e) => infoBtn.setAttribute("aria-pressed", String(e.detail.open));
+  const onInfoState = (e) => infoBtn.setAttribute("aria-pressed", String(e.detail.open && e.detail.subject === "board"));
   if (infoBtn) document.addEventListener("drift:info-state", onInfoState);
   const dropHost = h("div", { class: "pick-host" });
   const el = h("div", { class: "pill-wrap" }, [
