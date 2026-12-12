@@ -2,7 +2,7 @@
 // States (the variant at rest, hovered, focused, pressed and disabled, side by side), Widths (its
 // page at a few container widths) and Differences (what it changes against the chosen variant).
 // The previews are small inert renders of the design file; nothing here does I/O beyond loading
-// those pages, and nothing is saved.
+// those pages, and nothing is saved. preview() is shared with the Elements sheet (Used in).
 
 import { h } from "/ui/js/dom.js";
 import { contentBox } from "/ui/js/board/content-box.js";
@@ -20,7 +20,7 @@ const CROP_PAD = 10;
 // The page at `pageWidth`, then prep(doc), then cropped to its content box (crop) or shown whole,
 // scaled down to fit `maxWidth`. Returns {el, iframe, measure} (measure lays it out again, after a
 // style change). onLoad(preview) runs on every load, after prep.
-function preview({ file, label, pageWidth = FRAME_W, crop = true, maxWidth, prep = null, onLoad = null }) {
+export function preview({ file, label, pageWidth = FRAME_W, crop = true, maxWidth, prep = null, onLoad = null }) {
   const iframe = h("iframe", { src: `/design/${file}`, tabIndex: -1, inert: "", title: `${file} · ${label}` });
   iframe.style.width = `${pageWidth}px`;
   const shot = h("div", { class: "pv-shot" }, iframe);

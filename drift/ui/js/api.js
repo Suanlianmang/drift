@@ -50,5 +50,13 @@ export const api = {
   approveElement: (id, body) => request("POST", `/api/elements/${id}/approve`, body || {}),
   forkElement: (id, body) => request("POST", `/api/elements/${id}/fork`, body),
   elementUsage: (id) => request("GET", `/api/elements/${id}/usage`),
+  elementHistory: (id) => request("GET", `/api/elements/${id}/history`),
+  createElement: (role, variant) => request("POST", "/api/elements", { role, variant }),
+  deleteElement: (id) => request("DELETE", `/api/elements/${id}`),
+  unsetElementParam: (id, name) => request("DELETE", `/api/elements/${id}/params/${encodeURIComponent(name)}`),
+  // Preferred values at every scope: [{scope, scope_key, param, value, approve_count}].
+  listPrefs: () => request("GET", "/api/elements/prefs"),
+  // Undo an approval. key: the element key (element scope), a role or an element key (role scope); unused for global.
+  deletePref: (scope, key, param) => request("DELETE", "/api/elements/prefs", { scope, key, param }),
 
 };

@@ -55,7 +55,12 @@ def run_scan(force: bool = False) -> dict:
     for path in html_files:
         stat = path.stat()
         cached = quality_db.get_file_signature(path.name)
-        if not force and cached and cached["mtime"] == stat.st_mtime and cached["size"] == stat.st_size:
+        unchanged = cached and cached["mtime"] == stat.st_mtime and cached["size"] == stat.st_size
+        # An unchanged file is scanned again when its hosts changed (it became a variant after its
+        # last scan, or its variant moved or went): its usage rows name the hosts of that scan. A
+        # variant file without any element never records a host, so it is scanned every time.
+        hosts_now = set(hosts_by_file.get(path.name, []))
+        if not force and unchanged and elements_db.usage_hosts_for_file(path.name) == hosts_now:
             skipped_count += 1
             continue
 

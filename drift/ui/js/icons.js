@@ -20,3 +20,4 @@ export const infoIcon = () => icon(["circle", { cx: 8, cy: 8, r: 6 }], ["path", 
 export const externalIcon = () => icon(["path", { d: "M9 3h4v4M13 3 7.5 8.5M11.5 9.5v2.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5.5a1 1 0 0 1 1-1h2.5" }]);
 export const closeIcon = () => icon(["path", { d: "M4 4l8 8M12 4l-8 8" }]);
 export const dotsIcon = () => icon(["circle", { cx: 3.5, cy: 8, r: 0.6 }], ["circle", { cx: 8, cy: 8, r: 0.6 }], ["circle", { cx: 12.5, cy: 8, r: 0.6 }]);
+export const checkIcon = () => icon(["path", { d: "M3.5 8.5l3 3 6-7" }]);

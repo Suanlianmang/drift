@@ -175,6 +175,17 @@ def approve_element(element_key: str, param: str | None = None, scope: str = "el
     return results
 
 
+def list_prefs(db_path=None) -> list[dict]:
+    """Every preferred value at every scope, ordered by scope (global, role, element), key, param."""
+    conn = get_db(db_path)
+    rows = conn.execute(
+        "SELECT * FROM param_prefs ORDER BY CASE scope WHEN 'global' THEN 0 WHEN 'role' THEN 1 ELSE 2 END, "
+        "scope_key, param"
+    ).fetchall()
+    conn.close()
+    return [row_to_dict(r) for r in rows]
+
+
 def list_global_prefs(db_path=None) -> list[dict]:
     """Return every global-scope preferred param, sorted by param name."""
     conn = get_db(db_path)
