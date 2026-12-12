@@ -53,7 +53,9 @@ export function push(rects, movedIdx, to, { gap = GAP } = {}) {
   const s = (axis === "x" ? dx : dy) < 0 ? -1 : 1;
   const out = rects.map((r) => ({ ...r }));
   out[movedIdx] = { x0: to.x, y0: to.y, x1: to.x + (old.x1 - old.x0), y1: to.y + (old.y1 - old.y0) };
-  const mc = (lo(out[movedIdx], axis) + hi(out[movedIdx], axis)) / 2;
+  const a = out[movedIdx];
+  const sweep = { x0: Math.min(old.x0, a.x0), y0: Math.min(old.y0, a.y0), x1: Math.max(old.x1, a.x1), y1: Math.max(old.y1, a.y1) };
+  const mc = (lo(old, axis) + hi(old, axis)) / 2;
   const ahead = [];
   const behind = [];
   rects.forEach((r, i) => {
@@ -66,6 +68,10 @@ export function push(rects, movedIdx, to, { gap = GAP } = {}) {
     side.sort((a, b) => t * (t > 0 ? lo(rects[a], axis) : hi(rects[a], axis)) - t * (t > 0 ? lo(rects[b], axis) : hi(rects[b], axis)) || a - b);
     const settled = [movedIdx];
     for (const i of side) {
+      // a frame the drag swept over stays ahead of the moved frame, even once it is fully passed
+      if (t === s && overlaps(out[i], sweep, gap - 1e-6)) {
+        out[i] = shifted(out[i], axis, t > 0 ? hi(a, axis) + gap : lo(a, axis) - gap - (hi(out[i], axis) - lo(out[i], axis)));
+      }
       clear(out, i, settled, axis, t, gap);
       settled.push(i);
     }
