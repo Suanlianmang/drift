@@ -28,7 +28,7 @@ DESIGN_DIR      = DRIFT_DIR / "design"
 SCREENSHOTS_DIR = DRIFT_DIR / "screenshots"
 SYSTEM_MD_PATH  = DRIFT_DIR / "system.md"
 PID_FILE         = DRIFT_DIR / "server.pid"
-SERVER_INFO_FILE = DRIFT_DIR / "server.json"  # {"pid":, "port":, "js_nonce":} for the live server
+SERVER_INFO_FILE = DRIFT_DIR / "server.json"  # {"pid":, "port":} for the live server
 
 
 def configure(cwd: str | Path) -> None:

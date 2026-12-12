@@ -1,353 +1,187 @@
 """
-server/app.py — router: wires server/api.py (pure) + static.py + inline.py +
-sse.py to an actual http.server socket. This is the only module that talks
-to a socket.
+server/app.py — the Starlette app (routes, middleware, live reload) and
+serve(), which runs it under uvicorn for one project.
 """
 
+import asyncio
+import contextlib
 import errno
 import json
 import os
-import re
-import signal
+import socket
 import sys
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import urlparse
 
-from drift import ids, paths
+import uvicorn
+from starlette.applications import Starlette
+from starlette.datastructures import MutableHeaders
+from starlette.exceptions import HTTPException
+from starlette.middleware import Middleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from drift import paths
 from drift.db import entities as entities_db
 from drift.db import variants as variants_db
 from drift.server import api, liveness, sse, static
 
 _UI_DIR = Path(__file__).resolve().parent.parent / "ui"
 
-# Largest request body the server will read (d-012).
-_MAX_BODY_BYTES = 32 * 1024 * 1024
-
-_RE_UI = re.compile(r"^/ui/([\w./\-]+)$")
-_RE_DESIGN = re.compile(r"^/design/(.+)$")
-_RE_SCREENSHOTS = re.compile(r"^/screenshots/(.+)$")
-_RE_SCREEN_BY_ID = re.compile(r"^/screen/(\d+)$")
-_RE_VARIANT_SCREENSHOT_UPLOAD = re.compile(r"^/variants/(\d+)/screenshot$")
-
-# Per-process nonce gating ?js= execution on /design/*, set once in serve().
-# See static._build_injection_script — a bare ?js= without a matching
-# ?token= is dropped rather than executed. None outside serve() (e.g. in
-# tests calling api.handle directly), which makes ?js= unconditionally inert.
-_JS_NONCE: str | None = None
-
-
-def _send(handler: BaseHTTPRequestHandler, status: int, headers: dict, body: bytes) -> None:
-    assert isinstance(body, bytes), "body must be bytes"
-    handler.send_response(status)
-    headers = {**headers, "X-Frame-Options": "SAMEORIGIN"}
-    for key, value in headers.items():
-        handler.send_header(key, value)
-    handler.send_header("Content-Length", str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
-
-
-def _json_error(handler: BaseHTTPRequestHandler, message: str, status: int) -> None:
-    _send(handler, status, {"Content-Type": "application/json"}, json.dumps({"error": message}).encode("utf-8"))
-
-
-def _host_allowed(host: str | None, port: int) -> bool:
-    """True iff host is localhost/127.0.0.1/[::1] with exactly the bound port (DNS-rebinding defence)."""
-    assert isinstance(port, int) and port > 0, "port must be a positive int"
-    if not host:
-        return False
-    name, sep, host_port = host.rpartition(":")
-    if not sep or host_port != str(port):
-        return False
-    return name.lower() in ("localhost", "127.0.0.1", "[::1]")
-
-
-def _content_length_error(raw: str | None) -> tuple[int, str] | None:
-    """Classify a Content-Length header: (status, message) when unusable, None when readable."""
-    if raw is None or raw == "":
-        return None
-    try:
-        length = int(raw.strip())
-    except ValueError:
-        return 400, "invalid Content-Length"
-    if length < 0:
-        return 400, "invalid Content-Length"
-    if length > _MAX_BODY_BYTES:
-        return 413, "request body too large"
-    return None
-
-
-class DriftHandler(BaseHTTPRequestHandler):
-
-    def parse_request(self) -> bool:
-        """Reject any request whose Host is not this server's loopback address, before routing."""
-        if not super().parse_request():
-            return False
-        port = self.server.server_address[1]
-        if not _host_allowed(self.headers.get("Host"), port):
-            _json_error(self, "host not allowed", 403)
-            return False
+def _origin_allowed(request: Request) -> bool:
+    """Reject cross-origin mutations: a present Origin must match Host. No Origin (curl) is allowed."""
+    origin = request.headers.get("origin")
+    if not origin:
         return True
+    host = request.headers.get("host", "")
+    return bool(host) and urlparse(origin).netloc == host
 
-    def log_message(self, *_args) -> None:
-        pass  # suppress default per-request logging
 
-    # ------------------------------------------------------------------
-    # helpers
-    # ------------------------------------------------------------------
+def _api(endpoint):
+    """Wrap an API endpoint: origin check on mutations, then a live-reload event when one succeeds."""
+    async def wrapped(request: Request) -> Response:
+        if request.method == "GET":
+            return await endpoint(request)
+        if not _origin_allowed(request):
+            return JSONResponse({"error": "cross-origin request rejected"}, 403)
+        response = await endpoint(request)
+        if response.status_code < 400:
+            sse.broadcast("elements" if request.url.path.startswith("/api/elements") else "reload")
+        return response
+    return wrapped
 
-    def _read_body(self) -> bytes | None:
-        """Read the request body; None means an error response was already sent."""
-        raw = self.headers.get("Content-Length")
-        err = _content_length_error(raw)
-        if err:
-            _json_error(self, err[1], err[0])
-            return None
-        length = int(raw) if raw else 0
-        return self.rfile.read(length) if length > 0 else b""
 
-    def _query_dict(self, query_string: str) -> dict:
-        return parse_qs(query_string)
+async def index(_request: Request) -> Response:
+    html = (_UI_DIR / "index.html").read_text(encoding="utf-8")
+    return HTMLResponse(html.replace("{{PROJECT_NAME}}", Path.cwd().name))
 
-    def _parse_multipart_file(self, body: bytes) -> bytes | None:
-        from email.parser import BytesParser
-        content_type = self.headers.get("Content-Type", "")
-        raw = f"Content-Type: {content_type}\r\n\r\n".encode() + body
-        msg = BytesParser().parsebytes(raw)
-        for part in msg.walk():
-            if "filename" in part.get("Content-Disposition", ""):
-                return part.get_payload(decode=True)
-        return None
 
-    # ------------------------------------------------------------------
-    # GET
-    # ------------------------------------------------------------------
+async def design_file(request: Request) -> Response:
+    return static.design_response(paths.DESIGN_DIR, request.path_params["path"])
 
-    def do_GET(self) -> None:
-        parsed = urlparse(self.path)
-        path, query = parsed.path, parsed.query
 
-        if path == "/":
-            self._serve_index()
-            return
+async def screen_page(request: Request) -> Response:
+    screen_id = request.path_params["id"]
+    screen = entities_db.get_entity("screen", screen_id, None)
+    if screen is None:
+        raise HTTPException(404, f"No screen with id {screen_id}")
+    selected = screen.get("selected_file")
+    if not selected:
+        variants = screen.get("variants", [])
+        if not variants:
+            raise HTTPException(404, "Screen has no variants")
+        selected = variants[0]["file"]
+    return static.design_response(paths.DESIGN_DIR, selected)
 
-        match = _RE_UI.match(path)
-        if match:
-            raw = unquote(match.group(1))
-            if not static.is_safe_subpath(raw):
-                _json_error(self, "invalid path", 400)
-                return
-            status, headers, body = static.read_static_file(_UI_DIR, raw)
-            _send(self, status, headers, body)
-            return
 
-        match = _RE_DESIGN.match(path)
-        if match:
-            raw = unquote(match.group(1))
-            if not static.is_safe_subpath(raw):
-                _json_error(self, "invalid path", 400)
-                return
-            status, headers, body = static.read_design_file(paths.DESIGN_DIR, raw, query, _JS_NONCE)
-            _send(self, status, headers, body)
-            return
+async def system_md(_request: Request) -> Response:
+    if not paths.SYSTEM_MD_PATH.exists():
+        raise HTTPException(404, "system.md not found")
+    return PlainTextResponse(paths.SYSTEM_MD_PATH.read_text(encoding="utf-8"))
 
-        match = _RE_SCREENSHOTS.match(path)
-        if match:
-            raw = unquote(match.group(1))
-            if not static.is_safe_subpath(raw):
-                _json_error(self, "invalid path", 400)
-                return
-            status, headers, body = static.read_static_file(paths.SCREENSHOTS_DIR, raw)
-            _send(self, status, headers, body)
-            return
 
-        match = _RE_SCREEN_BY_ID.match(path)
-        if match:
-            self._serve_screen(int(match.group(1)), query)
-            return
+async def elements_css(_request: Request) -> Response:
+    return Response(api.generate_elements_css(), media_type="text/css; charset=utf-8")
 
-        if path == "/system.md":
-            self._serve_system_md()
-            return
 
-        if path == "/drift/elements.css":
-            css = api.generate_elements_css()
-            _send(self, 200, {"Content-Type": "text/css; charset=utf-8"}, css.encode("utf-8"))
-            return
+async def upload_screenshot(request: Request) -> Response:
+    if not _origin_allowed(request):
+        return JSONResponse({"error": "cross-origin request rejected"}, 403)
+    variant_id = request.path_params["id"]
+    async with request.form() as form:
+        upload = next((v for v in form.values() if hasattr(v, "read")), None)
+        if upload is None:
+            return JSONResponse({"error": "No file in request"}, 400)
+        data = await upload.read()
+    paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    # Bare filename: /screenshots/<name> resolves names relative to SCREENSHOTS_DIR.
+    name = f"variant_{variant_id}.png"
+    (paths.SCREENSHOTS_DIR / name).write_bytes(data)
+    if not variants_db.update_variant_screenshot(variant_id, name):
+        return JSONResponse({"error": f"variant {variant_id} not found"}, 404)
+    return JSONResponse({"screenshot": name})
 
-        if path == "/sse/reload":
-            self._serve_sse()
-            return
 
-        if path.startswith("/api/"):
-            status, headers, body = api.handle("GET", path, self._query_dict(query), b"")
-            _send(self, status, headers, body)
-            return
+async def _http_error(_request: Request, exc: HTTPException) -> Response:
+    return JSONResponse({"error": exc.detail}, exc.status_code, headers=exc.headers)
 
-        _json_error(self, "not found", 404)
 
-    # ------------------------------------------------------------------
-    # POST / PUT / PATCH / DELETE — all API routes delegate to api.handle,
-    # except multipart screenshot upload which needs the raw socket.
-    # ------------------------------------------------------------------
+class _FrameOptions:
+    """Add X-Frame-Options: SAMEORIGIN to every HTTP response."""
 
-    def do_POST(self) -> None:
-        match = _RE_VARIANT_SCREENSHOT_UPLOAD.match(urlparse(self.path).path)
-        if match:
-            self._upload_screenshot(int(match.group(1)))
-            return
-        self._delegate("POST")
+    def __init__(self, app):
+        self.app = app
 
-    def do_PUT(self) -> None:
-        self._delegate("PUT")
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
 
-    def do_PATCH(self) -> None:
-        self._delegate("PATCH")
+        async def send_with_header(message):
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message).append("X-Frame-Options", "SAMEORIGIN")
+            await send(message)
 
-    def do_DELETE(self) -> None:
-        self._delegate("DELETE")
+        await self.app(scope, receive, send_with_header)
 
-    def _origin_allowed(self) -> bool:
-        """Reject cross-origin mutating /api/* requests.
 
-        Browsers attach Origin on cross-origin fetch/XHR (always for
-        non-GET/JSON requests, which is exactly what mutating /api/* calls
-        are). No Origin header means the request didn't come from a browser
-        context that sets one (curl, same-page form nav) — allow it through;
-        a mismatched Origin is the actual cross-site attack this blocks.
-        """
-        origin = self.headers.get("Origin")
-        if not origin:
-            return True
-        host = self.headers.get("Host", "")
-        origin_host = urlparse(origin).netloc
-        return bool(host) and origin_host == host
+@contextlib.asynccontextmanager
+async def _lifespan(_app):
+    watcher = asyncio.create_task(sse.watch_design_dir())
+    try:
+        yield
+    finally:
+        watcher.cancel()
 
-    def _delegate(self, method: str) -> None:
-        parsed = urlparse(self.path)
-        if not self._origin_allowed():
-            _json_error(self, "cross-origin request rejected", 403)
-            return
-        body = self._read_body()
-        if body is None:
-            return
-        status, headers, response_body = api.handle(method, parsed.path, self._query_dict(parsed.query), body)
-        _send(self, status, headers, response_body)
-        if status < 400 and parsed.path.startswith("/api/elements"):
-            sse.broadcast("elements")
-        elif status < 400 and parsed.path.startswith("/api/"):
-            sse.broadcast("reload")
 
-    # ------------------------------------------------------------------
-    # Handlers needing socket access directly
-    # ------------------------------------------------------------------
-
-    def _serve_index(self) -> None:
-        index_path = _UI_DIR / "index.html"
-        if not index_path.exists():
-            _json_error(self, "ui/index.html not found — run the P7 UI build", 404)
-            return
-        html = index_path.read_text(encoding="utf-8")
-        html = html.replace("{{PROJECT_NAME}}", Path.cwd().name)
-        _send(self, 200, {"Content-Type": "text/html; charset=utf-8"}, html.encode("utf-8"))
-
-    def _serve_system_md(self) -> None:
-        if not paths.SYSTEM_MD_PATH.exists():
-            _json_error(self, "system.md not found", 404)
-            return
-        body = paths.SYSTEM_MD_PATH.read_text(encoding="utf-8").encode("utf-8")
-        _send(self, 200, {"Content-Type": "text/plain; charset=utf-8"}, body)
-
-    def _serve_screen(self, screen_id: int, query: str) -> None:
-        screen = entities_db.get_entity("screen", screen_id, None)
-        if screen is None:
-            _json_error(self, f"No screen with id {screen_id}", 404)
-            return
-        selected = screen.get("selected_file")
-        if not selected:
-            variants = screen.get("variants", [])
-            if not variants:
-                _json_error(self, "Screen has no variants", 404)
-                return
-            selected = variants[0]["file"]
-        status, headers, body = static.read_design_file(paths.DESIGN_DIR, selected, query, _JS_NONCE)
-        _send(self, status, headers, body)
-
-    def _serve_sse(self) -> None:
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Connection", "keep-alive")
-        self.send_header("X-Frame-Options", "SAMEORIGIN")
-        self.end_headers()
-
-        sse.register(self.wfile)
-        try:
-            while True:
-                import time
-                time.sleep(sse._PING_INTERVAL_SECONDS)
-                try:
-                    self.wfile.write(b": ping\n\n")
-                    self.wfile.flush()
-                except OSError:
-                    break
-        finally:
-            sse.unregister(self.wfile)
-
-    def _upload_screenshot(self, variant_id: int) -> None:
-        if not self._origin_allowed():
-            _json_error(self, "cross-origin request rejected", 403)
-            return
-        body = self._read_body()
-        if body is None:
-            return
-        file_bytes = self._parse_multipart_file(body)
-        if file_bytes is None:
-            _json_error(self, "No file in request", 400)
-            return
-        paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
-        # Bare filename, not an absolute path — matches how /screenshots/<name>
-        # resolves names relative to SCREENSHOTS_DIR (see cli/cmd_top.py's
-        # _cmd_screenshot, which stores the same bare-filename shape).
-        safe_name = f"variant_{variant_id}.png"
-        (paths.SCREENSHOTS_DIR / safe_name).write_bytes(file_bytes)
-        updated = variants_db.update_variant_screenshot(variant_id, safe_name)
-        if not updated:
-            _json_error(self, f"variant {variant_id} not found", 404)
-            return
-        _send(self, 200, {"Content-Type": "application/json"}, json.dumps({"screenshot": safe_name}).encode("utf-8"))
+def create_app() -> Starlette:
+    """The app for the project paths.configure() last pointed at."""
+    routes = [
+        Route("/", index),
+        Mount("/ui", StaticFiles(directory=_UI_DIR)),
+        Route("/design/{path:path}", design_file),
+        Mount("/screenshots", StaticFiles(directory=paths.SCREENSHOTS_DIR, check_dir=False)),
+        Route("/screen/{id:int}", screen_page),
+        Route("/system.md", system_md),
+        Route("/drift/elements.css", elements_css),
+        Route("/sse/reload", sse.stream),
+        Route("/variants/{id:int}/screenshot", upload_screenshot, methods=["POST"]),
+        *[Route(r.path, _api(r.endpoint), methods=r.methods) for r in api.ROUTES],
+    ]
+    middleware = [
+        # DNS-rebinding defence: only loopback Host headers.
+        Middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"]),
+        Middleware(_FrameOptions),
+    ]
+    return Starlette(routes=routes, middleware=middleware,
+                     exception_handlers={HTTPException: _http_error}, lifespan=_lifespan)
 
 
 PORT_TRIES = 20
 
 
-def _bind_first_free(host: str, start: int, tries: int = PORT_TRIES) -> ThreadingHTTPServer:
-    """Bind the first free port in start..start+tries-1; other OSErrors propagate."""
-    assert 0 < start < 65536, "start port out of range"
-    assert tries > 0, "tries must be positive"
-    assert start + tries - 1 < 65536, "port range exceeds 65535"
+def _bind_first_free(host: str, start: int, tries: int = PORT_TRIES) -> socket.socket:
+    """A socket bound to the first free port in start..start+tries-1; other OSErrors propagate."""
+    assert 0 < start and start + tries - 1 < 65536, "port range out of bounds"
     for port in range(start, start + tries):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            return ThreadingHTTPServer((host, port), DriftHandler)
+            sock.bind((host, port))
+            return sock
         except OSError as exc:
+            sock.close()
             if exc.errno != errno.EADDRINUSE:
                 raise
     raise OSError(errno.EADDRINUSE, f"ports {start}-{start + tries - 1} all in use")
 
 
-def _write_server_info(port: int, js_nonce: str) -> None:
-    """Write .drift/server.json: pid + bound port + js_nonce.
-
-    cli/cmd_top.py's _running_server_info() reads this back — the CLI
-    process's own environment (DRIFT_PORT) has no relation to what port a
-    separately-started server actually bound, so this file is the only
-    source of truth for "what port/nonce does the live server use".
-    server.pid is written by liveness.acquire_server_lock, not here.
-    """
+def _write_server_info(port: int) -> None:
+    """Write .drift/server.json (pid, bound port); the CLI reads it to find the live server."""
     paths.SERVER_INFO_FILE.parent.mkdir(parents=True, exist_ok=True)
-    paths.SERVER_INFO_FILE.write_text(json.dumps({"pid": os.getpid(), "port": port, "js_nonce": js_nonce}))
+    paths.SERVER_INFO_FILE.write_text(json.dumps({"pid": os.getpid(), "port": port}))
 
 
 def _remove_server_info(lock_fd: int) -> None:
@@ -366,19 +200,15 @@ def _remove_server_info(lock_fd: int) -> None:
 
 
 def serve(host: str, port: int) -> None:
-    """Start the drift server. Blocks forever (or until interrupted).
+    """Run the drift server until SIGINT/SIGTERM.
 
     Takes the lock on .drift/server.pid, binds the first free port from
-    `port` upward, and only then writes .drift/server.json. Both files are
-    removed on exit (normal or signaled) or bind failure — `drift serve
-    --stop` / `--restart` and the CLI's _running_server_info() both depend
-    on server.json existing while the server is alive.
+    `port` upward, then writes .drift/server.json. Both files are removed on
+    exit or bind failure.
     """
-    global _JS_NONCE
     lock_fd = liveness.acquire_server_lock()
     if lock_fd is None:
         sys.exit("drift server already running for this project (.drift/server.pid is locked).")
-    _JS_NONCE = ids.token()
 
     if paths.DB_PATH.exists():
         from drift.cli import upgrade_line
@@ -398,32 +228,23 @@ def serve(host: str, port: int) -> None:
         print(f"Warning: initial scan failed: {exc}")
 
     try:
-        httpd = _bind_first_free(host, port)
+        sock = _bind_first_free(host, port)
     except OSError as exc:
         _remove_server_info(lock_fd)
         os.close(lock_fd)
         sys.exit(f"drift server could not bind: {exc}")
-    bound = httpd.server_address[1]
-    _write_server_info(bound, _JS_NONCE)
-    signal.signal(signal.SIGTERM, lambda _sig, _frame: (_remove_server_info(lock_fd), sys.exit(0)))
-    signal.signal(signal.SIGINT, lambda _sig, _frame: (_remove_server_info(lock_fd), sys.exit(0)))
-
-    stop_event = threading.Event()
-    watcher = threading.Thread(
-        target=sse.watch_design_dir, args=(lambda: paths.DESIGN_DIR, stop_event),
-        daemon=True, name="drift-watcher",
-    )
-    watcher.start()
+    bound = sock.getsockname()[1]
+    _write_server_info(bound)
 
     print(f"drift → http://{host}:{bound}", flush=True)
     print(f"  DB:     {paths.DB_PATH}")
     print(f"  Design: {paths.DESIGN_DIR}")
-    print(f"  System: {paths.SYSTEM_MD_PATH}")
+    print(f"  System: {paths.SYSTEM_MD_PATH}", flush=True)
 
+    config = uvicorn.Config(create_app(), log_level="warning", timeout_graceful_shutdown=1)
     try:
-        httpd.serve_forever()
+        uvicorn.Server(config).run(sockets=[sock])
     finally:
-        stop_event.set()
-        httpd.server_close()
+        sock.close()
         _remove_server_info(lock_fd)
         os.close(lock_fd)

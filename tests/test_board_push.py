@@ -1,21 +1,19 @@
 """
 tests/test_board_push.py — the board's drag and push rules.
 
-Real board in headless Chrome (skipped without Chrome, d-046): synthetic pointer
+Real board in headless Chromium via Playwright: synthetic pointer
 events in small screen-px steps go through canvas.js -> board.js -> arrange.js,
 and every frame's rect is read back after each move. Rects are [x0, y0, x1, y1]
 in lane world px; frames are 1440 x 900 (tests/js/design/grow.html).
 """
 
-import html
 import http.server
 import json
-import re
 import threading
 import unittest
 from pathlib import Path
 
-from drift.capture import chrome
+from playwright.sync_api import sync_playwright
 
 UI = Path(__file__).resolve().parent.parent / "drift" / "ui"
 HARNESS_DIR = Path(__file__).resolve().parent / "js"
@@ -38,7 +36,6 @@ def _across(p, q, a):
     return p[c] < q[c + 2] - EPS and q[c] < p[c + 2] - EPS
 
 
-@unittest.skipUnless(chrome.find_chrome(), "Chrome not installed")
 class BoardPush(unittest.TestCase):
     def setUp(self):
         ui, harness = UI, HARNESS_DIR
@@ -63,11 +60,16 @@ class BoardPush(unittest.TestCase):
 
     def _page(self, page):
         url = f"http://127.0.0.1:{self.srv.server_address[1]}/{page}"
-        res = chrome.dump_dom(url, timeout=30)
-        self.assertNotEqual(res.returncode, 124, f"{page}: Chrome timed out (push hang?)")
-        m = re.search(r'<pre id="result">(.*?)</pre>', res.stdout, re.S)
-        self.assertIsNotNone(m, res.stdout[:300])
-        data = json.loads(html.unescape(m.group(1)))
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                tab = browser.new_page(viewport={"width": 1280, "height": 800})
+                tab.goto(url)
+                # the harness replaces #result's "pending" when done; a push hang times out here
+                tab.wait_for_function("document.getElementById('result').textContent !== 'pending'", timeout=30000)
+                data = json.loads(tab.text_content("#result"))
+            finally:
+                browser.close()
         self.assertNotIn("error", data, data.get("error"))
         return data
 

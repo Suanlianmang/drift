@@ -52,7 +52,7 @@ See [`drift.md`](drift.md) — the `/drift` skill file — for the complete comm
   system.md        # global rules, read by Claude as context
 ```
 
-Tool installed globally at `~/.drift/` — the `drift` wrapper runs `python3 -m drift.cli` against `~/.drift/lib/drift`.
+Tool installed globally at `~/.drift/`: a uv venv (`~/.drift/venv`) holding drift and its dependencies, and a `~/.drift/bin/drift` wrapper. Needs [uv](https://docs.astral.sh/uv/).
 
 ## Codebase layout
 
@@ -66,7 +66,7 @@ drift/
                    prefs, deltas, positions, screen types, scan cache. SQL lives here, nowhere else.
   analysis/        scan, lint, normalize, selectors — pure str -> result
                    functions, no file I/O, testable with string literals
-  capture/         chrome.py (the only subprocess spawn for headless Chrome), bbox.py
+  capture/         browser.py — every headless-browser job, through Playwright
   server/          app.py (router/socket glue), api.py (pure handle(method,path,query,body)),
                    static.py, inline.py, sse.py
   cli/             __init__.py (main(argv, out)), cmd_*.py per command group, render.py
@@ -85,9 +85,9 @@ drift lint                 # raw hex, hardcoded params that should be a fork, fo
 
 Mechanics moved out of the `/drift` skill file (`drift.md`) to keep it short.
 
-**Dashboard capture.** `drift screenshot --route` loads `/?capture=1#/<route>`: the `capture` flag turns off the dashboard's SSE live-reload connection. Headless Chrome's `--virtual-time-budget` pauses while any fetch is pending, and SSE never finishes, so without the flag Chrome writes no file and is killed at the timeout. Plain `--screenshot` without the budget fires at the load event, before the view's API fetch lands, so you get an empty page. Design-file captures don't open SSE and aren't affected.
+**Capture.** `drift screenshot` drives Playwright's Chromium: load the page, wait for the network to go idle (at most 5 s, so the dashboard's API fetches land), apply `--class`/`--js`, then save the viewport or the `--element` box. `--route` loads `/?capture=1#/<route>`: the `capture` flag turns off the dashboard's SSE connection, which would otherwise keep the network busy for the whole 5 s.
 
-**The server is per project.** Each project runs its own server (`.drift/server.pid` holds an flock, `.drift/server.json` the port); a second `drift serve` in the same project reports the running one, and different projects run side by side, each auto-picking a free port from 7842 up. `drift serve --status` prints the URL for the current project. `--route` and `--element`/`--js`/`--class` need that server running and fail with a plain error otherwise; plain `drift screenshot` is more lenient: with no server it is treated the same as no server at all and falls back to the `file://` capture path (with the usual "drift params unresolved" warning).
+**The server is per project.** Each project runs its own server (`.drift/server.pid` holds an flock, `.drift/server.json` the port); a second `drift serve` in the same project reports the running one, and different projects run side by side, each auto-picking a free port from 7842 up. `drift serve --status` prints the URL for the current project. `--route` needs that server running and fails with a plain error otherwise; a design-file capture with no server falls back to `file://` (with the usual "drift params unresolved" warning).
 
 **Lint selector mapping.** Lint matches the rule's selector against the file's markup, including markup strings in `<script>`. Supported selectors: tag, `*`, `.class`, `#id`, `[attr]`/`[attr=v]`, compounds, descendant/`>`, `:root`. Other pseudos are ignored; `:not/:has/:is/:where`, `+`/`~` and nesting are not mapped. Classes that only JS adds (`.done`, `.open`) are ignored when matching. Elements created with `createElement` + `className` can't be mapped.
 
@@ -101,7 +101,8 @@ Contributors use [uv](https://docs.astral.sh/uv/). Users install with the comman
 
 ```sh
 uv sync                                                  # create .venv from pyproject.toml
-uv run python -m unittest discover -s tests -t .         # drag/push rules (needs Chrome)
+uv run playwright install chromium                       # once: the browser for screenshots and tests
+uv run python -m unittest discover -s tests -t .         # drag/push rules
 uv run --project <repo> drift serve                      # dev server, run from a scratch project dir
 ```
 

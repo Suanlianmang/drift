@@ -4,7 +4,6 @@ add-variant, screenshot, update.
 """
 
 import argparse
-import json
 import os
 import shutil as _shutil
 import signal
@@ -18,7 +17,7 @@ import difflib
 
 from drift import clock, ids, paths
 from drift.cli.cmd_entities import variant_id_arg
-from drift.capture.chrome import find_chrome, run_chrome
+from drift.capture.browser import screenshot as browser_screenshot
 from drift.db import init_db
 from drift.db import deltas as deltas_db
 from drift.db import elements as elements_db
@@ -70,12 +69,12 @@ def build_top_parsers(sub) -> None:
     p_sc.add_argument("--width", type=int, default=None,
                       help="Default: the screen variant's screen type width, else 1280")
     p_sc.add_argument("--height", type=int, default=None,
-                      help="Default: the screen type height, else 800. Ignored when --element is set "
-                           "(crop height is measured, not chosen)")
-    p_sc.add_argument("--js", default=None)
-    p_sc.add_argument("--class", dest="classes", action="append", default=[], metavar="SELECTOR:CLASS")
+                      help="Default: the screen type height, else 800. With --element: the viewport height only")
+    p_sc.add_argument("--js", default=None, help="Run this JS in the page before capture")
+    p_sc.add_argument("--class", dest="classes", action="append", default=[], metavar="SELECTOR:CLASS",
+                      help="Add CLASS to the first SELECTOR match before capture (repeatable)")
     p_sc.add_argument("--element", default=None, metavar="SELECTOR",
-                       help="Capture just this element's bounding box (two-pass: measure, then crop). Requires the server running.")
+                       help="Capture just this element's box")
     p_sc.add_argument("--route", default=None, metavar="ROUTE",
                        help='Capture a dashboard route instead of a design file, e.g. "elements", '
                             '"#/element?key=button/primary". Server must be running.')
@@ -466,25 +465,15 @@ def _cmd_add_variant(args: argparse.Namespace) -> dict:
 
 
 def _running_server_info() -> dict | None:
-    """Return {"port", "js_nonce", ...} for this project's live drift server, else None.
+    """Return {"port", "pid"} for this project's live drift server, else None.
 
-    Liveness is the flock on .drift/server.pid (liveness.live_server()); the
-    port comes from it and the js_nonce from .drift/server.json, written by
-    server/app.py's serve() — the only source of truth for what a
-    separately-started server actually bound (the CLI's own DRIFT_PORT env
-    var is unrelated to that).
+    Liveness and the bound port come from the flock on .drift/server.pid
+    (liveness.live_server()).
     """
     live = liveness.live_server()
     if live is None or live.pid is None or live.port is None:
         return None
-    try:
-        info = json.loads(paths.SERVER_INFO_FILE.read_text())
-    except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
-        return None
-    if not isinstance(info, dict) or not isinstance(info.get("js_nonce"), str):
-        return None
-    info["port"] = live.port
-    return info
+    return {"port": live.port, "pid": live.pid}
 
 
 def _server_required_error(action_label: str) -> dict:
@@ -543,72 +532,11 @@ def _route_url(port: int, route: str) -> str:
     return f"http://localhost:{port}/?capture=1{_normalize_route(route)}"
 
 
-def _build_capture_url(selected_file: str, port: int | None, js: str | None, classes: list[str],
-                        js_nonce: str | None = None, extra_query: list[tuple[str, str]] | None = None) -> tuple[str, list[str]]:
-    """Build the URL + extra Chrome args for one capture pass.
-
-    js_nonce must match the running server's per-process nonce (from
-    _running_server_info) or the server drops ?js= silently — see
-    server/static.py's _build_injection_script.
-    """
-    from urllib.parse import urlencode
-
+def _design_url(selected_file: str, port: int | None) -> str:
+    """The served design file when the server runs (elements.css injected), else file://."""
     if port is None:
-        return (paths.DESIGN_DIR / selected_file).as_uri(), []
-
-    params = [("class", c) for c in classes] + list(extra_query or [])
-    if js:
-        params.append(("js", js))
-        if js_nonce:
-            params.append(("token", js_nonce))
-    url = f"http://localhost:{port}/design/{selected_file}" + ("?" + urlencode(params) if params else "")
-    return url, ["--virtual-time-budget=5000"]
-
-
-def _capture_element(selected_file: str, selector: str, viewport_width: int, port: int, js_nonce: str | None, out) -> str | None:
-    """Two-pass element capture (P4/D5): measure the bbox, then crop to it.
-
-    Returns an error message string, or None on success (out is written).
-    """
-    import json
-    import time
-    import urllib.request
-
-    from drift.capture.bbox import BBox, crop_window_size, layout_pin_script, measure_script, translate_script
-
-    token = ids.token()
-    measure_js = layout_pin_script(viewport_width) + measure_script(selector, token, port)
-    measure_url, measure_extra = _build_capture_url(selected_file, port, measure_js, [], js_nonce)
-
-    throwaway = paths.SCREENSHOTS_DIR / f"_measure-{token}.png"
-    result = run_chrome(measure_url, throwaway, viewport_width, 600, measure_extra)
-    throwaway.unlink(missing_ok=True)
-    if result.returncode != 0:
-        return f"Error: Chrome exited {result.returncode} during measure pass."
-
-    # Give the fetch() in measure_script a moment to land before polling.
-    bbox_data = None
-    max_poll_attempts = 20
-    for _ in range(max_poll_attempts):
-        try:
-            with urllib.request.urlopen(f"http://localhost:{port}/api/measure/{token}", timeout=1) as resp:
-                bbox_data = json.loads(resp.read())
-                break
-        except Exception:
-            time.sleep(0.1)
-
-    if bbox_data is None:
-        return f"Error: no bbox measured for selector {selector!r} — element not found?"
-
-    bbox = BBox(bbox_data["x"], bbox_data["y"], bbox_data["width"], bbox_data["height"])
-    crop_width, crop_height = crop_window_size(bbox)
-    capture_js = layout_pin_script(viewport_width) + translate_script(bbox)
-    capture_url, capture_extra = _build_capture_url(selected_file, port, capture_js, [], js_nonce)
-
-    result = run_chrome(capture_url, out, crop_width, crop_height, capture_extra)
-    if result.returncode != 0:
-        return f"Error: Chrome exited {result.returncode} during capture pass."
-    return None
+        return (paths.DESIGN_DIR / selected_file).as_uri()
+    return f"http://localhost:{port}/design/{selected_file}"
 
 
 def _cmd_screenshot_route(args: argparse.Namespace, route: str) -> dict:
@@ -644,24 +572,17 @@ def _cmd_screenshot_route(args: argparse.Namespace, route: str) -> dict:
         return _server_required_error("--route")
     port = int(server_info["port"])
 
-    if find_chrome() is None:
-        text = "Error: Chrome/Chromium not found. Install Google Chrome and retry."
-        return {"kind": "error", "text": text, "data": {"error": text}}
-
     url = _route_url(port, route)
     paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
     out = paths.SCREENSHOTS_DIR / f"route-{slug}.png"
     out.unlink(missing_ok=True)  # a stale file from a previous failed run can't fake success
 
-    result = run_chrome(url, out, args.width or _DEFAULT_WIDTH, args.height or _DEFAULT_HEIGHT,
-                        ["--virtual-time-budget=5000"])
-    if not out.exists() or result.returncode not in (0, 124):
-        text = f"Error: Chrome exited {result.returncode}. {result.stderr[:400] if result.stderr else ''}"
+    error = browser_screenshot(url, out, args.width or _DEFAULT_WIDTH, args.height or _DEFAULT_HEIGHT)
+    if error or not out.exists():
+        text = error or "Error: screenshot not created."
         return {"kind": "error", "text": text, "data": {"error": text}}
 
     lines = [f"Screenshot saved: {out}"]
-    if result.returncode == 124:
-        lines.append("warning: Chrome timed out after writing the PNG — a long-lived connection may still be open.")
     data = {"path": str(out), "route": _normalize_route(route), "url": url}
     return {"kind": "lines", "lines": lines, "data": data}
 
@@ -714,10 +635,6 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
 
     width, height = _capture_size(args, variant)
 
-    if find_chrome() is None:
-        text = "Error: Chrome/Chromium not found. Install Google Chrome and retry."
-        return {"kind": "error", "text": text, "data": {"error": text}}
-
     design_file = paths.DESIGN_DIR / selected_file
     if not design_file.exists():
         text = f"Error: Design file not found: {design_file}"
@@ -727,29 +644,15 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
     out = paths.SCREENSHOTS_DIR / (f"variant_{variant['id']}.png" if variant else f"{entity_type}-{entity_id}-x.png")
 
     server_info = _running_server_info()
-    element_selector = getattr(args, "element", None)
-    needs_server = bool(getattr(args, "js", None) or getattr(args, "classes", []) or element_selector)
-
-    if needs_server and server_info is None:
-        text = "Error: --js / --class / --element require the drift server to be running."
-        return {"kind": "error", "text": text, "data": {"error": text}}
-
     port = int(server_info["port"]) if server_info else None
-    js_nonce = server_info["js_nonce"] if server_info else None
-
-    if element_selector:
-        error = _capture_element(selected_file, element_selector, width, port, js_nonce, out)
-        if error:
-            return {"kind": "error", "text": error, "data": {"error": error}}
-    else:
-        url, extra_args = _build_capture_url(selected_file, port, getattr(args, "js", None), getattr(args, "classes", []), js_nonce)
-        result = run_chrome(url, out, width, height, extra_args)
-        if result.returncode != 0:
-            text = f"Error: Chrome exited {result.returncode}. {result.stderr[:400] if result.stderr else ''}"
-            return {"kind": "error", "text": text, "data": {"error": text}}
+    error = browser_screenshot(_design_url(selected_file, port), out, width, height,
+                               selector=getattr(args, "element", None), js=getattr(args, "js", None),
+                               classes=getattr(args, "classes", []))
+    if error:
+        return {"kind": "error", "text": error, "data": {"error": error}}
 
     if not out.exists():
-        text = "Error: Screenshot not created — Chrome may have failed silently."
+        text = "Error: screenshot not created."
         return {"kind": "error", "text": text, "data": {"error": text}}
 
     if variant:

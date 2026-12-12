@@ -1,1 +1,1 @@
-"""server/ — HTTP layer. api.py is pure (no socket dependency); app.py wires it to http.server."""
+"""server/ — Starlette app (app.py), JSON API routes (api.py), design serving, SSE live reload."""
