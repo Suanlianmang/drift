@@ -25,6 +25,19 @@ const ZOOM_CLEAR = 20;
 // The floating pill nav covers the top 68px. Fit adds 48px padding, so 60 puts
 // an item's top edge at 108px and its caption (about 30px above it) clear of the pill.
 const PILL_CLEAR = 60;
+// Phone layout (CSS @media, same query): the nav is a full-width bar, the inspector a bottom sheet,
+// the zoom pill only Fit / Done. Mock phone-board: fit pads 8px, 40px of caption room under the bar.
+const PHONE_QUERY = "(max-width: 600px)";
+const PHONE_PAD = 8;
+const PHONE_CAPTION = 40;
+const PHONE_DONE_CLEAR = 72;
+const SHEET_PEEK_PX = 132;
+const SHEET_HALF = 0.55;
+const SHEET_STATES = ["peek", "half", "full"];
+const SHEET_DRAG_PX = 20;
+const SHEET_TAP_PX = 8;
+const DOUBLE_TAP_MS = 350;
+const DOUBLE_TAP_PX = 24;
 
 export function createCanvas(container, {
   keymap, win = window, help = [], emptyNote = null, inspector = null, focusable = true, onPick = null,
@@ -47,18 +60,27 @@ export function createCanvas(container, {
   let fitted = false;
   let viewMoved = false; // the view changed or the board was touched after the first fit (pan, zoom, keys, focus, press)
   let overlayNodes = [];
+  const pointers = new Map(); // touch pointers on the board: id -> {x, y}, for pinch
+  let pinch = null; // {d, mx, my}: last distance and midpoint of the two touches
+  let tap = null; // last touch tap on an item: {id, t, x, y}, for double-tap focus
+  let sheet = "peek"; // phone inspector state: peek | half | full
+  let sheetDrag = null; // {y}: a grip/title press on the sheet
+  let gestureScale = 1;
   const items = new Map();
 
   const world = h("div", { class: "board-world" });
-  const inspectorEl = inspector ? h("aside", { class: "board-inspector" }) : null;
+  const inspectorEl = inspector ? h("aside", { class: "board-inspector", "data-st": "peek" }) : null;
+  const phone = () => win.matchMedia(PHONE_QUERY).matches;
   const pct = h("span", { class: "zoom-pct" }, "100%");
-  const zoomBtn = (label, title, fn) => h("button", { class: "zoom-btn", title, "aria-label": title, onclick: fn }, label);
+  const zoomBtn = (label, title, fn, extra = "") => h("button", { class: `zoom-btn ${extra}`.trim(), title, "aria-label": title, onclick: fn }, label);
+  const doneBtn = h("button", { class: "zoom-done", title: "Leave focus", "aria-label": "Leave focus", onclick: () => leaveFocus() }, "Done");
   const zoomPill = h("div", { class: "board-zoom" }, [
+    doneBtn,
     zoomBtn("−", "Zoom out", () => stepZoom(1 / ZOOM_STEP)),
     pct,
     zoomBtn("+", "Zoom in", () => stepZoom(ZOOM_STEP)),
     h("span", { class: "zoom-sep" }),
-    zoomBtn("Fit", "Fit all (F)", () => fit()),
+    zoomBtn("Fit", "Fit all (F)", () => fit(), "zoom-fit"),
     zoomBtn("100%", "Actual size (1)", () => actualSize()),
     ...(pillExtras.length ? [h("span", { class: "zoom-sep" }), ...pillExtras] : []),
   ]);
@@ -86,6 +108,7 @@ export function createCanvas(container, {
   // MIN_VIEWPORT, so a tiny or not-yet-laid-out window cannot make fitView throw.
   function viewport() {
     const rect = board.getBoundingClientRect();
+    if (phone()) return phoneViewport(rect);
     // Reserve the card only while it shows: its left edge, in board coordinates.
     const shown = inspectorEl && inspectorEl.childElementCount > 0;
     const reserved = shown ? rect.right - inspectorEl.getBoundingClientRect().left : 0;
@@ -99,10 +122,28 @@ export function createCanvas(container, {
     };
   }
 
+  // Phone: below the nav bar; above the Done chip while focused, above the bottom sheet while one
+  // is open, else above the zoom pill. Mock phone-board avail().
+  function phoneViewport(rect) {
+    const bar = doc.querySelector(".pill");
+    const top = (bar ? bar.getBoundingClientRect().bottom - rect.top : PILL_CLEAR) + PHONE_CAPTION;
+    const sheetOpen = inspectorEl && selId !== null && !focusId && sheet !== "full";
+    let bottom;
+    if (focusId) bottom = rect.height - PHONE_DONE_CLEAR;
+    else if (sheetOpen) bottom = rect.height - sheetHeight(rect) - 8;
+    else bottom = zoomPill.offsetHeight > 0 ? zoomPill.getBoundingClientRect().top - rect.top - 12 : rect.height - 12;
+    return { l: 8, t: top, r: Math.max(rect.width - 8, MIN_VIEWPORT), b: Math.max(bottom, top + MIN_VIEWPORT) };
+  }
+
+  function sheetHeight(rect) {
+    return sheet === "peek" ? SHEET_PEEK_PX : Math.round(rect.height * SHEET_HALF);
+  }
+
   // Fit leaves `fitInset` screen px free on the left for the lane labels that hang outside their
   // bands (mock B boxView pl).
   function fitViewport() {
     const vp = viewport();
+    if (phone()) return vp; // the lane labels hang off-screen on a phone, as in the mock
     return { ...vp, l: Math.min(vp.l + fitInset, vp.r - MIN_VIEWPORT) };
   }
 
@@ -164,11 +205,46 @@ export function createCanvas(container, {
 
   // ---- inspector, selection and focus ----------------------------------------
   function refreshInspector() {
-    if (inspectorEl) inspectorEl.replaceChildren(...inspector(selId));
+    if (!inspectorEl) return;
+    const grip = h("div", { class: "sheet-grip", "data-canvas-ignore": "" }, h("i"));
+    inspectorEl.replaceChildren(grip, ...inspector(selId));
+    inspectorEl.dataset.st = sheet;
+  }
+
+  // Phone sheet: set the state, then bring the selection into the space left above it.
+  function setSheet(state) {
+    sheet = state;
+    inspectorEl.dataset.st = state;
+    const it = items.get(selId);
+    if (it && state !== "full") animateTo(centreView(it.rect(), viewport(), view.s, view));
+  }
+
+  // fitView padding that suits the screen: 48 on desktop, 8 on a phone.
+  const fitPad = () => (phone() ? PHONE_PAD : 48);
+
+  function onSheetDown(e) {
+    if (!e.target.closest(".sheet-grip, .sh-ti, .inspector-title")) return;
+    sheetDrag = { y: e.clientY };
+    inspectorEl.setPointerCapture(e.pointerId);
+  }
+
+  function onSheetUp(e) {
+    if (!sheetDrag) return;
+    const dy = e.clientY - sheetDrag.y;
+    sheetDrag = null;
+    const at = SHEET_STATES.indexOf(sheet);
+    if (Math.abs(dy) < SHEET_TAP_PX) setSheet(SHEET_STATES[(at + 1) % SHEET_STATES.length]);
+    else if (dy < -SHEET_DRAG_PX) setSheet(SHEET_STATES[Math.min(2, at + 1)]);
+    else if (dy > SHEET_DRAG_PX) {
+      if (at === 0) select(null);
+      else setSheet(SHEET_STATES[at - 1]);
+    }
   }
 
   function select(id) {
+    if (id !== selId) sheet = "peek";
     selId = id;
+    board.classList.toggle("has-sel", id !== null);
     for (const it of items.values()) it.el.classList.toggle("selected", it.id === id);
     refreshInspector();
   }
@@ -180,6 +256,7 @@ export function createCanvas(container, {
   function leaveFocus() {
     const it = items.get(focusId);
     focusId = null;
+    board.classList.remove("is-focus");
     if (forwarded) forwarded.removeEventListener("keydown", forwardEscape);
     forwarded = null;
     if (!it) return;
@@ -206,7 +283,8 @@ export function createCanvas(container, {
     it.el.classList.add("focused");
     it.iframe.style.pointerEvents = "auto";
     attachForward(it);
-    animateTo(fitView(it.rect(), viewport()), () => {
+    board.classList.add("is-focus");
+    animateTo(fitView(it.rect(), viewport(), fitPad()), () => {
       if (focusId === id) it.iframe.contentWindow.focus();
     });
   }
@@ -222,7 +300,10 @@ export function createCanvas(container, {
   function drop(id) {
     const it = items.get(id);
     if (focusId === id) leaveFocus();
-    if (selId === id) selId = null;
+    if (selId === id) {
+      selId = null;
+      board.classList.remove("has-sel");
+    }
     it.el.remove();
     items.delete(id);
   }
@@ -251,7 +332,7 @@ export function createCanvas(container, {
     refreshInspector();
     if (!fitted && items.size) {
       fitted = true;
-      view = fitView(allRect(), fitViewport());
+      view = fitView(allRect(), fitViewport(), fitPad());
       paint();
     }
   }
@@ -296,6 +377,7 @@ export function createCanvas(container, {
   // they are selected and focused, and tiles (onPick) pan.
   function onPointerDown(e) {
     if (e.button !== 0 || onChrome(e.target)) return;
+    if (e.pointerType === "touch" && startPinch(e)) return;
     viewMoved = true; // the hand is on the board: a late refit must not move it under the pointer
     tween = null;
     swallowClick = false;
@@ -321,7 +403,39 @@ export function createCanvas(container, {
     dragItems.move(itemDrag.id, w.dx, w.dy);
   }
 
+  // Two fingers down: drop any one-finger drag (a moved frame is dropped where it is) and track a pinch.
+  function startPinch(e) {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size < 2) return false;
+    if (itemDrag) {
+      const { id, moved } = itemDrag;
+      itemDrag = null;
+      if (moved) dragItems.end(id);
+    }
+    drag = null;
+    tween = null;
+    const [a, b] = [...pointers.values()];
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+    return true;
+  }
+
+  function onPinchMove(e) {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    const mx = (a.x + b.x) / 2;
+    const my = (a.y + b.y) / 2;
+    const rect = board.getBoundingClientRect();
+    const panned = panBy(view, mx - pinch.mx, my - pinch.my);
+    jumpTo(pinch.d > 0 ? zoomAt(panned, mx - rect.left, my - rect.top, d / pinch.d) : panned);
+    pinch = { d, mx, my };
+  }
+
   function onPointerMove(e) {
+    if (pinch && pointers.has(e.pointerId)) {
+      onPinchMove(e);
+      return;
+    }
     if (itemDrag) {
       onItemMove(e);
       return;
@@ -338,7 +452,29 @@ export function createCanvas(container, {
     jumpTo(panBy(view, dx, dy));
   }
 
-  function onPointerUp() {
+  // Two touches in quick succession on one item focus it, like a double-click (mock phone-board).
+  function noteTap(e) {
+    const it = itemAt(e);
+    const now = e.timeStamp;
+    if (it && tap && tap.id === it.id && now - tap.t < DOUBLE_TAP_MS && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < DOUBLE_TAP_PX) {
+      tap = null;
+      if (it.id !== focusId) focusItem(it.id);
+    } else {
+      tap = it ? { id: it.id, t: now, x: e.clientX, y: e.clientY } : null;
+    }
+  }
+
+  function onPointerUp(e) {
+    if (e.pointerType === "touch") {
+      const wasPinch = pinch !== null;
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinch = null;
+      if (wasPinch) {
+        drag = null;
+        return;
+      }
+      if (!focusId && !onChrome(e.target) && !(itemDrag?.moved) && !(drag?.moved)) noteTap(e);
+    }
     if (itemDrag) {
       const { id, moved } = itemDrag;
       itemDrag = null;
@@ -378,17 +514,29 @@ export function createCanvas(container, {
   board.addEventListener("pointercancel", onPointerUp);
   board.addEventListener("click", onClick);
   board.addEventListener("dblclick", onDblClick);
+  // Safari reports a pinch as gesture events instead of two pointers.
+  board.addEventListener("gesturestart", (e) => { e.preventDefault(); tween = null; gestureScale = view.s; });
+  board.addEventListener("gesturechange", (e) => {
+    e.preventDefault();
+    const [px, py] = localPoint(e);
+    jumpTo(zoomAt(view, px, py, (gestureScale * e.scale) / view.s));
+  });
+  board.addEventListener("gestureend", (e) => e.preventDefault());
+  if (inspectorEl) {
+    inspectorEl.addEventListener("pointerdown", onSheetDown);
+    inspectorEl.addEventListener("pointerup", onSheetUp);
+  }
 
   function fit() {
     const all = allRect();
-    if (!focusId && all) animateTo(fitView(all, fitViewport()));
+    if (!focusId && all) animateTo(fitView(all, fitViewport(), fitPad()));
   }
 
   // The first fit ran before the frames knew their heights. The owner calls this
   // once when they all have; it fits again unless the view was moved since (d-080).
   function refit() {
     if (viewMoved || !items.size) return;
-    view = fitView(allRect(), fitViewport());
+    view = fitView(allRect(), fitViewport(), fitPad());
     paint();
   }
 
