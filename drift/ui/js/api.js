@@ -34,6 +34,13 @@ export const api = {
   updateEntity: (type, id, fields) => request("PUT", `/api/${type}s/${id}`, fields),
   deleteEntity: (type, id) => request("DELETE", `/api/${type}s/${id}`),
   setScreenParent: (id, parentId) => request("PUT", `/api/screens/${id}/parent`, { parent_id: parentId }),
+  // Flow graph writes; each returns the flow as getEntity does (wiring checked).
+  addFlowStep: (id, body) => request("POST", `/api/flows/${id}/steps`, body),
+  moveFlowStep: (id, stepId, position) => request("PUT", `/api/flows/${id}/steps/${stepId}`, { position }),
+  removeFlowStep: (id, stepId) => request("DELETE", `/api/flows/${id}/steps/${stepId}`),
+  addFlowEdge: (id, body) => request("POST", `/api/flows/${id}/edges`, body),
+  setFlowEdgeLabel: (id, edgeId, label) => request("PUT", `/api/flows/${id}/edges/${edgeId}`, { label }),
+  removeFlowEdge: (id, edgeId) => request("DELETE", `/api/flows/${id}/edges/${edgeId}`),
   linkScreen: (type, id, screenId) => request("POST", `/api/${type}s/${id}/link-screen`, { screen_id: screenId }),
   unlinkScreen: (type, id, screenId) => request("DELETE", `/api/${type}s/${id}/link-screen`, { screen_id: screenId }),
   selectVariant: (variantId) => request("PUT", `/api/variants/${variantId}/select`),

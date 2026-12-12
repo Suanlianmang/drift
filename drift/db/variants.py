@@ -1,20 +1,22 @@
 """
 db/variants.py — CRUD for the variants table.
 
-One table holds the variants of screens, components and flows; each row has
-exactly one parent column set. After create, a variant is addressed by its
+One table holds the variants of screens and components; each row has
+exactly one parent column set. Flows have no variants. After create, a variant is addressed by its
 plain id alone.
 """
 
 from drift.db import get_db, screen_types
-from drift.db.entities import ENTITY_TYPES, FK_COLUMN, TABLE, get_entity, variant_dict
+from drift.db.entities import FK_COLUMN, TABLE, VARIANT_TYPES, get_entity, variant_dict
 
 _VALID_FIELDS = {"label", "ui_description", "notes", "rationale", "flag", "flag_reason"}
 _VALID_FLAGS = {None, "needs-revision"}
 
 
 def _assert_entity_type(entity_type: str) -> None:
-    assert entity_type in ENTITY_TYPES, f"Invalid entity_type: {entity_type!r}"
+    if entity_type == "flow":
+        raise ValueError("flows have no variants: a flow is steps (screens) joined by arrows.")
+    assert entity_type in VARIANT_TYPES, f"Invalid entity_type: {entity_type!r}"
 
 
 def _assert_positive_id(value: int, label: str) -> None:

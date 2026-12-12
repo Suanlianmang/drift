@@ -3,7 +3,8 @@ cli/cmd_entities.py — screens / components / flows subcommands.
 
 entity_app() builds the same command surface for each entity type
 (list/add/show/set-status/...), plus a couple of type-specific commands
-(set-parent and set-variant-type on screens; link/unlink on components and flows).
+(set-parent and set-variant-type on screens; link/unlink on components; steps and
+arrows on flows, which have no variants).
 """
 
 import inspect
@@ -13,7 +14,9 @@ import typer
 
 from drift.cli.common import command, error, group, lines, message, place_design_file, variant_id_option
 from drift.db import deltas as deltas_db
+from drift import flows as flow_view
 from drift.db import entities as entities_db
+from drift.db import flows as flows_db
 from drift.db import screen_types as screen_types_db
 from drift.db import variants as variants_db
 from drift.db.deltas import VALID_OUTCOME_TYPES
@@ -75,7 +78,7 @@ def entity_app(entity_type: str) -> typer.Typer:
         name: str = typer.Option(..., "--name"),
         description: str | None = typer.Option(None, "--description"),
         usage: str | None = typer.Option(None, "--usage"),
-        file: str | None = typer.Option(None, "--file", help="First variant file (optional)"),
+        file: str | None = typer.Option(None, "--file", hidden=entity_type == "flow", help="First variant file (optional)"),
         screen_type: str | None = typer.Option(
             None, "--screen-type", hidden=entity_type != "screen",
             help="Screen type name of the first variant (needed when the project has more than one)"),
@@ -84,6 +87,8 @@ def entity_app(entity_type: str) -> typer.Typer:
     ) -> dict:
         if screen_type is not None and entity_type != "screen":
             return error("--screen-type is for screens only.")
+        if file and entity_type == "flow":
+            return error("Flows have no files: add screens as steps with `drift flows add-step`.")
         if entity_type == "component" and not force:
             finalized = [s for s in entities_db.list_entities("screen") if s["status"] in ("approved", "finalised")]
             if len(finalized) < 2:
@@ -112,6 +117,8 @@ def entity_app(entity_type: str) -> typer.Typer:
         item = entities_db.get_entity(entity_type, id)
         if item is None:
             return _not_found(entity_type, id)
+        if entity_type == "flow":
+            item = flow_view.checked(item)
         return {"kind": "entity_detail", "entity_type": entity_type, "item": item, "data": item}
 
     @command(app, "set-status", help="Update status")
@@ -160,76 +167,77 @@ def entity_app(entity_type: str) -> typer.Typer:
             return error(f"Delta {delta_id} not found.")
         return message(f"Delta #{delta_id} outcome recorded.", delta)
 
-    @command(app, "select-variant", help="Set variant as selected")
-    def select_variant(
-        variant_id: int | None = variant_id_option(),
-        id: int | None = typer.Option(None, "--id"),
-        file: str | None = typer.Option(None, "--file"),
-        rationale: str | None = typer.Option(None, "--rationale", help="Override the rationale carried onto the parent"),
-    ) -> dict:
-        if variant_id is None:
-            if id is None or file is None:
-                return error("Provide --variant-id or both --id and --file.")
-            entity = entities_db.get_entity(entity_type, id)
-            if entity is None:
-                return _not_found(entity_type, id)
-            match = next((v for v in entity["variants"] if v["file"] == file), None)
-            if match is None:
-                return error(f"No variant with file '{file}' on {entity_type} #{id}.")
-            variant_id = match["id"]
-        else:
-            own = _own_variant(entity_type, variant_id)
-            if "variant" not in own:
-                return own
-        item = variants_db.select_variant(variant_id)
-
-        # Carry the variant's rationale onto the parent when the parent has
-        # none yet; --rationale always overrides; never clobber a non-empty
-        # parent rationale silently.
-        selected = next((v for v in item["variants"] if v["id"] == variant_id), None)
-        if rationale:
-            item = entities_db.update_entity(entity_type, item["id"], rationale=rationale)
-        elif not item.get("rationale") and selected and selected.get("rationale"):
-            item = entities_db.update_entity(entity_type, item["id"], rationale=selected["rationale"])
-        return message(f"Selected variant {variant_id} on {entity_type} #{item['id']}: {item['selected_file']}", item)
-
-    def variant_command(name: str, help: str):
-        """A command on one of this type's own variants: refuses another type's variant id."""
-        def decorate(fn):
-            def wrapped(variant_id: int, **kw) -> dict:
+    if entity_type != "flow":
+        @command(app, "select-variant", help="Set variant as selected")
+        def select_variant(
+            variant_id: int | None = variant_id_option(),
+            id: int | None = typer.Option(None, "--id"),
+            file: str | None = typer.Option(None, "--file"),
+            rationale: str | None = typer.Option(None, "--rationale", help="Override the rationale carried onto the parent"),
+        ) -> dict:
+            if variant_id is None:
+                if id is None or file is None:
+                    return error("Provide --variant-id or both --id and --file.")
+                entity = entities_db.get_entity(entity_type, id)
+                if entity is None:
+                    return _not_found(entity_type, id)
+                match = next((v for v in entity["variants"] if v["file"] == file), None)
+                if match is None:
+                    return error(f"No variant with file '{file}' on {entity_type} #{id}.")
+                variant_id = match["id"]
+            else:
                 own = _own_variant(entity_type, variant_id)
-                return own if "variant" not in own else fn(variant_id, **kw)
-            wrapped.__signature__ = inspect.signature(fn)
-            wrapped.__name__ = fn.__name__
-            return command(app, name, help=help)(wrapped)
-        return decorate
+                if "variant" not in own:
+                    return own
+            item = variants_db.select_variant(variant_id)
 
-    @variant_command("set-variant-rationale", "Set rationale on a variant")
-    def set_variant_rationale(variant_id: int = variant_id_option(required=True),
-                              rationale: str = typer.Option(..., "--rationale")) -> dict:
-        v = variants_db.update_variant(variant_id, rationale=rationale)
-        return message(f"{title} variant #{v['id']} rationale updated.", v)
+            # Carry the variant's rationale onto the parent when the parent has
+            # none yet; --rationale always overrides; never clobber a non-empty
+            # parent rationale silently.
+            selected = next((v for v in item["variants"] if v["id"] == variant_id), None)
+            if rationale:
+                item = entities_db.update_entity(entity_type, item["id"], rationale=rationale)
+            elif not item.get("rationale") and selected and selected.get("rationale"):
+                item = entities_db.update_entity(entity_type, item["id"], rationale=selected["rationale"])
+            return message(f"Selected variant {variant_id} on {entity_type} #{item['id']}: {item['selected_file']}", item)
 
-    @variant_command("flag-variant", "Flag a variant as needs-revision")
-    def flag_variant(variant_id: int = variant_id_option(required=True),
-                     reason: str | None = typer.Option(None, "--reason")) -> dict:
-        v = variants_db.update_variant(variant_id, flag="needs-revision", flag_reason=reason)
-        return message(f"{title} variant #{v['id']} flagged: needs-revision", v)
+        def variant_command(name: str, help: str):
+            """A command on one of this type's own variants: refuses another type's variant id."""
+            def decorate(fn):
+                def wrapped(variant_id: int, **kw) -> dict:
+                    own = _own_variant(entity_type, variant_id)
+                    return own if "variant" not in own else fn(variant_id, **kw)
+                wrapped.__signature__ = inspect.signature(fn)
+                wrapped.__name__ = fn.__name__
+                return command(app, name, help=help)(wrapped)
+            return decorate
 
-    @variant_command("unflag-variant", "Clear flag on a variant")
-    def unflag_variant(variant_id: int = variant_id_option(required=True)) -> dict:
-        v = variants_db.update_variant(variant_id, flag=None, flag_reason=None)
-        return message(f"{title} variant #{v['id']} unflagged.", v)
+        @variant_command("set-variant-rationale", "Set rationale on a variant")
+        def set_variant_rationale(variant_id: int = variant_id_option(required=True),
+                                  rationale: str = typer.Option(..., "--rationale")) -> dict:
+            v = variants_db.update_variant(variant_id, rationale=rationale)
+            return message(f"{title} variant #{v['id']} rationale updated.", v)
 
-    @variant_command("remove-variant", "Delete a variant")
-    def remove_variant(variant_id: int = variant_id_option(required=True)) -> dict:
-        variants_db.delete_variant(variant_id)
-        return message(f"{title} variant #{variant_id} removed.", {"deleted": True})
+        @variant_command("flag-variant", "Flag a variant as needs-revision")
+        def flag_variant(variant_id: int = variant_id_option(required=True),
+                         reason: str | None = typer.Option(None, "--reason")) -> dict:
+            v = variants_db.update_variant(variant_id, flag="needs-revision", flag_reason=reason)
+            return message(f"{title} variant #{v['id']} flagged: needs-revision", v)
 
-    @variant_command("move-variant", "Move a variant to a different parent")
-    def move_variant(variant_id: int = variant_id_option(required=True), to_id: int = typer.Option(..., "--to")) -> dict:
-        v = variants_db.move_variant(variant_id, to_id)
-        return message(f"{title} variant #{v['id']} moved to #{to_id}.", v)
+        @variant_command("unflag-variant", "Clear flag on a variant")
+        def unflag_variant(variant_id: int = variant_id_option(required=True)) -> dict:
+            v = variants_db.update_variant(variant_id, flag=None, flag_reason=None)
+            return message(f"{title} variant #{v['id']} unflagged.", v)
+
+        @variant_command("remove-variant", "Delete a variant")
+        def remove_variant(variant_id: int = variant_id_option(required=True)) -> dict:
+            variants_db.delete_variant(variant_id)
+            return message(f"{title} variant #{variant_id} removed.", {"deleted": True})
+
+        @variant_command("move-variant", "Move a variant to a different parent")
+        def move_variant(variant_id: int = variant_id_option(required=True), to_id: int = typer.Option(..., "--to")) -> dict:
+            v = variants_db.move_variant(variant_id, to_id)
+            return message(f"{title} variant #{v['id']} moved to #{to_id}.", v)
 
     @command(app, "change", help="Record a design change delta")
     def change(
@@ -276,19 +284,78 @@ def entity_app(entity_type: str) -> typer.Typer:
             text = f"Screen #{item['id']} parent cleared." if parent is None else f"Screen #{item['id']} parent → #{parent}"
             return message(text, item)
 
-    else:
-        @command(app, "link", help=f"Link {entity_type} to a screen")
+    elif entity_type == "component":
+        @command(app, "link", help="Link component to a screen")
         def link(id: str = typer.Option(..., "--id"), screen: str = typer.Option(..., "--screen")) -> dict:
             entity_id, screen_id = _resolve_id_or_name(entity_type, id), _resolve_id_or_name("screen", screen)
-            (entities_db.link_component_screen if entity_type == "component" else entities_db.link_flow_screen)(entity_id, screen_id)
-            return message(f"Linked {entity_type} #{entity_id} to screen #{screen_id}.", {"linked": True})
+            entities_db.link_component_screen(entity_id, screen_id)
+            return message(f"Linked component #{entity_id} to screen #{screen_id}.", {"linked": True})
 
-        @command(app, "unlink", help=f"Unlink {entity_type} from a screen")
+        @command(app, "unlink", help="Unlink component from a screen")
         def unlink(id: str = typer.Option(..., "--id"), screen: str = typer.Option(..., "--screen")) -> dict:
             entity_id, screen_id = _resolve_id_or_name(entity_type, id), _resolve_id_or_name("screen", screen)
-            unlink_fn = entities_db.unlink_component_screen if entity_type == "component" else entities_db.unlink_flow_screen
-            if not unlink_fn(entity_id, screen_id):
-                return error(f"Link between {entity_type} #{entity_id} and screen #{screen_id} not found.")
-            return message(f"Unlinked {entity_type} #{entity_id} from screen #{screen_id}.", {"deleted": True})
+            if not entities_db.unlink_component_screen(entity_id, screen_id):
+                return error(f"Link between component #{entity_id} and screen #{screen_id} not found.")
+            return message(f"Unlinked component #{entity_id} from screen #{screen_id}.", {"deleted": True})
+
+    else:
+        def graph_result(text: str, flow_id: int) -> dict:
+            item = flow_view.checked(entities_db.get_entity("flow", flow_id))
+            return {"kind": "flow_graph", "text": text, "item": item, "data": item}
+
+        def step_flow(step_id: int) -> int | None:
+            for f in entities_db.list_entities("flow"):
+                if any(s["id"] == step_id for s in f["steps"]):
+                    return f["id"]
+            return None
+
+        @command(app, "add-step", help="Put a screen in the flow as a new step (a screen may be in it more than once)")
+        def add_step(
+            id: str = typer.Option(..., "--id"),
+            screen: str = typer.Option(..., "--screen"),
+            after: int | None = typer.Option(None, "--after", help="Step id: the new step comes right after it, with an arrow from it"),
+            label: str | None = typer.Option(None, "--label", help="Label for the arrow into the new step"),
+            no_arrow: bool = typer.Option(False, "--no-arrow", help="Without --after: add no arrow from the last step"),
+        ) -> dict:
+            flow_id, screen_id = _resolve_id_or_name("flow", id), _resolve_id_or_name("screen", screen)
+            made = flows_db.add_step(flow_id, screen_id, after=after, label=label, link=not no_arrow)
+            return graph_result(f"Added step #{made['step_id']} (screen #{screen_id}) to flow #{flow_id}.", flow_id)
+
+        @command(app, "rm-step", help="Take a step out of its flow (its arrows go too)")
+        def rm_step(step: int = typer.Option(..., "--step")) -> dict:
+            flow_id = step_flow(step)
+            if flow_id is None:
+                return error(f"Step {step} not found.")
+            flows_db.remove_step(step)
+            return graph_result(f"Removed step #{step} from flow #{flow_id}.", flow_id)
+
+        @command(app, "move-step", help="Move a step to a place in the flow's order (1 = first)")
+        def move_step(step: int = typer.Option(..., "--step"), to: int = typer.Option(..., "--to", min=1)) -> dict:
+            flow_id = step_flow(step)
+            if flow_id is None:
+                return error(f"Step {step} not found.")
+            flows_db.move_step(step, to - 1)
+            return graph_result(f"Moved step #{step} to place {to}.", flow_id)
+
+        @command(app, "arrow", help="Draw an arrow between two steps (re-running it changes the label)")
+        def arrow(
+            from_step: int = typer.Option(..., "--from", help="Step id"),
+            to_step: int = typer.Option(..., "--to", help="Step id"),
+            label: str | None = typer.Option(None, "--label"),
+        ) -> dict:
+            flow_id = step_flow(from_step)
+            if flow_id is None:
+                return error(f"Step {from_step} not found.")
+            flows_db.add_edge(from_step, to_step, label)
+            return graph_result(f"Arrow #{from_step} → #{to_step} drawn.", flow_id)
+
+        @command(app, "rm-arrow", help="Remove the arrow between two steps")
+        def rm_arrow(from_step: int = typer.Option(..., "--from"), to_step: int = typer.Option(..., "--to")) -> dict:
+            edge = flows_db.find_edge(from_step, to_step)
+            if edge is None:
+                return error(f"No arrow #{from_step} → #{to_step}.")
+            flow_id = step_flow(from_step)
+            flows_db.remove_edge(edge)
+            return graph_result(f"Arrow #{from_step} → #{to_step} removed.", flow_id)
 
     return app

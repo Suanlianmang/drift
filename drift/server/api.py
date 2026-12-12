@@ -11,9 +11,11 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from drift import flows as flow_view
 from drift import paths
 from drift.db import elements as elements_db
 from drift.db import entities as entities_db
+from drift.db import flows as flows_db
 from drift.db import variants as variants_db
 from drift.db import deltas as deltas_db
 from drift.db import prefs as prefs_db
@@ -130,6 +132,8 @@ async def create_entity(request: Request) -> JSONResponse:
 async def get_entity(request: Request) -> JSONResponse:
     entity_type, entity_id = _kind(request), request.path_params["id"]
     entity = entities_db.get_entity(entity_type, entity_id, None)
+    if entity and entity_type == "flow":
+        entity = flow_view.checked(entity)
     return _json_response(entity) if entity else _error(f"{entity_type} {entity_id} not found", 404)
 
 
@@ -147,7 +151,8 @@ async def set_screen_parent(request: Request) -> JSONResponse:
 
 
 async def create_variant(request: Request) -> JSONResponse:
-    return _create_variant(_kind(request), request.path_params["id"], await _body(request), None)
+    kind = _kind(request, ("screens", "components"))
+    return _create_variant(kind, request.path_params["id"], await _body(request), None)
 
 
 async def select_variant(request: Request) -> JSONResponse:
@@ -165,8 +170,72 @@ async def delete_variant(request: Request) -> JSONResponse:
 
 
 async def link_screen(request: Request) -> JSONResponse:
-    kind = _kind(request, ("components", "flows"))
-    return _link_unlink(request.method, kind, request.path_params["id"], await _body(request), None)
+    _kind(request, ("components",))
+    return _link_unlink(request.method, request.path_params["id"], await _body(request), None)
+
+
+def _flow_result(flow_id: int, extra: dict | None = None) -> JSONResponse:
+    """The flow as GET /api/flows/{id} returns it, after a graph write."""
+    entity = entities_db.get_entity("flow", flow_id, None)
+    if entity is None:
+        return _error("not found", 404)
+    return _json_response({**flow_view.checked(entity), **(extra or {})})
+
+
+def _int_field(data: dict, key: str, required: bool = True) -> int | None:
+    value = data.get(key)
+    if value is None and not required:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        raise ValueError(f"{key} must be a positive integer")
+    return value
+
+
+async def add_flow_step(request: Request) -> JSONResponse:
+    flow_id, data = request.path_params["id"], await _body(request)
+    try:
+        made = flows_db.add_step(flow_id, _int_field(data, "screen_id"), after=_int_field(data, "after", False),
+                                 label=data.get("label"), link=data.get("link", True) is not False)
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    return _flow_result(flow_id, {"step_id": made["step_id"]})
+
+
+async def edit_flow_step(request: Request) -> JSONResponse:
+    flow_id, step_id = request.path_params["id"], request.path_params["step"]
+    try:
+        if request.method == "DELETE":
+            flows_db.remove_step(step_id)
+        else:
+            data = await _body(request)
+            position = data.get("position")
+            if not isinstance(position, int) or isinstance(position, bool):
+                raise ValueError("position must be an integer")
+            flows_db.move_step(step_id, position)
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    return _flow_result(flow_id)
+
+
+async def add_flow_edge(request: Request) -> JSONResponse:
+    flow_id, data = request.path_params["id"], await _body(request)
+    try:
+        flows_db.add_edge(_int_field(data, "from_step"), _int_field(data, "to_step"), data.get("label"))
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    return _flow_result(flow_id)
+
+
+async def edit_flow_edge(request: Request) -> JSONResponse:
+    flow_id, edge_id = request.path_params["id"], request.path_params["edge"]
+    try:
+        if request.method == "DELETE":
+            flows_db.remove_edge(edge_id)
+        else:
+            flows_db.set_edge_label(edge_id, (await _body(request)).get("label"))
+    except (ValueError, AssertionError) as exc:
+        return _error(str(exc))
+    return _flow_result(flow_id)
 
 
 async def save_positions(request: Request) -> JSONResponse:
@@ -277,6 +346,10 @@ ROUTES = [
     Route("/api/variants/{id:int}", update_variant, methods=["PATCH"]),
     Route("/api/variants/{id:int}", delete_variant, methods=["DELETE"]),
     Route("/api/screens/{id:int}/parent", set_screen_parent, methods=["PUT"]),
+    Route("/api/flows/{id:int}/steps", add_flow_step, methods=["POST"]),
+    Route("/api/flows/{id:int}/steps/{step:int}", edit_flow_step, methods=["PUT", "DELETE"]),
+    Route("/api/flows/{id:int}/edges", add_flow_edge, methods=["POST"]),
+    Route("/api/flows/{id:int}/edges/{edge:int}", edit_flow_edge, methods=["PUT", "DELETE"]),
     Route("/api/{kind}/order", set_list_order, methods=["PUT"]),
     Route("/api/{kind}", list_entities, methods=["GET"]),
     Route("/api/{kind}", create_entity, methods=["POST"]),
@@ -311,6 +384,8 @@ def _body_screen_type(entity_type: str, data: dict, db_path) -> int | None:
 def _create_entity(entity_type: str, data: dict, db_path) -> JSONResponse:
     name = data.get("name", "")
     first_file = data.get("file")
+    if first_file and entity_type == "flow":
+        return _error("flows have no files: add steps instead")
     screen_type_id = None
     if first_file:
         try:
@@ -419,18 +494,16 @@ def _update_variant(variant_id: int, data: dict, db_path) -> JSONResponse:
     return _json_response(result) if result else _error("not found", 404)
 
 
-def _link_unlink(method: str, kind: str, entity_id: int, data: dict, db_path) -> JSONResponse:
+def _link_unlink(method: str, entity_id: int, data: dict, db_path) -> JSONResponse:
     screen_id = data.get("screen_id")
     if not isinstance(screen_id, int) or screen_id <= 0:
         return _error("screen_id must be a positive integer")
-    link_fn = entities_db.link_component_screen if kind == "component" else entities_db.link_flow_screen
-    unlink_fn = entities_db.unlink_component_screen if kind == "component" else entities_db.unlink_flow_screen
     try:
         if method == "POST":
-            link_fn(entity_id, screen_id, db_path)
+            entities_db.link_component_screen(entity_id, screen_id, db_path)
             return _json_response({"linked": True})
         if method == "DELETE":
-            removed = unlink_fn(entity_id, screen_id, db_path)
+            removed = entities_db.unlink_component_screen(entity_id, screen_id, db_path)
             return _json_response({"deleted": removed})
     except (ValueError, AssertionError) as exc:
         return _error(str(exc))

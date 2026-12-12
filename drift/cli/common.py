@@ -21,6 +21,8 @@ from drift.db import migrate
 
 EntityType = Literal["screen", "component", "flow"]
 ENTITY_TYPES = get_args(EntityType)
+# Types with variants (design files); a flow is a graph of screens and has none.
+VariantType = Literal["screen", "component"]
 
 _state = {"json": False}
 

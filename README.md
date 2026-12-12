@@ -1,6 +1,6 @@
 # drift
 
-A terminal tool for tracking design exploration alongside AI coding sessions. Keeps screens, components, and flows — each with multiple variants — moving through an explicit lifecycle: **exploring → approved → finalised**. Produces a `system.md` that gives Claude a ground-truth record of what was decided and why.
+A terminal tool for tracking design exploration alongside AI coding sessions. Keeps screens and components (each with multiple variants) and the flows between screens moving through an explicit lifecycle: **exploring → approved → finalised**. Produces a `system.md` that gives Claude a ground-truth record of what was decided and why.
 
 drift also tracks **element identities** — shared visual properties (`data-drift="role/variant"`) that live once and ripple to every screen that uses them, instead of being copy-pasted into N files.
 
@@ -30,7 +30,7 @@ Add `.drift/` to your `.gitignore` — it contains local state, not source.
 
 ## Concepts
 
-**Screens, components, and flows** are the three tracked entity types. Each holds multiple **variants** — HTML files representing different design attempts. One variant can be marked as selected (the current working version).
+**Screens, components, and flows** are the three tracked entity types. Screens and components hold multiple **variants** — HTML files representing different design attempts. One variant can be marked as selected (the current working version). A **flow** is screens placed as steps and joined by arrows; drift checks each arrow against the `/screen/<id>` links in the files, and the dashboard can play a flow through the real pages.
 
 **Status** moves in one direction: `exploring` → `approved` → `finalised`.
 

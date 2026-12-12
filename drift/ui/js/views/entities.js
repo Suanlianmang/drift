@@ -32,7 +32,10 @@ const EXAMPLE = {
   flow: 'drift flows add --name "Sign up"',
 };
 
-const metaOf = (e) => `${e.variants.length} variant${e.variants.length === 1 ? "" : "s"}`;
+const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const metaOf = (e) => (e.steps ? count(e.steps.length, "step") : count(e.variants.length, "variant"));
+// A flow has no file of its own: its tile shows its first step's screen.
+const fileOf = (e) => (e.steps ? (e.steps[0]?.selected_file ?? null) : e.selected_file);
 const fieldsOf = (e) => ({ title: e.name, status: e.status, needsReview: Boolean(e.needs_review), meta: metaOf(e) });
 
 export function entityListView(entityType, label) {
@@ -61,14 +64,14 @@ export function entityListView(entityType, label) {
     function tileFor(e) {
       const id = itemId(e.id);
       const old = tiles.get(id);
-      if (old && old.file === e.selected_file) {
+      if (old && old.file === fileOf(e)) {
         old.entity = e;
         old.tile.update(fieldsOf(e));
         return old.tile;
       }
-      const rec = { file: e.selected_file, entity: e, rect: null };
+      const rec = { file: fileOf(e), entity: e, rect: null };
       rec.tile = createTile({
-        id, ...fieldsOf(e), thumb: entityThumb(e.selected_file),
+        id, ...fieldsOf(e), thumb: entityThumb(fileOf(e)),
         // Reads rec.entity at click time: data() swaps in the fresh entity.
         onMore: (anchor) => openMenu({ anchor, keymap, items: entityActions(entityType, rec.entity, { api, navigate, onBoard: false }) }),
       });

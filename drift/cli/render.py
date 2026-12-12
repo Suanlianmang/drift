@@ -67,6 +67,40 @@ def _format_variant_line(variant: dict, selected_file: str | None, indent: str =
     return f"{indent}{marker} {variant['file']}{label}"
 
 
+def _flow_graph_lines(item: dict, indent: str = "  ") -> list[str]:
+    """A flow's steps (in order, with ids), its arrows (with wiring per screen type when checked)
+    and the stray links in its files."""
+    steps = {s["id"]: s for s in item.get("steps", [])}
+    if not steps:
+        return [f"{indent}Steps: (none) — add with `drift flows add-step --id {item['id']} --screen N`"]
+    lanes = {str(t["type_id"]): t["name"] for t in item.get("lanes", [])}
+    out = [f"{indent}Steps:"]
+    for n, s in enumerate(item["steps"], start=1):
+        out.append(f"{indent}  {n:>2}. step #{s['id']}  {s['name']} (screen #{s['screen_id']})")
+    out.append(f"{indent}Arrows:" if item.get("edges") else f"{indent}Arrows: (none)")
+    for e in item.get("edges", []):
+        a, b = steps[e["from_step"]], steps[e["to_step"]]
+        label = f'  "{e["label"]}"' if e.get("label") else ""
+        wiring = ""
+        if "wired" in e:
+            marks = {True: "wired", False: "NOT WIRED", None: "no file"}
+            wiring = "   " + ", ".join(f"{lanes.get(t, t)}: {marks[w]}" for t, w in e["wired"].items())
+        out.append(f"{indent}  #{a['id']} {a['name']} → #{b['id']} {b['name']}{label}{wiring}")
+    strays = item.get("strays", [])
+    if strays:
+        out.append(f"{indent}Links with no arrow:")
+        for x in strays:
+            a = steps[x["step_id"]]
+            where = "in flow, no arrow" if x["in_flow"] else "off flow"
+            out.append(f"{indent}  #{a['id']} {a['name']} ({lanes.get(str(x['type_id']), x['type_id'])}) → "
+                       f"screen #{x['screen_id']} {x['name'] or '(missing)'}  {where}")
+    return out
+
+
+def _format_flow_graph(result: dict) -> list[str]:
+    return [result["text"], *_flow_graph_lines(result["item"])]
+
+
 def _format_entity_summary(item: dict, entity_type: str) -> list[str]:
     lines = []
     parent_note = f" (child of #{item['parent_id']})" if item.get("parent_id") else ""
@@ -83,9 +117,8 @@ def _format_entity_summary(item: dict, entity_type: str) -> list[str]:
         else:
             lines.append("      ⚠ speculative — not confirmed in 2+ screens")
     if entity_type == "flow":
-        screens = item.get("screens", [])
-        if screens:
-            lines.append(f"      Screens: {', '.join(s['name'] for s in screens)}")
+        steps = item.get("steps", [])
+        lines.append(f"      Steps: {' · '.join(s['name'] for s in steps)}" if steps else "      Steps: (none)")
     for variant in item.get("variants", []):
         lines.append(_format_variant_line(variant, item.get("selected_file")))
     return lines
@@ -117,10 +150,10 @@ def _format_entity_detail(result: dict) -> list[str]:
         lines.append("  Needs review: yes")
     if item.get("used_in"):
         lines.append(f"  Used in:     {', '.join(s['name'] for s in item['used_in'])}")
-    if item.get("screens"):
-        lines.append(f"  Screens:     {', '.join(s['name'] for s in item['screens'])}")
     lines.append(f"  Created:     {item['created_at']}")
     lines.append(f"  Updated:     {item['updated_at']}")
+    if entity_type == "flow":
+        lines += _flow_graph_lines(item)
 
     variants = item.get("variants", [])
     if variants:
@@ -138,7 +171,7 @@ def _format_entity_detail(result: dict) -> list[str]:
             if v.get("flag"):
                 reason = f" — {v['flag_reason']}" if v.get("flag_reason") else ""
                 lines.append(f"          Flag: {v['flag']}{reason}")
-    else:
+    elif entity_type != "flow":
         lines.append("  Variants: (none)")
     return lines
 
@@ -244,20 +277,22 @@ def _format_context(result: dict) -> list[str]:
     if item.get("selected_file"):
         lines.append(f"Selected: {item['selected_file']}")
 
-    coverage = _coverage_line(item.get("lanes"))
+    coverage = _coverage_line(item.get("lanes")) if entity_type == "screen" else None
     if coverage:
         lines.append(coverage)
 
     variants = item.get("variants", [])
-    lines += ["", f"VARIANTS ({len(variants)}):"]
-    if variants:
+    if entity_type == "flow":
+        lines += ["", "FLOW:", *_flow_graph_lines(item)]
+    elif variants:
+        lines += ["", f"VARIANTS ({len(variants)}):"]
         for v in variants:
             marker = _selected_marker(v, item.get("selected_file"))
             label_str = f"  [{v['label']}]" if v.get("label") else ""
             flag_str = f"  — {v['flag']}: {v.get('flag_reason') or ''}" if v.get("flag") else ""
             lines.append(f"  {marker} {v['file']}{label_str}{flag_str}")
     else:
-        lines.append("  (none)")
+        lines += ["", "VARIANTS (0):", "  (none)"]
 
     if entity_type == "component":
         lines += ["", "Rule: components are late extractions — register only when the same UI is confirmed in 2+ approved/finalised screens."]
@@ -324,6 +359,7 @@ _FORMATTERS = {
     "error": _format_message,
     "entity_list": _format_entity_list,
     "entity_detail": _format_entity_detail,
+    "flow_graph": _format_flow_graph,
     "tree": _format_tree,
     "context": _format_context,
     "elements_list": _format_elements_list,
