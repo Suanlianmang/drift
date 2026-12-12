@@ -1,7 +1,7 @@
 // views/entity-detail.js — #/screen, #/component, #/flow: one entity's detail
 // page. The full-viewport variant board (board/board.js) carries the variants,
-// the floating inspector and the decision log (d-051); a flow gets its steps
-// board (board/flow.js).
+// the side sheet with the entity info and the decision log (d-051); a flow gets
+// its steps board (board/flow.js).
 
 import { createBoard } from "/ui/js/board/board.js";
 import { createFlowBoard } from "/ui/js/board/flow.js";
@@ -16,9 +16,11 @@ export function entityDetailView(entityType, label) {
       return;
     }
 
-    const [entity, deltas] = await Promise.all([
+    // Screens list their parent and children by id; the sheet's Structure section needs the names.
+    const [entity, deltas, screens] = await Promise.all([
       api.getEntity(entityType, id),
       api.entityDeltas(entityType, id),
+      entityType === "screen" ? api.listScreens() : [],
     ]);
     if (!entity) {
       container.appendChild(h("div", { class: "empty-state" }, `${label} #${id} not found.`));
@@ -26,6 +28,7 @@ export function entityDetailView(entityType, label) {
     }
 
     const create = entityType === "flow" ? createFlowBoard : createBoard;
-    return create(container, { entityType, entity, deltas, api, keymap, rerender, navigate });
+    const screenNames = new Map(screens.map((s) => [s.id, s.name]));
+    return create(container, { entityType, entity, deltas, screenNames, api, keymap, rerender, navigate });
   };
 }

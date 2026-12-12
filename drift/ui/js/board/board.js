@@ -1,13 +1,14 @@
 // board/board.js — the variant board: one lane of inert frames per screen type
-// (components: one unlabelled lane) on the generic canvas, plus an inspector
-// card. Lanes stack top to bottom around the dragged lane (lanes.js); one save
+// (components: one unlabelled lane) on the generic canvas, plus its side sheet: the
+// entity info (About, Variants, Structure, Decision log) or the selected variant. Lanes stack top to bottom around the dragged lane (lanes.js); one save
 // carries every lane's rows. Live reload patches frames in place (d-045).
 
 import { h } from "/ui/js/dom.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
+import { externalIcon } from "/ui/js/icons.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
-import { deltaLog, entitySection } from "/ui/js/board/inspector-parts.js";
+import { aboutSection, deltaLog, entityHead, factList, sheetSection, structureSection } from "/ui/js/board/inspector-parts.js";
 import { createLane } from "/ui/js/board/lane.js";
 import { LANE_GAP, laneChoice, stackLanes, variantCaption } from "/ui/js/board/lanes.js";
 import { LANE_PAD } from "/ui/js/board/arrange.js";
@@ -17,9 +18,12 @@ import { openMenu } from "/ui/js/board/menu.js";
 const HELP = [
   ["F", "Fit all frames"],
   ["1", "Actual size (selected frame, or centre)"],
-  ["Esc", "Leave frame, deselect, then fit"],
+  ["I", "Show / hide details"],
+  ["Esc", "Leave focus, close help, close sheet, deselect, then fit"],
+  ["\u232b", "Back to the list"],
   ["Click", "Select a frame"],
-  ["Dbl-click, double-tap", "Focus a frame and interact"],
+  ["Dbl-click, double-tap", "Focus a frame"],
+  ["\u21b5", "Open selected in new tab"],
   ["Drag frame", "Move it; others are pushed"],
   ["T", "Tidy: one row per lane"],
   ["Shift+T", "Creation order"],
@@ -37,7 +41,7 @@ function laneSpecs(ent) {
   return ent.lanes.map((l) => ({ key: l.type_id, name: l.name, width: l.width, height: l.height, ids: l.variant_ids, na: Boolean(l.na) }));
 }
 
-export function createBoard(container, { entityType, entity, deltas, api, keymap, rerender, navigate, win = window }) {
+export function createBoard(container, { entityType, entity, deltas, screenNames = new Map(), api, keymap, rerender, navigate, win = window }) {
   let current = entity;
   let log = deltas;
   let lanes = [];
@@ -152,6 +156,8 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     glide();
   }
 
+  const openVariant = (v) => win.open(`/design/${v.file}`, "_blank", "noopener");
+
   async function selectVariant(variant) {
     try {
       await api.selectVariant(variant.id);
@@ -167,7 +173,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   }
 
   // Phone sheet header (mock phone-board .hd): name, "Chosen · <type> W×H", Select / Chosen ✓ and Open ↗.
-  // Hidden on desktop, where the title, file badge and action buttons below stay as they were.
+  // Hidden on desktop, where the sheet header carries the same.
   function sheetHead(v, isSelected) {
     const lane = (current.lanes || []).find((l) => l.variant_ids.includes(v.id));
     const where = lane ? ` \u00b7 ${lane.name} ${lane.width}\u00d7${lane.height}` : "";
@@ -179,24 +185,44 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
       isSelected
         ? h("button", { class: "sh-btn sh-done", type: "button" }, "Chosen \u2713")
         : h("button", { class: "sh-btn sh-main", type: "button", onclick: () => selectVariant(v) }, "Select"),
-      h("button", { class: "sh-btn sh-open", type: "button", onclick: () => win.open(`/design/${v.file}`, "_blank", "noopener") }, "Open \u2197"),
+      h("button", { class: "sh-btn sh-open", type: "button", onclick: () => openVariant(v) }, "Open \u2197"),
     ]);
   }
 
-  function variantSection(v) {
+  // The selected variant's sheet. On a phone the body opens with sheetHead and the sheet header hides.
+  function variantSheet(v) {
     const isSelected = v.file === current.selected_file;
-    return h("div", { class: "inspector-section" }, [
-      sheetHead(v, isSelected),
-      h("div", { class: "inspector-title hd-desk" }, frameLabel(v)),
-      h("div", { class: "card-meta hd-desk" }, [
-        isSelected ? h("span", { class: "badge status-approved" }, "selected") : h("span", { class: "badge" }, v.file),
-      ]),
-      v.rationale ? h("div", { class: "card-meta" }, v.rationale) : null,
-      h("div", { class: "card-actions hd-desk" }, [
-        isSelected ? null : h("button", { class: "btn", onclick: () => selectVariant(v) }, "Select this variant"),
-        h("button", { class: "btn", onclick: () => win.open(`/design/${v.file}`, "_blank", "noopener") }, "Open"),
-      ]),
-    ]);
+    const lane = (current.lanes || []).find((l) => l.variant_ids.includes(v.id));
+    const open = h("button", { type: "button", class: "sheet-btn", title: "Open in new tab", "aria-label": "Open in new tab", onclick: () => openVariant(v) }, externalIcon());
+    const about = [["Rationale", v.rationale], ["Notes", v.notes]].filter(([, text]) => text);
+    return {
+      title: frameLabel(v),
+      subtitle: [v.file, lane ? `${lane.name} ${lane.width}\u00d7${lane.height}` : null].filter(Boolean).join(" \u00b7 "),
+      chips: [isSelected ? h("span", { class: "sheet-chip chosen" }, "Chosen") : null],
+      tools: [...(isSelected ? [] : [h("button", { type: "button", class: "btn", onclick: () => selectVariant(v) }, "Select")]), open],
+      sections: [
+        h("div", { class: "inspector-section sheet-phone" }, sheetHead(v, isSelected)),
+        about.length ? sheetSection("About", factList(about)) : null,
+        perTypeSection(),
+        deltaLog(log),
+      ],
+    };
+  }
+
+  // One row per variant: caption, Chosen badge, lane name. A click selects its frame.
+  function variantsSection() {
+    const list = current.variants || [];
+    // The canvas paints once before the first sync has numbered the variants; setItems repaints after it.
+    if (!list.length || !ordinals.size) return null;
+    const rows = list.map((v) => {
+      const lane = (current.lanes || []).find((l) => l.variant_ids.includes(v.id));
+      return h("button", { type: "button", class: "sheet-row", onclick: () => canvas.select(`variant:${v.id}`) }, [
+        h("span", {}, frameLabel(v)),
+        v.file === current.selected_file ? h("span", { class: "sheet-chip chosen" }, "Chosen") : null,
+        lane ? h("span", { class: "meta" }, lane.name) : null,
+      ]);
+    });
+    return sheetSection(`Variants \u00b7 ${list.length}`, ...rows);
   }
 
   // Mock B "Selected per type": per lane, N/A, the selected variant when it is of that type, or why not.
@@ -207,20 +233,19 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
       const text = laneChoice({ na: Boolean(l.na), count: l.variant_ids.length, chosenCaption: chosen ? frameLabel(chosen) : null });
       return [h("dt", {}, l.name), h("dd", { class: chosen ? "per-type-chosen" : "" }, text)];
     });
-    return h("div", { class: "inspector-section" }, [
-      h("div", { class: "section-title" }, "Selected per type"),
-      h("dl", { class: "inspector-facts per-type" }, rows),
-    ]);
+    return sheetSection("Selected per type", h("dl", { class: "inspector-facts per-type" }, rows));
   }
 
   function inspector(selId) {
     const v = variants.get(selId);
-    return [v ? variantSection(v) : entitySection(current, { onMore }), v ? perTypeSection() : null, deltaLog(log)].filter(Boolean);
+    if (v) return variantSheet(v);
+    return { ...entityHead(current, { onMore }), sections: [aboutSection(current), variantsSection(), structureSection(current, screenNames), deltaLog(log)] };
   }
 
   const tidyBtn = h("button", { class: "zoom-btn", title: "Tidy (T)", "aria-label": "Tidy (T)", onclick: tidyNow }, "Tidy");
   const canvas = createCanvas(container, {
-    keymap, win, help: HELP, emptyNote: "No variants yet.", inspector, dragItems, pillExtras: [tidyBtn],
+    keymap, win, help: HELP, emptyNote: "No variants yet.", inspector, dragItems, onOpen: (id) => openVariant(variants.get(id)), pillExtras: [tidyBtn],
+    onExit: () => navigate(`${entityType}s`),
     // Room for the lane labels that hang left of the bands (mock B fits with 170px of left pad).
     fitInset: entity.lanes ? 130 : 0,
     // Fit also covers screen-type lane bands (they reach past the frames to the
@@ -243,7 +268,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     }
     // Screen-type lanes show frames at exactly the type size (d-081); the
     // components pseudo-lane (key null) keeps growing to content height.
-    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", onMeasured: () => measured(id) });
+    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", tools: { onOpen: () => openVariant(v), onDetails: () => { canvas.select(id); canvas.showSheet(); } }, onMeasured: () => measured(id) });
     f.setCaption(frameLabel(v), isChosen(v));
     f.variantId = v.id;
     frames.set(id, f);

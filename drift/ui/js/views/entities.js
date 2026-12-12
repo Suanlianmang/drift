@@ -37,7 +37,7 @@ export function entityListView(entityType, label) {
       h("code", { "data-canvas-ignore": "" }, EXAMPLE[entityType]),
     ]);
     const canvas = createCanvas(container, {
-      keymap, help: HELP, emptyNote, focusable: false,
+      keymap, help: HELP, emptyNote,
       onPick: (id) => navigate(entityType, { id: Number(id.split(":")[1]) }),
     });
     const tiles = new Map(); // item id -> { tile, file, entity }

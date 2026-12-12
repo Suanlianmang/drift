@@ -1,9 +1,13 @@
 // pill.js — the floating top-centre nav pill on every route (d-042, d-043).
-// Tabs, then on an entity board [< name n / N >] to step through that tab's
-// entities in creation order (d-047), then an icon-only Find. Keys go through
+// Left to right: icon-only Find, tabs, then on an entity board [< name n / N >] to step
+// through that tab's entities in creation order (d-047), an icon-only Info toggle for
+// the board's side sheet, and an icon-only grid Back to the list (Backspace does the same from
+// the board). Info talks to the board's canvas over document events (see canvas.js):
+// it sends "drift:info-toggle" and mirrors "drift:info-state" in aria-pressed. Keys go through
 // keys.js with scope "global" (d-049), so they stay silent in text fields.
 
 import { h } from "/ui/js/dom.js";
+import { icon, infoIcon } from "/ui/js/icons.js";
 
 const TABS = [
   { name: "elements", label: "Elements" },
@@ -16,21 +20,11 @@ const TABS = [
 const DETAIL_TO_LIST = { element: "elements", component: "components", screen: "screens", flow: "flows" };
 const ENTITY_ROUTES = new Set(["element", "component", "screen", "flow"]);
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-function icon(...paths) {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("aria-hidden", "true");
-  for (const [tag, attrs] of paths) {
-    const node = document.createElementNS(SVG_NS, tag);
-    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-    svg.appendChild(node);
-  }
-  return svg;
-}
-
 const chevronLeft = () => icon(["path", { d: "M10.25 3.5 5.75 8l4.5 4.5" }]);
+const gridIcon = () => icon(
+  ["rect", { x: 2.5, y: 2.5, width: 4, height: 4, rx: 1 }], ["rect", { x: 9.5, y: 2.5, width: 4, height: 4, rx: 1 }],
+  ["rect", { x: 2.5, y: 9.5, width: 4, height: 4, rx: 1 }], ["rect", { x: 9.5, y: 9.5, width: 4, height: 4, rx: 1 }],
+);
 const chevronRight = () => icon(["path", { d: "M5.75 3.5 10.25 8l-4.5 4.5" }]);
 const chevronUpDown = () => icon(["path", { d: "M5 6.5 8 3.5l3 3M5 9.5l3 3 3-3" }]);
 const chevronDown = () => { const svg = icon(["path", { d: "M4 6l4 4 4-4" }]); svg.setAttribute("class", "pill-caret"); return svg; };
@@ -123,9 +117,18 @@ export function createPill({ api, keymap, route, params }) {
   document.addEventListener("pointerdown", closeMenu, true);
   const slot = h("span", { class: "pill-step" });
   const findBtn = h("button", { class: "pill-find", type: "button", "aria-label": "Find", "data-tip": "Find  /", onclick: () => openFind() }, searchIcon());
+  const backLabel = TABS.find((t) => t.name === listTab)?.label || "list";
+  const backBtn = onBoard
+    ? h("a", { class: "pill-back", href: `#/${listTab}`, "aria-label": `Back to ${backLabel}`, "data-tip": `Back to ${backLabel}  \u232b` }, gridIcon())
+    : null;
+  const infoBtn = onBoard
+    ? h("button", { class: "pill-info", type: "button", "aria-label": "Info", "aria-pressed": "false", "data-tip": "Info  I", onclick: () => document.dispatchEvent(new CustomEvent("drift:info-toggle")) }, infoIcon())
+    : null;
+  const onInfoState = (e) => infoBtn.setAttribute("aria-pressed", String(e.detail.open));
+  if (infoBtn) document.addEventListener("drift:info-state", onInfoState);
   const dropHost = h("div", { class: "pick-host" });
   const el = h("div", { class: "pill-wrap" }, [
-    h("div", { class: "pill" }, [menuBtn, tabsBox, slot, h("span", { class: "sep" }), findBtn]),
+    h("div", { class: "pill" }, [findBtn, h("span", { class: "sep" }), menuBtn, tabsBox, slot, ...(onBoard ? [h("span", { class: "sep" }), infoBtn, backBtn] : [])]),
     dropHost,
   ]);
 
@@ -199,5 +202,5 @@ export function createPill({ api, keymap, route, params }) {
     s: () => { if (nameBtn) openSwitcher(); },
   }, "global");
 
-  return { el, dispose() { disposed = true; unbind(); closePicker(); document.removeEventListener("pointerdown", closeMenu, true); } };
+  return { el, dispose() { disposed = true; unbind(); closePicker(); document.removeEventListener("pointerdown", closeMenu, true); document.removeEventListener("drift:info-state", onInfoState); } };
 }

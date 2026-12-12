@@ -25,9 +25,12 @@ const LIST_HELP = [
 const DETAIL_HELP = [
   ["F", "Fit all frames"],
   ["1", "Actual size (selected frame, or centre)"],
-  ["Esc", "Leave frame, deselect, then fit"],
+  ["I", "Show / hide details"],
+  ["Esc", "Leave focus, close help, close sheet, deselect, then fit"],
+  ["\u232b", "Back to the list"],
   ["Click", "Select a frame"],
-  ["Dbl-click, double-tap", "Focus a frame and interact"],
+  ["Dbl-click, double-tap", "Focus a frame"],
+  ["\u21b5", "Open selected in new tab"],
   ["Drag", "Pan the canvas"],
   ["Scroll", "Pan"],
   ["Ctrl/Cmd + scroll, pinch", "Zoom at the pointer"],
@@ -48,7 +51,7 @@ export async function elementsListView(container, { api, keymap, navigate }) {
     h("code", { "data-canvas-ignore": "" }, "drift elements add --role button --variant primary"),
   ]);
   const canvas = createCanvas(container, {
-    keymap, help: LIST_HELP, emptyNote, inspector: null, focusable: false,
+    keymap, help: LIST_HELP, emptyNote, inspector: null,
     onPick: (id) => navigate("element", { key: id.slice("element:".length) }),
   });
   const tiles = new Map(); // item id -> { tile, sig }
@@ -94,7 +97,7 @@ export async function elementsListView(container, { api, keymap, navigate }) {
   return { data: refresh, elements: refresh, dispose: canvas.dispose };
 }
 
-export async function elementDetailView(container, { api, params, keymap, rerender, win = window }) {
+export async function elementDetailView(container, { api, params, keymap, rerender, navigate, win = window }) {
   container.classList.add("main-board");
   const key = params.key;
   const list = await api.listElements();
@@ -176,24 +179,23 @@ export async function elementDetailView(container, { api, params, keymap, rerend
     const names = [...new Set([...Object.keys(element.params), ...Object.keys(diff)])];
     swatch = elementSample(element, kind);
     const files = new Set(usage.map((u) => u.file)).size;
-    return [h("div", { class: "inspector-section" }, [
+    const section = h("div", { class: "inspector-section" }, [
       h("div", { class: "section-title" }, "Element"),
-      h("div", { class: "inspector-name" }, [
-        h("span", { class: "inspector-title" }, element.key),
-        h("span", { class: `st status-${element.state}` }, element.state),
-      ]),
       h("div", { class: "card-meta" }, `Used in ${files} file${files === 1 ? "" : "s"} · edits show on every frame`),
       swatch,
       ...names.map((n) => paramRow(n, diff[n])),
       h("div", { class: "card-actions" }, h("button", { class: "btn primary", "data-action": "approve", onclick: approve }, "Approve current values")),
-    ])];
+    ]);
+    return { title: element.key, chips: [h("span", { class: "sheet-chip" }, element.state)], sections: [section] };
   }
 
   const emptyNote = h("div", { class: "board-empty-hint" }, [
     h("h2", {}, "Not used in any design file yet."),
     h("code", { "data-canvas-ignore": "" }, `data-drift="${key}"`),
   ]);
-  const canvas = createCanvas(container, { keymap, win, help: DETAIL_HELP, emptyNote, inspector });
+  const canvas = createCanvas(container, { keymap, win, help: DETAIL_HELP, emptyNote, inspector, onExit: () => navigate("elements"),
+    onOpen: (id) => win.open(`/design/${id.slice("file:".length)}`, "_blank", "noopener"),
+  });
 
   const captionOf = (file) => {
     const hosts = usage.filter((u) => u.file === file).map((u) => `${u.host_type} #${u.host_id}`);

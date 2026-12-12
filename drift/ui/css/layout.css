@@ -45,7 +45,9 @@
 .pill-name:hover,
 .pill-name.open,
 .pill .stp:hover,
-.pill-find:hover {
+.pill-find:hover,
+.pill-back:hover,
+.pill-info:hover {
   background: color-mix(in srgb, var(--color-text) 6%, transparent);
   color: var(--color-text);
 }
@@ -81,7 +83,9 @@
 }
 
 .pill .stp,
-.pill-find {
+.pill-find,
+.pill-back,
+.pill-info {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -108,11 +112,15 @@
   stroke-linejoin: round;
 }
 
-.pill-find {
+.pill-find,
+.pill-back,
+.pill-info {
   position: relative;
 }
 
-.pill-find::after {
+.pill-find::after,
+.pill-back::after,
+.pill-info::after {
   content: attr(data-tip);
   position: absolute;
   top: calc(100% + 12px);
@@ -131,7 +139,11 @@
 }
 
 .pill-find:hover::after,
-.pill-find:focus-visible::after {
+.pill-back:hover::after,
+.pill-info:hover::after,
+.pill-find:focus-visible::after,
+.pill-back:focus-visible::after,
+.pill-info:focus-visible::after {
   opacity: 1;
   transform: translate(-50%, 0);
   transition-delay: 300ms;
@@ -323,14 +335,16 @@
   }
 
   .pill .stp,
-  .pill-find {
+  .pill-find,
+  .pill-back,
+  .pill-info {
     flex: none;
     width: 44px;
     height: 44px;
   }
 
-  .pill-find {
-    margin-left: auto;
+  .pill-info {
+    display: none;
   }
 
   .pill .stp:first-of-type {
@@ -357,7 +371,9 @@
   }
 
   .pill .sep,
-  .pill-find::after {
+  .pill-find::after,
+  .pill-back::after,
+  .pill-info::after {
     display: none;
   }
 
