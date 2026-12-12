@@ -24,17 +24,12 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from drift import ids, paths
+from drift import paths
 from drift.db import entities as entities_db
 from drift.db import variants as variants_db
 from drift.server import api, liveness, sse, static
 
 _UI_DIR = Path(__file__).resolve().parent.parent / "ui"
-
-# Per-process nonce gating ?js= execution on /design/*, set once in serve().
-# A bare ?js= without a matching ?token= is dropped (see static._build_injection_script).
-_JS_NONCE: str | None = None
-
 
 def _origin_allowed(request: Request) -> bool:
     """Reject cross-origin mutations: a present Origin must match Host. No Origin (curl) is allowed."""
@@ -65,7 +60,7 @@ async def index(_request: Request) -> Response:
 
 
 async def design_file(request: Request) -> Response:
-    return static.design_response(paths.DESIGN_DIR, request.path_params["path"], request.url.query, _JS_NONCE)
+    return static.design_response(paths.DESIGN_DIR, request.path_params["path"])
 
 
 async def screen_page(request: Request) -> Response:
@@ -79,7 +74,7 @@ async def screen_page(request: Request) -> Response:
         if not variants:
             raise HTTPException(404, "Screen has no variants")
         selected = variants[0]["file"]
-    return static.design_response(paths.DESIGN_DIR, selected, request.url.query, _JS_NONCE)
+    return static.design_response(paths.DESIGN_DIR, selected)
 
 
 async def system_md(_request: Request) -> Response:
@@ -183,10 +178,10 @@ def _bind_first_free(host: str, start: int, tries: int = PORT_TRIES) -> socket.s
     raise OSError(errno.EADDRINUSE, f"ports {start}-{start + tries - 1} all in use")
 
 
-def _write_server_info(port: int, js_nonce: str) -> None:
-    """Write .drift/server.json (pid, bound port, js_nonce); the CLI reads it to find the live server."""
+def _write_server_info(port: int) -> None:
+    """Write .drift/server.json (pid, bound port); the CLI reads it to find the live server."""
     paths.SERVER_INFO_FILE.parent.mkdir(parents=True, exist_ok=True)
-    paths.SERVER_INFO_FILE.write_text(json.dumps({"pid": os.getpid(), "port": port, "js_nonce": js_nonce}))
+    paths.SERVER_INFO_FILE.write_text(json.dumps({"pid": os.getpid(), "port": port}))
 
 
 def _remove_server_info(lock_fd: int) -> None:
@@ -211,11 +206,9 @@ def serve(host: str, port: int) -> None:
     `port` upward, then writes .drift/server.json. Both files are removed on
     exit or bind failure.
     """
-    global _JS_NONCE
     lock_fd = liveness.acquire_server_lock()
     if lock_fd is None:
         sys.exit("drift server already running for this project (.drift/server.pid is locked).")
-    _JS_NONCE = ids.token()
 
     if paths.DB_PATH.exists():
         from drift.cli import upgrade_line
@@ -241,7 +234,7 @@ def serve(host: str, port: int) -> None:
         os.close(lock_fd)
         sys.exit(f"drift server could not bind: {exc}")
     bound = sock.getsockname()[1]
-    _write_server_info(bound, _JS_NONCE)
+    _write_server_info(bound)
 
     print(f"drift → http://{host}:{bound}", flush=True)
     print(f"  DB:     {paths.DB_PATH}")

@@ -5,6 +5,7 @@ description = "Terminal tool for design exploration tracking"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "playwright>=1.66.0",
     "python-multipart>=0.0.34",
     "sse-starlette>=3.7.1",
     "starlette>=1.10.0",
