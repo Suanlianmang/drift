@@ -20,6 +20,7 @@ BIN="$HOME/.drift/bin"
 rm -rf "$VENV" "$HOME/.drift/lib"   # lib/ is the old copy-the-package install
 uv venv --quiet --python ">=3.11" "$VENV"
 uv pip install --quiet --python "$VENV/bin/python" "$SOURCE"
+"$VENV/bin/python" -m playwright install chromium   # screenshots; cached, so a re-run is quick
 
 mkdir -p "$BIN"
 cat > "$BIN/drift" <<'EOF'

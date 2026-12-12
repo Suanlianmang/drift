@@ -17,7 +17,3 @@ def suffix() -> str:
     assert len(value) == _SUFFIX_LENGTH, f"unexpected suffix length: {value!r}"
     return value
 
-
-def token() -> str:
-    """Return a longer random hex token, e.g. for measurement handoff URLs."""
-    return secrets.token_hex(16)

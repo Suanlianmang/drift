@@ -20,15 +20,6 @@ from drift.db import prefs as prefs_db
 from drift.db import positions as positions_db
 from drift.db import screen_types as screen_types_db
 
-# ---------------------------------------------------------------------------
-# In-memory measurement token store (P4/P6 bbox handoff).
-# Deliberately not a DB table: it's a short-lived handoff between two Chrome
-# passes in the same `screenshot --element` invocation, never persisted.
-# ---------------------------------------------------------------------------
-
-_measurements: dict[str, dict] = {}
-_MEASUREMENTS_MAX = 256  # a long-lived server must not accumulate this unbounded
-
 # elements.css cache, keyed on a DB-derived stamp rather than an in-process
 # flag. drift elements set/approve/fork and the scanner all write params via
 # db/elements.py's set_param from CLI processes separate from any running
@@ -228,19 +219,6 @@ async def element_usage(request: Request) -> JSONResponse:
     return _json_response(elements_db.list_usage(request.path_params["id"], None))
 
 
-async def store_measurement(request: Request) -> JSONResponse:
-    token = request.path_params["token"]
-    if token not in _measurements and len(_measurements) >= _MEASUREMENTS_MAX:
-        del _measurements[next(iter(_measurements))]
-    _measurements[token] = await _body(request)
-    return _json_response({"stored": True})
-
-
-async def get_measurement(request: Request) -> JSONResponse:
-    result = _measurements.get(request.path_params["token"])
-    return _json_response(result) if result is not None else _error("no measurement yet", 404)
-
-
 async def list_screen_types(_request: Request) -> JSONResponse:
     return _json_response(screen_types_db.list_types(None))
 
@@ -257,8 +235,6 @@ ROUTES = [
     Route("/api/elements/{id:int}/approve", approve_element, methods=["POST"]),
     Route("/api/elements/{id:int}/fork", fork_element, methods=["POST"]),
     Route("/api/elements/{id:int}/usage", element_usage, methods=["GET"]),
-    Route("/api/measure/{token:str}", store_measurement, methods=["POST"]),
-    Route("/api/measure/{token:str}", get_measurement, methods=["GET"]),
     Route("/api/variants/{id:int}/select", select_variant, methods=["PUT"]),
     Route("/api/variants/{id:int}", update_variant, methods=["PATCH"]),
     Route("/api/variants/{id:int}", delete_variant, methods=["DELETE"]),

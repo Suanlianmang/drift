@@ -258,7 +258,7 @@ drift update
 
 ## Screenshot options
 
-A screen variant is captured at its screen type's size unless `--width`/`--height` are given (components and flows: 1280x800). `--class SELECTOR:CLASSNAME` (repeatable) adds a class to an element before capture. `--js JS` runs JS in the page before capture. Combine freely. The HTML file is never touched; both are injected server-side at capture time.
+A screen variant is captured at its screen type's size unless `--width`/`--height` are given (components and flows: 1280x800). `--class SELECTOR:CLASSNAME` (repeatable) adds a class to an element before capture. `--js JS` runs JS in the page before capture. `--element SELECTOR` captures just that element's box. Combine freely. The HTML file is never touched; the browser applies them at capture time.
 
 ```bash
 drift screenshot --type screen --id 1 \
@@ -266,7 +266,7 @@ drift screenshot --type screen --id 1 \
   --js "document.querySelector('#headerControls').style.display='none'"
 ```
 
-`--route` captures a dashboard page (elements list, element detail, anything behind a `#/...` hash route) instead of a design file. `--route`, `--element`, `--js` and `--class` need this project's server running (`drift serve`); they fail with a plain error otherwise.
+`--route` captures a dashboard page (elements list, element detail, anything behind a `#/...` hash route) instead of a design file. `--route` needs this project's server running (`drift serve`). Without the server, design files are captured from `file://` with drift params unresolved (the command warns).
 
 ## Dashboard
 

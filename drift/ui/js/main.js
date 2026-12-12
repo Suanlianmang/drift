@@ -58,7 +58,6 @@ function dispatchLive(msg) {
 router = createRouter({ ...VIEWS, default: "elements" }, renderRoute);
 store.subscribe(() => router.render());
 router.render();
-// ?capture=1 (drift screenshot --route): skip SSE. An open EventSource
-// counts as a pending fetch to headless Chrome's virtual clock, which never
-// elapses --virtual-time-budget, so a route capture would never finish.
+// ?capture=1 (drift screenshot --route): skip SSE. An open EventSource keeps
+// the network busy, so the capture would wait out its whole idle timeout.
 if (!new URLSearchParams(location.search).has("capture")) connectSSE(dispatchLive);
