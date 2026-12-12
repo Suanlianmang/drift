@@ -1,1 +1,0 @@
-g-001 | done | drift is a uv project | Manage dev, tests and running drift with uv. Done when uv sync works on a fresh clone, all tests pass under uv run, CLAUDE.md and README.md show uv commands. | tags: tooling, uv
