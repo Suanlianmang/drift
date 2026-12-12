@@ -11,6 +11,7 @@
 // as designed, light, dark or a checkerboard.
 
 import { h } from "/ui/js/dom.js";
+import { statusMark } from "/ui/js/board/tiles.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
@@ -155,9 +156,9 @@ export function createComponentsBoard(container, { components, logs, focus = nul
   // ---- tidy (as on the screens board) ---------------------------------------------
   const framed = () => lanes.filter((l) => l.rows().length > 0);
 
-  // The Tidy button is dimmed while every lane already is a row.
+  // The Tidy button is there only while some lane is not yet a row.
   function syncTidy() {
-    tidyBtn.disabled = lanes.every((l) => l.isRow());
+    tidyBtn.hidden = lanes.every((l) => l.isRow());
   }
 
   // One row per lane, then the whole board glides into view.
@@ -401,7 +402,7 @@ export function createComponentsBoard(container, { components, logs, focus = nul
     const count = (c.variants || []).length;
     label.replaceChildren(
       h("b", { class: "board-lane-name" }, c.name), " ",
-      h("span", { class: "board-lane-size" }, c.status), " ",
+      statusMark(c.status), " ",
       h("span", { class: "board-lane-count" }, `${count} ${count === 1 ? "variant" : "variants"}`),
       ...(c.needs_review ? [" ", h("span", { class: "rv" }, "needs review")] : []),
     );

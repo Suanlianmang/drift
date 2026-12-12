@@ -8,8 +8,8 @@ const THUMB_W = 320;
 const PAGE_W = 1440;
 const PAGE_H = 900;
 
-export function entityThumb(file) {
-  if (!file) return h("div", { class: "tile-none" }, "no variant");
+export function entityThumb(file, none = "no variant") {
+  if (!file) return h("div", { class: "tile-none" }, none);
   const iframe = h("iframe", { src: `/design/${file}`, loading: "lazy", tabIndex: -1, title: file });
   iframe.style.width = `${PAGE_W}px`;
   iframe.style.height = `${PAGE_H}px`;
@@ -17,10 +17,13 @@ export function entityThumb(file) {
   return iframe;
 }
 
+// The one way a status (exploring, approved, proposed, drifted…) is shown: a coloured dot and the word.
+export const statusMark = (status) => h("span", { class: `st status-${status}` }, status);
+
 function captionNodes({ title, status, needsReview }) {
   return [
     h("b", {}, title),
-    status ? h("span", { class: `st status-${status}` }, status) : null,
+    status ? statusMark(status) : null,
     needsReview ? h("span", { class: "rv" }, "needs review") : null,
   ];
 }

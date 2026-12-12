@@ -12,6 +12,7 @@ import { createTile, entityThumb } from "/ui/js/board/tiles.js";
 const HELP = [
   ["/", "Find"],
   ["F", "Fit all tiles"],
+  ["1", "Actual size (selected tile, or centre)"],
   ["- =", "Zoom out / in"],
   ["Esc", "Close help, then fit"],
   ["?", "Show / hide this help"],
@@ -71,7 +72,7 @@ export function entityListView(entityType, label) {
       }
       const rec = { file: fileOf(e), entity: e, rect: null };
       rec.tile = createTile({
-        id, ...fieldsOf(e), thumb: entityThumb(fileOf(e)),
+        id, ...fieldsOf(e), thumb: entityThumb(fileOf(e), e.steps && !e.steps.length ? "no steps" : "no variant"),
         // Reads rec.entity at click time: data() swaps in the fresh entity.
         onMore: (anchor) => openMenu({ anchor, keymap, items: entityActions(entityType, rec.entity, { api, navigate, onBoard: false }) }),
       });

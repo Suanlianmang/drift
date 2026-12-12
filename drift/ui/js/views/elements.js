@@ -1,7 +1,8 @@
 // views/elements.js — #/elements: every element as a tile, grouped by kind, on one board.
 //
 // A click selects a tile and opens the side sheet right there: the element's values (edit, add,
-// remove, approve one or all at a chosen scope, undo an approval), Fork and Delete, where it is
+// add behind "+ Value", approve all or one at a chosen scope from the Approve menu, undo an approval;
+// Fork, Remove a value and Delete in ⋯), where it is
 // used (each host by name, and live previews of the files) and its value history. With nothing
 // selected (I, or the nav), the sheet shows the defaults every element inherits (role and global
 // approvals) and a form for a new element. The pill filters the tiles: all, drifted, proposed,
@@ -12,19 +13,20 @@
 // server's "elements" event, which refreshes the board.
 
 import { h } from "/ui/js/dom.js";
-import { checkIcon, closeIcon, dotsIcon } from "/ui/js/icons.js";
+import { chevronDownIcon, dotsIcon } from "/ui/js/icons.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
 import { elementSample } from "/ui/js/board/element-sample.js";
 import { factList, sheetSection } from "/ui/js/board/inspector-parts.js";
 import { columnsLayout } from "/ui/js/board/layout.js";
 import { openMenu } from "/ui/js/board/menu.js";
-import { createTile } from "/ui/js/board/tiles.js";
+import { createTile, statusMark } from "/ui/js/board/tiles.js";
 import { preview } from "/ui/js/board/variant-review.js";
 import { elementKind, KIND_LABEL, KINDS } from "/ui/js/elements-model.js";
 
 const LIST_HELP = [
   ["/", "Find"],
   ["F", "Fit all tiles"],
+  ["1", "Actual size (selected tile, or centre)"],
   ["- =", "Zoom out / in"],
   ["I", "Defaults and new element"],
   ["Esc", "Close help, close sheet, deselect, then fit"],
@@ -127,7 +129,7 @@ export async function elementsListView(container, { api, params, keymap, rerende
   let list = [];
   let prefs = [];
   let filter = "all";
-  let scope = "element"; // where Approve puts values
+  let adding = false; // the add-a-value inputs are open
   // The selected (or last selected) element in full: {key, id, element, usage, history}; `draft` holds its params as typed.
   let detail = null;
   let draft = {};
@@ -153,6 +155,7 @@ export async function elementsListView(container, { api, params, keymap, rerende
     if (mine !== loads) return detail?.key === key;
     if (key !== shownKey) {
       forking = false;
+      adding = false;
       shownKey = key;
     }
     detail = { key, id: found.id, element, usage, history };
@@ -210,8 +213,6 @@ export async function elementsListView(container, { api, params, keymap, rerende
     }
   };
 
-  const scopeKey = () => (scope === "role" ? detail.element.role : detail.key);
-
   function preferredLine(name, diffRow) {
     if (!diffRow || diffRow.preferred == null) return h("span", { class: "preferred" }, "no preferred value yet");
     const drifted = Boolean(diffRow.drifted);
@@ -232,40 +233,55 @@ export async function elementsListView(container, { api, params, keymap, rerende
         oninput: (e) => livePreview(name, e.target.value),
         onchange: (e) => commit(name, e.target.value),
       }),
-      h("span", { class: "param-acts" }, [
-        has ? h("button", {
-          type: "button", class: "sheet-btn", "data-tip": "Approve this value", "aria-label": `Approve ${name}`,
-          onclick: act(`Failed to approve ${name}`, () => api.approveElement(detail.id, { param: name, scope })),
-        }, checkIcon()) : null,
-        has ? h("button", {
-          type: "button", class: "sheet-btn", "data-tip": "Remove this value", "aria-label": `Remove ${name}`,
-          onclick: act(`Failed to remove ${name}`, () => api.unsetElementParam(detail.id, name)),
-        }, closeIcon()) : null,
-      ]),
       preferredLine(name, diffRow),
     ]);
   }
 
+  // The add inputs, open only after "+ Value"; Esc or an added value closes them.
   function addRow() {
     const name = h("input", { placeholder: "name", "data-focus": "add:name", spellcheck: false });
     const value = h("input", { placeholder: "value", "data-focus": "add:value", spellcheck: false });
     const add = act("Failed to add the value", async () => {
       const n = name.value.trim().replace(/^--/, "");
       if (!n || !value.value.trim()) return;
+      adding = false;
       await api.patchElementParams(detail.id, { [n]: value.value.trim() });
     });
-    const onkeydown = (e) => { if (e.key === "Enter") add(); };
+    const onkeydown = (e) => {
+      if (e.key === "Enter") add();
+      if (e.key === "Escape") { e.stopPropagation(); adding = false; refreshSheet(); }
+    };
     name.addEventListener("keydown", onkeydown);
     value.addEventListener("keydown", onkeydown);
     return h("div", { class: "param-add" }, [name, value, h("button", { type: "button", class: "btn", onclick: add }, "Add")]);
   }
 
-  function scopeSelect() {
-    const role = detail.element.role;
-    return h("select", {
-      class: "scope-select", "aria-label": "Approve for", "data-focus": "scope",
-      onchange: (e) => { scope = e.target.value; },
-    }, SCOPES.map(([value, label]) => h("option", { value, selected: value === scope }, value === "role" ? `${label} (${role})` : label)));
+  function openAdd() {
+    adding = true;
+    refreshSheet();
+    container.querySelector('[data-focus="add:name"]')?.focus();
+  }
+
+  // Approve ▾: every value at a scope, or (with more than one value) one value at a scope.
+  function approveItems(element) {
+    const set = Object.keys(element.params).sort();
+    const scopes = (param) => SCOPES.map(([value, label]) => ({
+      key: `approve:${param ?? "*"}:${value}`, label: value === "role" ? `${label} (${element.role})` : label,
+      action: act("Failed to approve", () => api.approveElement(detail.id, param ? { param, scope: value } : { scope: value })),
+    }));
+    return [
+      { group: set.length > 1 ? "All values, for" : "Approve for" },
+      ...scopes(null),
+      ...(set.length > 1 ? ["sep", { group: "One value" }, ...set.map((param) => ({ key: `approve-one:${param}`, label: `${param}\u2026`, submenu: () => [{ group: `${param}, for` }, ...scopes(param)] }))] : []),
+    ];
+  }
+
+  function approveBtn(element) {
+    const btn = h("button", {
+      type: "button", class: "btn primary approve-btn", "data-action": "approve",
+      onclick: () => openMenu({ anchor: btn, keymap, win, items: approveItems(element) }),
+    }, ["Approve", chevronDownIcon()]);
+    return btn;
   }
 
   function forkForm() {
@@ -314,6 +330,12 @@ export async function elementsListView(container, { api, params, keymap, rerende
       type: "button", class: "sheet-btn", "data-tip": "More actions", "aria-label": "More actions",
       onclick: () => openMenu({ anchor: more, keymap, win, items: [
         { key: "fork", label: "Fork\u2026", action: () => { forking = true; refreshSheet(); } },
+        ...(Object.keys(element.params).length ? [{
+          key: "remove-value", label: "Remove a value\u2026",
+          submenu: () => Object.keys(element.params).sort().map((name) => ({
+            key: `remove:${name}`, label: `Remove ${name}`, danger: true, action: act(`Failed to remove ${name}`, () => api.unsetElementParam(detail.id, name)),
+          })),
+        }] : []),
         "sep",
         { key: "delete", label: "Delete element", danger: true, action: remove },
       ] }),
@@ -322,18 +344,16 @@ export async function elementsListView(container, { api, params, keymap, rerende
       h("div", { class: "section-title" }, "Values"),
       swatch,
       ...names.map((n) => paramRow(n, diff[n])),
-      addRow(),
+      adding ? addRow() : null,
       h("div", { class: "card-actions approve-bar" }, [
-        h("label", { class: "card-meta" }, ["Approve for ", scopeSelect()]),
-        names.some((n) => element.params[n] !== undefined)
-          ? h("button", { class: "btn primary", "data-action": "approve", onclick: act("Failed to approve", () => api.approveElement(detail.id, { scope })) }, "Approve all")
-          : null,
+        adding ? h("span") : h("button", { type: "button", class: "btn", "data-action": "add-value", onclick: openAdd }, "+ Value"),
+        Object.keys(element.params).length ? approveBtn(element) : null,
       ]),
     ]);
     return {
       title: element.key,
       subtitle: element.fork_reason ? `forked: ${element.fork_reason}` : null,
-      chips: [h("span", { class: "sheet-chip" }, element.state)],
+      chips: [statusMark(element.state)],
       tools: [more],
       sections: [forking ? forkForm() : null, section, usedInSection(usage, previews), historySection(history)],
     };
@@ -413,22 +433,28 @@ export async function elementsListView(container, { api, params, keymap, rerende
     canvas.showSheet();
   }
 
-  // ---- pill: filters ---------------------------------------------------------------------------
-  const filterBtns = FILTERS.map(([value, label]) => h("button", {
-    type: "button", class: "zoom-btn filter-btn", "aria-pressed": String(value === filter),
-    onclick: () => { filter = value; show(list); },
-  }, label));
+  // ---- pill: one filter button; its menu lists every filter with its count ---------------------
+  const filterLabel = h("span");
+  const filterBtn = h("button", {
+    type: "button", class: "zoom-btn filter-btn", "data-tip": "Filter", "data-tip-place": "above", "aria-label": "Filter",
+    onclick: () => openMenu({
+      anchor: filterBtn, keymap, win,
+      items: FILTERS.map(([value, label, test]) => ({
+        key: `filter:${value}`, label, current: value === filter, hint: String(list.filter(test).length),
+        action: () => { filter = value; show(list); },
+      })),
+    }),
+  }, [filterLabel, chevronDownIcon()]);
 
+  // The button names the filter in use, with its count unless it is All.
   function paintFilters() {
-    FILTERS.forEach(([value, label, test], i) => {
-      const n = list.filter(test).length;
-      filterBtns[i].textContent = value === "all" ? label : `${label} ${n}`;
-      filterBtns[i].setAttribute("aria-pressed", String(value === filter));
-    });
+    const [value, label, test] = FILTERS.find(([v]) => v === filter);
+    filterLabel.textContent = value === "all" ? label : `${label} ${list.filter(test).length}`;
+    filterBtn.setAttribute("aria-pressed", String(value !== "all"));
   }
 
   const canvas = createCanvas(container, {
-    keymap, win, help: LIST_HELP, emptyNote, inspector, pillExtras: filterBtns,
+    keymap, win, help: LIST_HELP, emptyNote, inspector, pillExtras: [filterBtn],
     onPick: (id) => pick(id.slice("element:".length)),
   });
 

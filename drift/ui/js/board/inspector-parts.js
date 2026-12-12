@@ -5,6 +5,7 @@
 // and Structure sections, and the decision log.
 
 import { h } from "/ui/js/dom.js";
+import { statusMark } from "/ui/js/board/tiles.js";
 import { dotsIcon } from "/ui/js/icons.js";
 
 export function sheetSection(title, ...children) {
@@ -39,7 +40,7 @@ export function entityHead(entity, { onMore }) {
   return {
     title: entity.name,
     chips: [
-      h("span", { class: "sheet-chip" }, entity.status),
+      statusMark(entity.status),
       entity.needs_review ? h("span", { class: "rv" }, "needs review") : null,
     ],
     tools: [more],

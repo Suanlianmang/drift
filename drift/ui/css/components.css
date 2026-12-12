@@ -4,21 +4,6 @@
   margin-top: var(--space-1);
 }
 
-.badge {
-  display: inline-block;
-  font-size: var(--font-size-sm);
-  font-weight: var(--weight-semibold);
-  padding: 2px var(--space-2);
-  border-radius: 999px;
-  border: 1px solid var(--color-border);
-  color: var(--color-text-muted);
-}
-
-.badge.status-approved, .badge.status-finalised {
-  color: var(--color-text);
-  border-color: var(--color-accent);
-}
-
 .btn {
   font-size: var(--font-size-base);
   font-weight: var(--weight-semibold);
@@ -83,12 +68,10 @@
 }
 .param-row.drift .preferred { color: var(--color-warn); }
 
-/* Elements sheet (views/elements.js): a value row with its approve / remove buttons, the add row,
-   the approve bar, forms, defaults and "Used in" rows. */
-.param-row-edit { grid-template-columns: 72px minmax(0, 1fr) auto; }
-.param-row-edit .preferred { grid-column: 2 / 4; }
-.param-acts { display: flex; gap: 2px; }
-.param-acts .sheet-btn { width: 28px; height: 28px; }
+/* Elements sheet (views/elements.js): a value row, the add row, the "+ Value" / Approve bar, forms,
+   defaults and "Used in" rows. */
+.param-row-edit { grid-template-columns: 72px minmax(0, 1fr); }
+.param-row-edit .preferred { grid-column: 2 / 3; }
 .link-btn {
   padding: 0;
   border: 0;
@@ -107,8 +90,7 @@
 }
 .param-form { grid-template-columns: 1fr; }
 .param-add input,
-.param-form input,
-.scope-select {
+.param-form input {
   min-width: 0;
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--color-border);
@@ -117,7 +99,7 @@
   color: var(--color-text);
   font: inherit;
 }
-.approve-bar label { display: flex; align-items: center; gap: var(--space-2); }
+.approve-btn { display: inline-flex; align-items: center; gap: 6px; }
 .pref-row {
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr) auto;
@@ -135,6 +117,11 @@
   gap: var(--space-2) var(--space-3);
   align-items: center;
   margin-bottom: var(--space-3);
+}
+
+/* A chip is as wide as its name, not the column. */
+.used-rows > .sheet-chip {
+  justify-self: start;
 }
 /* Styles section of a live variant's sheet (board/variant-styles.js): one block per element it uses. */
 .style-element + .style-element { margin-top: var(--space-4); }
@@ -306,16 +293,38 @@
   text-decoration: underline;
 }
 
+/* The caption may run over its frame and the gap after it (arrange.js GAP, 110 world px), no further:
+   it is scaled by 1/s, so its own px are screen px and the slot is (frame + gap) * s of them. */
 .board-caption {
   position: absolute;
   bottom: calc(100% + 12px / var(--s));
   left: 0;
+  max-width: calc((100% + 110px) * var(--s) - 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
   font-weight: var(--weight-semibold);
   color: var(--color-text);
   transform: scale(calc(1 / var(--s)));
   transform-origin: bottom left;
+}
+
+/* Name, size, pill, tools: only the name gives way. */
+.board-caption:has(.cap-name) {
+  display: flex;
+  align-items: center;
+}
+
+.board-caption > * {
+  flex-shrink: 0;
+}
+
+.board-caption > .cap-name {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .board-inspector,
@@ -549,6 +558,14 @@ a.sheet-chip:hover {
   border-radius: 99px;
   box-shadow: 0 2px 10px #0002;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* With the sheet up (420px wide, 12px from the edge) the pill centres on the board left of it. */
+@media (min-width: 601px) {
+  .board.has-sheet:not(.is-focus) .board-zoom {
+    left: calc((100% - 432px) / 2);
+  }
 }
 
 .zoom-btn,
@@ -588,6 +605,11 @@ a.sheet-chip:hover {
   background: var(--color-border);
 }
 
+/* A separator with nothing shown after it goes too (Tidy hides while the lanes are rows). */
+.zoom-sep:has(+ [hidden]:last-child) {
+  display: none;
+}
+
 .board-help-btn {
   position: absolute;
   z-index: 3;
@@ -601,11 +623,14 @@ a.sheet-chip:hover {
   font-weight: var(--weight-semibold);
 }
 
+/* Grows up from the ? button, never past the top pill's band (88px, where the sheet starts too). */
 .board-help {
   bottom: 80px;
   left: 28px;
   width: 340px;
   max-width: calc(100vw - 56px);
+  max-height: calc(100% - 168px);
+  overflow-y: auto;
   padding: var(--space-4);
   border-radius: 16px;
 }
@@ -743,11 +768,27 @@ a.sheet-chip:hover {
   transform-origin: 0 100%;
 }
 
+/* Caption and meta stay within the tile's on-screen width (they are scaled by 1/s); the title gives way. */
+.tile-cap,
+.tile-meta {
+  max-width: calc(100% * var(--s));
+}
+
+.tile-cap > * {
+  flex-shrink: 0;
+}
+
 .tile-cap b {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--color-text);
 }
 
 .tile-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
   top: calc(100% + 8px / var(--s));
   font-size: 12px;
   color: var(--color-text-muted);
@@ -934,9 +975,11 @@ a.sheet-chip:hover {
   font-weight: var(--weight-semibold);
 }
 
-/* The caption is as wide as its frame on screen; the name ellipsizes, then gives way to the number. */
+/* A step's caption spans its frame and the gutter after it (--fg), less a gap before the next caption;
+   the name ellipsizes, then gives way to the number. */
 .board-step .board-caption {
-  width: calc(var(--fw, 1440) * var(--s, 1) * 1px);
+  width: calc((var(--fw, 1440) + var(--fg, 0)) * var(--s, 1) * 1px - 16px);
+  max-width: none;
   container-type: inline-size;
 }
 
@@ -953,7 +996,7 @@ a.sheet-chip:hover {
   min-width: 0;
 }
 
-@container (max-width: 90px) {
+@container (max-width: 64px) {
   .board-step .step-name,
   .board-step .step-again {
     display: none;
@@ -1181,6 +1224,28 @@ path.conn-hit {
   font-weight: var(--weight-semibold);
 }
 
+.zoom-btn[hidden] {
+  display: none;
+}
+
+.filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* The ▾ on the pill's Filter button and the sheet's Approve button. */
+.approve-btn svg,
+.filter-btn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .play-tri {
   width: 0;
   height: 0;
@@ -1205,9 +1270,10 @@ path.conn-hit {
 }
 
 /* ---- elements board (views/elements.js, board/element-sample.js) ---- */
+/* Above the first tile's caption at any zoom: its offset is in screen px (divided by s), as the caption's is. */
 .kind-head {
   position: absolute;
-  top: -44px;
+  top: calc(-46px / var(--s));
   white-space: nowrap;
   font-size: 12px;
   font-weight: var(--weight-semibold);
@@ -1215,7 +1281,7 @@ path.conn-hit {
   text-transform: uppercase;
   color: var(--color-text-muted);
   transform: scale(calc(1 / var(--s)));
-  transform-origin: 0 100%;
+  transform-origin: 0 0;
 }
 
 .st.status-drifted {
@@ -1439,19 +1505,18 @@ path.conn-hit {
   border-radius: 99px;
 }
 
-/* Enter and Details after the caption: shown on hover of the caption or frame, and on the selected frame. */
+/* Enter and Details after the caption: shown on hover and on the selected frame; hidden, they take
+   no room, so the name gets the whole caption. */
 .cap-tools {
-  display: inline-flex;
+  display: none;
   gap: 2px;
   margin-left: 4px;
   vertical-align: middle;
-  opacity: 0;
-  transition: opacity 150ms;
 }
 
 .board-frame:hover .cap-tools,
 .board-frame.selected .cap-tools {
-  opacity: 1;
+  display: inline-flex;
 }
 
 .cap-tool {

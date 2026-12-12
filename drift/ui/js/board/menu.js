@@ -1,4 +1,4 @@
-// board/menu.js — a floating action menu under an anchor button. One at a time.
+// board/menu.js — a floating action menu under (or, without room, above) an anchor button. One at a time.
 // Esc closes it before the board's own Esc ladder runs (keymap scope "menu").
 
 import { h } from "/ui/js/dom.js";
@@ -28,7 +28,10 @@ export function openMenu({ anchor, keymap, items, win = window }) {
     menu.replaceChildren(...rows.map((item) => rowNode(item, pick)));
     const a = anchor.getBoundingClientRect();
     menu.style.left = `${Math.max(8, Math.min(win.innerWidth - menu.offsetWidth - 8, a.left))}px`;
-    menu.style.top = `${Math.max(8, Math.min(win.innerHeight - menu.offsetHeight - 8, a.bottom + 6))}px`;
+    // Under the anchor when it fits, else above it (a pill at the bottom edge), never over the anchor.
+    const below = a.bottom + 6;
+    const fits = below + menu.offsetHeight <= win.innerHeight - 8;
+    menu.style.top = `${fits ? below : Math.max(8, a.top - 6 - menu.offsetHeight)}px`;
   }
 
   async function pick(item) {

@@ -129,9 +129,9 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
     return lanes.some((l) => l.rows().length > 0);
   }
 
-  // Mock B syncTidy: the Tidy button is dimmed while every lane already is a row.
+  // Mock B syncTidy: the Tidy button is there only while some lane is not yet a row.
   function syncTidy() {
-    tidyBtn.disabled = lanes.every((l) => l.isRow());
+    tidyBtn.hidden = lanes.every((l) => l.isRow());
   }
 
   // Mock B tidy: one row per lane, then the whole board glides into view.

@@ -135,10 +135,12 @@ const PROPS = [
   "gap", "font-family", "font-size", "font-weight", "line-height", "letter-spacing", "text-transform", "opacity",
 ];
 
+// The element's data-drift key when it has one (the key already names its role), else tag.class.
 function describe(el) {
   const key = el.getAttribute("data-drift");
+  if (key) return key;
   const cls = el.classList[0];
-  return `${el.tagName.toLowerCase()}${key ? ` ${key}` : cls ? `.${cls}` : ""}`;
+  return `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ""}`;
 }
 
 // What `doc` changes against `base`: [{what, prop, from, to}], element by element in page order while

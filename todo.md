@@ -23,31 +23,33 @@
 - [x] Uninitialised `screens list` → raw traceback instead of "run drift init"
 
 ### P4 Delete dead code (~880 lines)
-- [ ] Unused API routes (`/api/status`, `/api/screen-types`, POST `/api/{kind}`, variant PATCH/DELETE/POST, link-screen DELETE, deltas POST, `/system.md`, screenshot upload) + async/sync split helpers
-- [ ] elements.css cache; `:memory:` machinery; `rows_to_dicts`
-- [ ] Dead fns: `get_screen_tree`, `resolve_param`, `list_deltas_since`, `flows.get_graph`, `check_token_only`, `_file_hash`, `remove_variant` alias
-- [ ] Scan data never read: `shingle`, `structural_signature`, `text_tokens`, `tag_count`, `in_script`; `elements.status`; `variants.screenshot`
-- [ ] SQLite <3.35 RETURNING fallback; `analysis/variant_ids.py`; duplicate error helpers in `cmd_top.py`
-- [ ] `tests/test_list_order.py`: keep only the fresh-vs-migrated schema test
-- [ ] Boundary fixes: SQL outside `db/` (cmd_quality, api stamp); `var_scope` launching the browser; server `print()`; dead constants in `paths.py`; mixed timestamp formats
+- [x] Unused API routes (`/api/status`, `/api/screen-types`, POST `/api/{kind}`, variant PATCH/DELETE/POST, link-screen DELETE, deltas POST, `/system.md`, screenshot upload) + async/sync split helpers
+- [x] elements.css cache; `:memory:` machinery; `rows_to_dicts`
+- [x] Dead fns: `get_screen_tree`, `resolve_param`, `list_deltas_since`, `flows.get_graph`, `check_token_only`, `_file_hash`, `remove_variant` alias
+- [x] Scan data never read: `shingle`, `structural_signature`, `text_tokens`, `tag_count`, `in_script`; `elements.status`; `variants.screenshot`
+- [x] SQLite <3.35 RETURNING fallback; `analysis/variant_ids.py`; duplicate error helpers in `cmd_top.py`
+- [x] `tests/test_list_order.py`: keep only the fresh-vs-migrated schema test
+- [x] Boundary fixes: SQL outside `db/` (cmd_quality, api stamp); `var_scope` launching the browser; server `print()`; dead constants in `paths.py`; mixed timestamp formats
 
 ### P5 UI overlaps
-- [ ] Components caption pill overlaps next name (`components.css:1418`)
-- [ ] Elements group heads overlap tiles with sheet open (`.kind-head` top)
-- [ ] Long tile titles overflow (`.tile-cap`)
-- [ ] Flow step names truncated by invisible `.cap-tools`
-- [ ] Help card covers top pill at 1024x768
-- [ ] Zoom pill slides under side sheet
-- [ ] Add-step menu covers its own pill
+- [x] Components caption pill overlaps next name (captions clamp to frame + gap, name ellipsizes)
+- [x] Elements group heads overlap tiles with sheet open (`.kind-head` top)
+- [ ] Elements: tile meta line touches the next row's caption below ~70% zoom (rowGap 70 world px); more row gap, or hide meta when zoomed out?
+- [x] Long tile titles overflow (`.tile-cap`)
+- [x] Flow step names truncated by invisible `.cap-tools`
+- [x] Help card covers top pill at 1024x768 (capped height, scrolls)
+- [x] Zoom pill slides under side sheet (centres left of the sheet)
+- [x] Add-step menu covers its own pill (menus open above when no room below)
 
 ### P6 UI: design rules and consistency
-- [ ] Destructive actions into ⋯ (remove arrow, arrow ✕, value ✕)
-- [ ] Element sheet ~10 controls; elements bottom pill 8 controls, labels wrap
-- [ ] Hide Tidy instead of disabling; step sheet buttons split left/right, drop "Open screen"
-- [ ] One status renderer (5 styles today); caption click opens sheet on both boards; "Used in" chips stretch
-- [ ] Empty flow: grey board, tile says "no variant", Play enabled
-- [ ] Arrow labels not clickable; `title=` on element sample chips; `1` missing from two help cards
-- [ ] button/primary sample text contrast; mobile flow lane has no names; diff rows repeat role
+- [x] Destructive actions into ⋯ (remove arrow, arrow ✕, value ✕)
+- [x] Elements bottom pill: filters moved into one Filter menu (All ▾), pill now fits beside the sheet at 1024
+- [x] Element sheet: add row behind "+ Value"; per-value ✓ and scope dropdown folded into one Approve ▾ menu (all values or one, at element / role / global)
+- [x] Hide Tidy instead of disabling; step sheet buttons split left/right, drop "Open screen"
+- [x] One status renderer (5 styles today); caption click opens sheet on both boards; "Used in" chips stretch
+- [x] Empty flow: grey board, tile says "no variant", Play enabled
+- [x] Arrow labels not clickable (already worked); `title=` on element sample chips; `1` missing from two help cards
+- [x] button/primary sample text contrast; mobile flow lane has no names; diff rows repeat role
 
 ### P7 drift.md ↔ code
 - [ ] `tree --full` promises variants + last 3 changes (only rationale today)

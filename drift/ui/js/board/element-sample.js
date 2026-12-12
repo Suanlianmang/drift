@@ -11,7 +11,7 @@ const firstEnding = (params, re) => Object.entries(params).find(([name]) => re.t
 function body(params, kind) {
   if (kind === "colour") {
     return Object.entries(params).filter(([, v]) => isColour(v)).map(([name, v]) => {
-      const chip = h("span", { class: "sample-chip", title: name });
+      const chip = h("span", { class: "sample-chip", "data-tip": `${name} ${v}` });
       chip.style.background = v;
       return chip;
     });
@@ -70,7 +70,20 @@ function specimen(params, role) {
     mapped += 1;
   }
   if (params.border === undefined && Object.keys(params).some((n) => /^(border-color|stroke|outline)$/.test(n))) box.style.borderStyle = "solid";
+  // A background with no text colour of its own: dark or light text, whichever reads on it.
+  if (box.style.background && !box.style.color) box.style.color = readableOn(box.style.background);
   return mapped ? box : null;
+}
+
+// "#111" on a light colour, "#fff" on a dark one; the page text colour when the value is not a plain colour.
+function readableOn(value) {
+  const ctx = document.createElement("canvas").getContext("2d");
+  ctx.fillStyle = "#010203";
+  ctx.fillStyle = value;
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(ctx.fillStyle);
+  if (!m || ctx.fillStyle === "#010203") return "";
+  const [r, g, b] = m.slice(1).map((x) => parseInt(x, 16) / 255);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55 ? "#111" : "#fff";
 }
 
 const rows = (params) => Object.entries(params).slice(0, 4).map(([name, v]) => h("span", { class: "sample-row" }, `${name} ${v}`));

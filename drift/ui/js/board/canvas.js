@@ -565,6 +565,8 @@ export function createCanvas(container, {
     if (!it || focusId) return;
     if (onPick) onPick(it.id);
     else select(it.id);
+    // A click on a frame's caption also opens its details, on every board.
+    if (!onPick && e.target.closest?.(".board-caption")) showSheet();
   }
 
   function onDblClick(e) {

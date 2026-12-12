@@ -7,6 +7,7 @@
 // Click an arrow for its sheet. Play (P) opens the flow in a new tab (ui/play.html).
 
 import { h } from "/ui/js/dom.js";
+import { statusMark } from "/ui/js/board/tiles.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
@@ -14,7 +15,7 @@ import { aboutSection, deltaLog, entityHead, sheetSection } from "/ui/js/board/i
 import { flowGrid, flowRoutes } from "/ui/js/board/layout.js";
 import { LANE_GAP } from "/ui/js/board/lanes.js";
 import { openMenu } from "/ui/js/board/menu.js";
-import { closeIcon, dotsIcon, externalIcon } from "/ui/js/icons.js";
+import { dotsIcon, externalIcon } from "/ui/js/icons.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 // Spacing in world px, all from the column gutter (half the widest type, at least 360), so a flow
@@ -100,6 +101,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   const again = (step) => steps().some((s) => s.screen_id === step.screen_id && s.position < step.position);
 
   function play(stepId = null, typeId = null) {
+    if (!steps().length) return;
     const sel = canvas.selectedId();
     const type = laneOf(typeId ?? (sel ? typeOf(sel) : (current.lanes || [])[current.lanes.length - 1]?.type_id));
     const q = new URLSearchParams({ flow: current.id });
@@ -126,8 +128,13 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   // ---- sheets -----------------------------------------------------------------------
   const tag = (wired) => h("span", { class: `flow-tag ${wired === true ? "is-wired" : wired === false ? "is-unwired" : ""}` }, wiredText[wired]);
 
-  function removeBtn(tip, fn) {
-    return h("button", { type: "button", class: "sheet-btn", "data-tip": tip, "aria-label": tip, onclick: fn }, closeIcon());
+  // The sheet's ⋯ button: destructive actions live only here.
+  function moreBtn(items) {
+    const more = h("button", {
+      type: "button", class: "sheet-btn", "data-tip": "More actions", "aria-label": "More actions",
+      onclick: () => openMenu({ anchor: more, keymap, win, items: items() }),
+    }, dotsIcon());
+    return more;
   }
 
   function edgeSheet(edge) {
@@ -153,27 +160,20 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       sections: [
         sheetSection("In the files", ...files),
         sheetSection("Label", label),
-        sheetSection("", h("div", { class: "card-actions" }, [
-          h("button", { class: "btn", onclick: () => { selEdge = null; write("remove arrow", () => api.removeFlowEdge(current.id, edge.id)); } }, "Remove arrow"),
-        ])),
       ],
+      tools: [moreBtn(() => [
+        { label: "Remove arrow", key: "remove", danger: true, action: () => { selEdge = null; return write("remove arrow", () => api.removeFlowEdge(current.id, edge.id)); } },
+      ])],
     };
   }
 
   function stepMore(step, n) {
-    const more = h("button", {
-      type: "button", class: "sheet-btn", "data-tip": "More actions", "aria-label": "More actions",
-      onclick: () => openMenu({
-        anchor: more, keymap, win,
-        items: [
-          { label: "Move earlier", key: "earlier", disabled: n <= 1, action: () => write("move step", () => api.moveFlowStep(current.id, step.id, n - 2)) },
-          { label: "Move later", key: "later", disabled: n >= steps().length, action: () => write("move step", () => api.moveFlowStep(current.id, step.id, n)) },
-          "sep",
-          { label: "Remove step", key: "remove", danger: true, action: () => write("remove step", () => api.removeFlowStep(current.id, step.id)) },
-        ],
-      }),
-    }, dotsIcon());
-    return more;
+    return moreBtn(() => [
+      { label: "Move earlier", key: "earlier", disabled: n <= 1, action: () => write("move step", () => api.moveFlowStep(current.id, step.id, n - 2)) },
+      { label: "Move later", key: "later", disabled: n >= steps().length, action: () => write("move step", () => api.moveFlowStep(current.id, step.id, n)) },
+      "sep",
+      { label: "Remove step", key: "remove", danger: true, action: () => write("remove step", () => api.removeFlowStep(current.id, step.id)) },
+    ]);
   }
 
   function stepSheet(itemId) {
@@ -186,7 +186,6 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       return h("div", { class: "sheet-row is-static flow-row" }, [
         h("button", { type: "button", class: "flow-link", onclick: () => selectEdge(e.id) }, `→ ${b.name}${e.label ? ` “${e.label}”` : ""}`),
         tag(e.wired[String(typeId)]),
-        removeBtn("Remove arrow", () => write("remove arrow", () => api.removeFlowEdge(current.id, e.id))),
       ]);
     });
     const strays = (current.strays || []).filter((x) => x.step_id === step.id && x.type_id === typeId);
@@ -208,7 +207,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     return {
       title: step.name,
       subtitle: `Step ${n} of ${steps().length} · ${lane?.name || ""}`,
-      chips: [h("span", { class: "sheet-chip" }, step.status)],
+      chips: [statusMark(step.status)],
       tools: [
         file ? h("button", { type: "button", class: "sheet-btn", "data-tip": "Open in new tab", "data-key": "↵", "aria-label": "Open in new tab", onclick: () => win.open(`/design/${file}`, "_blank", "noopener") }, externalIcon()) : null,
         stepMore(step, n),
@@ -218,7 +217,6 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
         strays.length ? sheetSection("Links with no arrow", ...strayRows) : null,
         sheetSection("Step", h("div", { class: "card-actions" }, [
           h("button", { class: "btn", onclick: () => play(step.id, typeId) }, "Play from here"),
-          h("button", { class: "btn", onclick: () => navigate("screen", { id: step.screen_id }) }, "Open screen"),
         ])),
       ],
     };
@@ -337,7 +335,8 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     const cols = steps().length ? Math.max(...[...grid.cells.values()].map((c) => c.col)) + 1 : 1;
     const backs = grid.back.length;
     let top = 0;
-    (current.lanes || []).forEach((lane) => {
+    // No steps: no lane bands either, just the empty note on the plain board.
+    (steps().length ? current.lanes || [] : []).forEach((lane) => {
       const rects = new Map();
       let maxY = top + lane.height;
       steps().forEach((s, i) => {
@@ -348,6 +347,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
         rects.set(s.id, r);
         maxY = Math.max(maxY, r.y1);
         const f = frameFor(s, lane, i + 1);
+        f.el.style.setProperty("--fg", gap); // the caption may use the gutter after the frame too
         f.rect = () => r;
         items.push(f);
       });
@@ -370,6 +370,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       Object.assign(el.style, { left: `${band.x0}px`, top: `${band.y0}px`, width: `${band.x1 - band.x0}px`, height: `${band.y1 - band.y0}px` });
     });
     for (const id of [...frames.keys()]) if (!items.some((f) => f.id === id)) { frames.delete(id); frameKey.delete(id); }
+    playBtn.hidden = !steps().length; // nothing to play yet
     canvas.setItems(items);
     drawOverlay();
   }
