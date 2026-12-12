@@ -8,17 +8,25 @@ import { createPill } from "/ui/js/pill.js";
 import { createRouter } from "/ui/js/router.js";
 import { connectSSE } from "/ui/js/sse.js";
 import { store } from "/ui/js/store.js";
-import { elementDetailView, elementsListView } from "/ui/js/views/elements.js";
+import { componentsView } from "/ui/js/views/components.js";
+import { elementsListView } from "/ui/js/views/elements.js";
 import { entityListView } from "/ui/js/views/entities.js";
 import { entityDetailView } from "/ui/js/views/entity-detail.js";
 
+// The old detail routes live on as redirects: a component and an element are lanes / tiles of their tab's one board.
+const redirects = {
+  component: (params) => `#/components?${new URLSearchParams({ focus: params.id ?? "" })}`,
+  element: (params) => `#/elements?${new URLSearchParams({ key: params.key ?? "" })}`,
+};
+const redirectView = (name) => async (container, { params }) => location.replace(redirects[name](params));
+
 const VIEWS = {
   elements: elementsListView,
-  element: elementDetailView,
-  components: entityListView("component", "Components"),
+  components: componentsView,
   screens: entityListView("screen", "Screens"),
   flows: entityListView("flow", "Flows"),
-  component: entityDetailView("component", "Component"),
+  component: redirectView("component"),
+  element: redirectView("element"),
   screen: entityDetailView("screen", "Screen"),
   flow: entityDetailView("flow", "Flow"),
 };

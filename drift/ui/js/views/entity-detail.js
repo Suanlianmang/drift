@@ -1,7 +1,7 @@
-// views/entity-detail.js — #/screen, #/component, #/flow: one entity's detail
-// page. The full-viewport variant board (board/board.js) carries the variants,
-// the side sheet with the entity info and the decision log (d-051); a flow gets
-// its steps board (board/flow.js).
+// views/entity-detail.js — #/screen, #/flow: one entity's detail page. A screen gets the
+// full-viewport variant board (board/board.js) with the side sheet carrying the entity info and
+// the decision log (d-051); a flow gets its steps board (board/flow.js). Components and elements
+// have no detail page: each tab is one board (views/components.js, views/elements.js).
 
 import { createBoard } from "/ui/js/board/board.js";
 import { createFlowBoard } from "/ui/js/board/flow.js";
