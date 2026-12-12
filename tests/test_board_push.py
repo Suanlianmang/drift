@@ -47,14 +47,14 @@ class BoardPush(_core.ZoomHarness):
         self.assertNotIn("error", data, data.get("error"))
         return data
 
-    def _drag(self, scenario, dragged, continuous=True):
+    def _drag(self, scenario, dragged, continuous=True, saves=1):
         # Every move: no overlap, the dragged frame under the pointer, every
         # other frame on its own side of the dragged frame along the axis it
         # was pushed on, and (small steps) no frame jumps; saved once.
         d = self._page(f"board_push_harness.html?s={scenario}")
         self.assertEqual(d["errors"], [], f"{scenario}: page errors")
         self.assertGreater(len(d["trace"]), 0)
-        self.assertEqual(d["writes"], ["PUT /api/screens/1/positions"], "saved once, on pointer-up")
+        self.assertEqual(d["writes"], ["PUT /api/screens/1/positions"] * saves, "saved once per drop")
         start, prev = d["start"], d["start"]
         for k, rects in enumerate(d["trace"]):
             live = [j for j, r in enumerate(rects) if r is not None]
@@ -75,6 +75,7 @@ class BoardPush(_core.ZoomHarness):
                     self.assertLessEqual(jump, step + SLACK, f"{scenario} move {k}: frame {j} jumped {jump:.0f} px (drag moved {step:.0f})")
             prev = rects
         self.up = d["up"]  # rects right after pointer-up
+        self.saved = d["saved"]  # [x, y] per frame, per PUT
         return start, d["trace"], d["end"]
 
     def _own_side(self, scenario, k, start, rects, m):
@@ -200,6 +201,37 @@ class BoardPush(_core.ZoomHarness):
         self.assertGreater(self.up[1][0], start[1][0], "B was home before the drop (nothing to glide)")
         self.assertEqual(end[1], start[1], "B did not get home after the drop")
 
+    def test_out_and_back_at_45_degrees_never_jumps(self):
+        # Verifier round 2: A out at 45 deg under B's corner and straight back. B,
+        # pushed right and gliding home, is met again from below: it is pushed up
+        # by what A moves (per-move bound in _drag), never flung past A.
+        start, trace, end = self._drag("outback45", 0)
+        self.assertGreater(max(r[1][0] for r in trace), start[1][0], "B was never pushed")
+        self.assertEqual(end, start)
+
+    def test_regrab_while_frames_glide_home_saves_them_home(self):
+        # Dropped while B glides home, grabbed again at once and nudged: B is
+        # brought home at the re-grab (saved), and the second drop saves it home too.
+        start, trace, end = self._drag("regrab", 0, saves=2)
+        self.assertGreater(self.up[1][0], start[1][0], "B was home before the drop (nothing to glide)")
+        self.assertEqual(end[1], start[1], "B stranded off home")
+        self.assertEqual(self.saved[0][1], start[1][:2])
+        for j, r in enumerate(end):
+            for a in (0, 1):
+                self.assertAlmostEqual(self.saved[-1][j][a], r[a], delta=EPS, msg="saved layout is not the settled one")
+
+    def test_leaving_the_view_mid_glide_still_saves_once(self):
+        start, trace, _ = self._drag("leave", 0)
+        self.assertGreater(self.up[1][0], start[1][0], "B was home before the drop (nothing to glide)")
+        self.assertEqual(self.saved[0][1], start[1][:2], "B not saved home")
+
+    def test_drop_with_a_glide_step_pending_raises_nothing(self):
+        # The last move snaps home in one jump with a glide step still queued;
+        # the drop settles and saves, and the queued step must not throw (_drag
+        # checks uncaught errors, incl. from animation-frame callbacks).
+        start, trace, end = self._drag("snapback", 0, continuous=False)
+        self.assertEqual(end, start)
+
     def test_variant_added_mid_drag_is_laid_out_and_the_drag_goes_on(self):
         start, trace, _ = self._drag("sseAdd", 0)
         self.assertIsNone(trace[0][3])
@@ -231,6 +263,17 @@ class BoardPush(_core.ZoomHarness):
         self.assertTrue(d["nearOk"]["slide"], "sliding past a near frame moved it")
         self.assertTrue(d["nearOk"]["one"], "a 1 px push did not move the near frame 1 px")
 
+    def test_wiggly_drags_never_need_the_fallback_and_never_jump(self):
+        # Straight, out-and-back, circling, back-and-forth and random-walk paths
+        # in 6 screen px moves at zooms 0.1..1 over 4 layouts (pure API).
+        d = self._page("arrange_drag_harness.html")
+        self.assertEqual(set(d["paths"]), {"straight", "outback", "circle", "backforth", "walk"})
+        for kind, r in d["paths"].items():
+            self.assertGreater(r["drags"], 0)
+            self.assertEqual(r["forced"], 0, f"{kind}: {r['forced']} of {r['drags']} drags needed settle()")
+            self.assertEqual(r["overlap"], 0, f"{kind}: overlap")
+            self.assertLessEqual(r["worst"], SLACK, f"{kind}: a frame jumped {r['worst']} px more than the drag")
+
     def test_push_always_terminates_without_overlap(self):
         # Fuzzed drag sequences (small and huge steps, fractional zoom) on the pure
         # API: every call returns, no overlap ever, a pushed frame is off its start
@@ -239,11 +282,9 @@ class BoardPush(_core.ZoomHarness):
         self.assertEqual(d["runs"], 600)
         self.assertIsNone(d["lagAt"], "a drag step stalled (push bound hit)")
         self.assertIsNone(d["jumpAt"], "a small pointer step made a frame jump")
-        # settle() (may jump) only when the drag circles back onto a frame pushed
-        # on the other axis; rare even in random zigzags
-        self.assertLess(d["forcedMoves"], d["smallMoves"] / 200, "settle() fallback is not rare")
+        # settle() is a safety net for huge pointer jumps only
+        self.assertEqual(d["forcedMoves"], 0, f"settle() ran in {d['forcedMoves']} of {d['smallMoves']} small moves")
         self.assertIsNone(d["overlapAt"])
-        self.assertIsNone(d["twoAxes"])
         self.assertFalse(d["t044Overlap"])
         self.assertFalse(d["mutated"])
         # a dropped frame closer than the gap is not shoved by the next relayout

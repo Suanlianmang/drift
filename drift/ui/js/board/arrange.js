@@ -33,35 +33,40 @@ export function anyOverlap(rects, gap = 0) {
 //   1. push: a frame a pusher approaches is moved along ONE axis, away from
 //      the pusher, by just what keeps their clearance; pushed frames push in
 //      turn (chain). Nothing else moves.
-//   2. return: every pushed frame slides back toward its drag-start spot as
-//      far as free space allows, never past that spot (d-061), at most
-//      (sub-step length + RET) px per sub-step.
+//   2. return: every displaced frame slides back toward its drag-start spot,
+//      on each axis it is off, as far as free space allows, never past that
+//      spot (d-061); at most (travel + RET) px per dragTo call in all.
 // Contact (see `contact`): a pusher approaches frame r along an axis when they
 // were apart along it before the sub-step, really overlap across it after, and
 // their clearance along it dropped below what is kept: min(gap, clearance
 // before) along the pusher's own motion axis (the drag heading, or a chain
-// frame's push axis), TOUCH (1 px) along the other axis (so a frame the drag only slides
-// past is never moved; only a real overlap pushes it). If both axes qualify
-// (a corner), the one needing the smaller move wins. Each push therefore moves
-// a frame no further than the pusher moved this sub-step (+ GROW for a frame
-// already pushed, whose clearance widens back toward the gap): no teleport.
-// A frame's push axis is frozen at first contact and forgotten once it is back
-// at its start. Every loop is bounded; if the chain push hits its bound, or a
-// frame frozen on one axis is overlapped along the other, settle() resolves
-// that sub-step instead, so the drag never stalls and never overlaps.
+// frame's push axis), TOUCH (1 px) along the other axis (so a frame the drag
+// only slides past is never moved; only a real overlap pushes it). If both
+// axes qualify (a corner), the one needing the smaller move wins. Each push
+// therefore moves a frame no further than the pusher moved this sub-step
+// (+ a share of GROW for a frame already off its start on that axis, whose
+// clearance widens back toward the gap): no teleport. The push axis is chosen
+// per contact, not frozen: a frame pushed sideways and met again from below
+// (the drag came back) is pushed up by what the drag moved, and is then off
+// its start on both axes until it slides home. Every loop is bounded; if the
+// chain push hits its bound (only seen with huge pointer jumps), settle()
+// resolves that sub-step instead (state.forced), so the drag never stalls and
+// never overlaps.
 
 const STEP = 40; // max world px per sub-step: a frame can never be jumped over
 const LEASH = 80; // heading = dominant axis of the last LEASH px of travel; < GAP, so a turn
 // registers before the frame turned into is reached
-const GROW = 8; // a pushed frame's clearance to its pusher widens by at most this per sub-step
-const RET = 40; // a returning frame moves at most (sub-step length + RET) per sub-step
+const GROW = 8; // per dragTo call, a pushed frame's clearance to its pusher widens by at most this
+const RET = 40; // per dragTo call, a returning frame moves at most (drag travel + RET)
 const TOUCH = 1; // least clearance a push keeps: frames never share an edge (float-safe)
 const EPS = 1e-6;
+const AXES = ["x", "y"];
 
 const lo = (r, axis) => (axis === "x" ? r.x0 : r.y0);
 const hi = (r, axis) => (axis === "x" ? r.x1 : r.y1);
 const cross = (axis) => (axis === "x" ? "y" : "x");
 const size = (r, axis) => hi(r, axis) - lo(r, axis);
+const off = (r, b, axis) => Math.abs(lo(r, axis) - lo(b, axis)) > EPS; // r is off its start b on axis
 
 function shifted(r, axis, to) {
   const d = to - lo(r, axis);
@@ -96,37 +101,33 @@ function overlapsAcross(p, r, axis) {
 // Push of frame r along `axis` by a pusher that moved from `from` to `to`, or
 // null if this is no contact on that axis. `kept` = clearance the pusher keeps
 // on that axis; `by` = how far r must move (away from the pusher, side s).
-function contactOn(from, to, r, axis, motion, pushed, gap) {
+// `grow`: how much kept may exceed the clearance before, for a frame already off
+// its start on this axis (so dropped-close or corner-pushed frames re-space).
+function contactOn(from, to, r, axis, motion, grow, gap) {
   const s = sideOf(from, r, axis);
   const before = sepOn(from, r, axis, s);
   if (before < -EPS) return null; // overlapping along it already: not an approach on this axis
   if (!overlapsAcross(to, r, axis)) return null;
   const now = sepOn(to, r, axis, s);
   if (now >= before - EPS) return null; // not approaching
-  const kept = axis === motion || pushed ? Math.min(gap, Math.max(TOUCH, before + (pushed ? GROW : 0))) : TOUCH;
+  const kept = axis === motion || grow > 0 ? Math.min(gap, Math.max(TOUCH, before + grow)) : TOUCH;
   if (now >= kept - EPS) return null;
   return { axis, s, by: kept - now };
 }
 
-// The push a pusher (moving along `motion`) gives frame r, whose frozen push
-// axis is `frozen` (null if not pushed): the axis needing the smaller move;
-// { clash: true } if r would be overlapped along the axis it may not move on.
-function contact(from, to, r, motion, frozen, gap) {
-  const hits = ["x", "y"].map((a) => contactOn(from, to, r, a, motion, frozen !== null, gap)).filter(Boolean);
-  if (frozen === null) {
-    hits.sort((a, b) => a.by - b.by || (a.axis === motion ? -1 : 1));
-    return hits[0] || null;
-  }
-  const own = hits.find((h) => h.axis === frozen);
-  if (own) return own;
-  const other = hits.find((h) => h.axis !== frozen);
-  if (other && sepOn(to, r, other.axis, other.s) < -EPS) return { clash: true };
-  return null;
+// The push a pusher (moving along `motion`) gives frame r (start b): the axis
+// needing the smaller move, ties to the motion axis; null if none.
+function contact(from, to, r, b, motion, grow, gap) {
+  const hits = AXES.map((a) => contactOn(from, to, r, a, motion, off(r, b, a) ? grow : 0, gap)).filter(Boolean);
+  hits.sort((p, q) => p.by - q.by || (p.axis === motion ? -1 : 1));
+  return hits[0] || null;
 }
 
 // Step 1: chain push from the dragged frame `mi`, which just moved from `prev`
-// along heading `motion`. Returns false if the bound is hit or a frame clashes.
-function pushChain(out, dirs, mi, prev, motion, gap) {
+// along heading `motion`. A push is taken off the frame's return allowance
+// `left`, so push + return in one call stay within it. Returns false if the
+// bound is hit.
+function pushChain(out, base, left, mi, prev, motion, grow, gap) {
   const n = out.length;
   const queue = [{ p: mi, from: prev, motion }];
   for (let guard = 0; queue.length; guard++) {
@@ -134,39 +135,42 @@ function pushChain(out, dirs, mi, prev, motion, gap) {
     const q = queue.shift();
     for (let j = 0; j < n; j++) {
       if (j === mi || j === q.p) continue;
-      const hit = contact(q.from, out[q.p], out[j], q.motion, dirs[j], gap);
+      const hit = contact(q.from, out[q.p], out[j], base[j], q.motion, grow, gap);
       if (!hit) continue;
-      if (hit.clash) return false;
       const was = out[j];
       out[j] = shifted(was, hit.axis, lo(was, hit.axis) + hit.s * hit.by);
-      dirs[j] = hit.axis;
+      left[j] -= hit.by;
       queue.push({ p: j, from: was, motion: hit.axis });
     }
   }
   return true;
 }
 
-// Fallback for a sub-step pushChain cannot do: frames are placed
-// nearest-to-the-dragged-frame first, each moved along its axis (frozen, else
-// the heading's), one way only (away from the first frame it hits), past every
+// Safety net for a sub-step pushChain cannot do (its bound hit): frames are
+// placed nearest-to-the-dragged-frame first; each is moved one way along one
+// axis (the smaller way out of the first placed frame it overlaps), past every
 // placed frame it overlaps. Moving one way, a frame never meets a frame it has
 // passed, so this ends after at most n moves per frame and leaves no overlap.
-function settle(out, dirs, mi, motion, gap) {
+function settle(out, mi, gap) {
   const c = (r, a) => (lo(r, a) + hi(r, a)) / 2;
-  const order = out.map((_, j) => j).filter((j) => j !== mi)
-    .sort((a, b) => Math.hypot(c(out[a], "x") - c(out[mi], "x"), c(out[a], "y") - c(out[mi], "y"))
-      - Math.hypot(c(out[b], "x") - c(out[mi], "x"), c(out[b], "y") - c(out[mi], "y")) || a - b);
+  const dist = (j) => Math.hypot(c(out[j], "x") - c(out[mi], "x"), c(out[j], "y") - c(out[mi], "y"));
+  const order = out.map((_, j) => j).filter((j) => j !== mi).sort((a, b) => dist(a) - dist(b) || a - b);
   const placed = [mi];
   for (const j of order) {
-    const axis = dirs[j] || motion;
-    let s = 0;
+    let way = null;
     for (let t = 0; t <= placed.length; t++) {
       const hit = placed.find((k) => overlaps(out[j], out[k]));
       if (hit === undefined) break;
-      if (s === 0) s = c(out[j], axis) < c(out[hit], axis) ? -1 : 1;
+      if (!way) {
+        const ways = AXES.map((axis) => {
+          const s = c(out[j], axis) < c(out[hit], axis) ? -1 : 1;
+          return { axis, s, by: s > 0 ? hi(out[hit], axis) - lo(out[j], axis) : hi(out[j], axis) - lo(out[hit], axis) };
+        });
+        way = ways[0].by <= ways[1].by ? ways[0] : ways[1];
+      }
+      const { axis, s } = way;
       const to = s > 0 ? hi(out[hit], axis) + gap : lo(out[hit], axis) - gap - size(out[j], axis);
       out[j] = shifted(out[j], axis, s > 0 ? Math.max(to, lo(out[j], axis)) : Math.min(to, lo(out[j], axis)));
-      dirs[j] = axis;
     }
     placed.push(j);
   }
@@ -180,8 +184,8 @@ function homeGap(base, j, k, axis, gap) {
   return Math.min(gap, Math.max(0, d));
 }
 
-// Where pushed frame j may slide to, toward its start along its axis: as far
-// as frames across its path allow, never past its start.
+// Where frame j may slide to, toward its start along axis: as far as frames
+// across its path allow, never past its start.
 function returnSpot(out, base, axis, j, gap) {
   const r = out[j];
   const cur = lo(r, axis);
@@ -196,18 +200,20 @@ function returnSpot(out, base, axis, j, gap) {
   return home < cur ? Math.min(to, cur) : Math.max(to, cur);
 }
 
-// Step 2: pushed frames slide back toward their start, at most `limit` px
-// each, nearest-to-start first. Returns true if no frame was held by `limit`.
-function returnPushed(out, base, dirs, gap, limit) {
+// Step 2: displaced frames slide back toward their start on each axis they
+// are off, nearest-to-start first; `left[j]`: px frame j may still move this
+// call (spent here). Returns true if no frame was held back by its allowance.
+function returnPushed(out, base, mi, gap, left) {
   const n = out.length;
-  const left = out.map(() => limit);
   let free = true;
-  for (let pass = 0; pass <= n; pass++) {
+  for (let pass = 0; pass <= 2 * n; pass++) {
     let moved = false;
-    const order = out.map((_, j) => j).filter((j) => dirs[j])
-      .sort((a, b) => Math.abs(lo(out[a], dirs[a]) - lo(base[a], dirs[a])) - Math.abs(lo(out[b], dirs[b]) - lo(base[b], dirs[b])) || a - b);
-    for (const j of order) {
-      const axis = dirs[j];
+    const todo = [];
+    out.forEach((r, j) => AXES.forEach((axis) => j !== mi && off(r, base[j], axis) && todo.push({ j, axis })));
+    const dist = (t) => Math.abs(lo(out[t.j], t.axis) - lo(base[t.j], t.axis));
+    todo.sort((a, b) => dist(a) - dist(b) || a.j - b.j);
+    free = true;
+    for (const { j, axis } of todo) {
       const cur = lo(out[j], axis);
       const want = returnSpot(out, base, axis, j, gap);
       const to = cur + Math.max(-left[j], Math.min(left[j], want - cur));
@@ -217,10 +223,7 @@ function returnPushed(out, base, dirs, gap, limit) {
         left[j] -= Math.abs(to - cur);
         moved = true;
       }
-      if (Math.abs(lo(out[j], axis) - lo(base[j], axis)) <= EPS) {
-        out[j] = { ...base[j] };
-        dirs[j] = null;
-      }
+      if (!off(out[j], base[j], "x") && !off(out[j], base[j], "y")) out[j] = { ...base[j] };
     }
     if (!moved) return free;
   }
@@ -233,7 +236,7 @@ export function dragStart(rects, i) {
   need(Number.isInteger(i) && i >= 0 && i < rects.length, `drag index out of range: ${i}`);
   const base = rects.map((r) => ({ ...r }));
   return {
-    i, base, rects: base.map((r) => ({ ...r })), dirs: base.map(() => null),
+    i, base, rects: base.map((r) => ({ ...r })),
     at: { x: base[i].x0, y: base[i].y0 }, trail: { x: base[i].x0, y: base[i].y0 },
     heading: { axis: "x", s: 1 }, settled: true, forced: false,
   };
@@ -243,7 +246,8 @@ export function dragStart(rects, i) {
 // state. state.settled is false while a released frame is still sliding home:
 // call dragTo again with the same delta (e.g. once per animation frame) to go on.
 // state.forced is true if settle() had to resolve a sub-step of this call (the
-// one place a frame may move further than its pusher did).
+// one place a frame may move further than its pusher did; never expected for
+// pointer steps under STEP px).
 export function dragTo(state, dx, dy, { gap = GAP } = {}) {
   need(Number.isFinite(dx) && Number.isFinite(dy), "drag delta must be finite");
   const { i, base } = state;
@@ -254,36 +258,38 @@ export function dragTo(state, dx, dy, { gap = GAP } = {}) {
   if (len > LEASH) trail = { x: to.x - (v.x * LEASH) / len, y: to.y - (v.y * LEASH) / len };
   const heading = dominant(to.x - trail.x, to.y - trail.y, state.heading);
   let out = state.rects.map((r) => ({ ...r }));
-  let dirs = state.dirs.slice();
   let settled = true;
   let forced = false;
   const travel = Math.hypot(to.x - state.at.x, to.y - state.at.y);
   const steps = Math.min(10000, Math.max(1, Math.ceil(travel / STEP)));
+  const left = out.map(() => travel + RET); // return allowance for this whole call
   for (let k = 1; k <= steps; k++) {
     const nx = state.at.x + ((to.x - state.at.x) * k) / steps;
     const ny = state.at.y + ((to.y - state.at.y) * k) / steps;
     let next = out.map((r) => ({ ...r }));
-    let nextDirs = dirs.slice();
     next[i] = moveTo(base[i], nx, ny);
-    if (!pushChain(next, nextDirs, i, out[i], heading.axis, gap)) {
+    const leftWas = left.slice();
+    if (!pushChain(next, base, left, i, out[i], heading.axis, GROW / steps, gap)) {
+      leftWas.forEach((v2, j) => { left[j] = v2; });
       next = out.map((r) => ({ ...r }));
-      nextDirs = dirs.slice();
       next[i] = moveTo(base[i], nx, ny);
-      settle(next, nextDirs, i, heading.axis, gap);
+      settle(next, i, gap);
       forced = true;
     }
-    settled = returnPushed(next, base, nextDirs, gap, travel / steps + RET);
+    // spread the allowance over the sub-steps: what a sub-step may use so far
+    const share = out.map((_, j) => Math.max(0, left[j] - ((travel + RET) * (steps - k)) / steps));
+    const spent = share.slice();
+    settled = returnPushed(next, base, i, gap, spent);
+    spent.forEach((v2, j) => { left[j] -= share[j] - v2; });
     out = next;
-    dirs = nextDirs;
   }
-  return { i, base, rects: out, dirs, at: { x: out[i].x0, y: out[i].y0 }, trail, heading, settled, forced };
+  return { i, base, rects: out, at: { x: out[i].x0, y: out[i].y0 }, trail, heading, settled, forced };
 }
 
 // Carry a drag over to a new frame list (frames added, removed or resized
 // mid-drag). rects: the new layout; from[k]: frame k's index in the old state,
 // or -1 for a new frame (its start is where it is now); i: the dragged frame.
-// A frame's start moves with it if the relayout moved it, so its offset from
-// its start stays on one axis.
+// A frame's start moves with it if the relayout moved it.
 export function dragRekey(state, rects, from, i) {
   need(Array.isArray(rects) && Array.isArray(from) && from.length === rects.length, "from must map every rect");
   need(from.every((f) => Number.isInteger(f) && f >= -1 && f < state.base.length), "from holds old indexes or -1");
@@ -294,8 +300,7 @@ export function dragRekey(state, rects, from, i) {
     const was = state.rects[f];
     return moveTo(r, state.base[f].x0 + (r.x0 - was.x0), state.base[f].y0 + (r.y0 - was.y0));
   });
-  const dirs = from.map((f) => (f < 0 ? null : state.dirs[f]));
-  return { ...state, i, base, rects: rects.map((r) => ({ ...r })), dirs, at: { x: rects[i].x0, y: rects[i].y0 } };
+  return { ...state, i, base, rects: rects.map((r) => ({ ...r })), at: { x: rects[i].x0, y: rects[i].y0 } };
 }
 
 // Height changes: frames in (y0, x0, index) order that overlap one placed

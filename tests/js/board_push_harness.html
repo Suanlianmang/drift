@@ -30,6 +30,15 @@ const SCEN = {
   near: { pos: [[0, 0], [1500, 0], [3100, 2000]], drag: 0, path: [[0, 400], [0, 0]], step: 6 },
   // pushing at a corner, then sliding off sideways: the released frame glides home after the drop
   release: { pos: [[0, 0], [1550, 0]], drag: 0, path: [[700, 0], [700, 960]], step: 6 },
+  // same, then grabbed again at once while B still glides, nudged and dropped
+  regrab: { pos: [[0, 0], [1550, 0]], drag: 0, path: [[700, 0], [700, 960]], step: 6, after: "regrab" },
+  // same, then the view is left at once while B still glides
+  leave: { pos: [[0, 0], [1550, 0]], drag: 0, path: [[700, 0], [700, 960]], step: 6, after: "leave" },
+  // same, but the last move snaps straight back home: dropped settled with a glide step pending
+  snapback: { pos: [[0, 0], [1550, 0]], drag: 0, path: [[700, 0], [700, 960], [0, 0, 1e6]], step: 6 },
+  // A out at 45 degrees under B's corner and straight back: B, pushed sideways and still
+  // gliding home, is met again from below (verifier round 2 repro)
+  outback45: { pos: [[0, 0], [1550, 0]], drag: 0, path: [[940, 940], [0, 0]], step: 6 },
   // mid-drag live reloads: a variant added / one before the dragged one removed / a frame grows
   sseAdd: { pos: [[0, 0], [1550, 0], [3100, 0]], drag: 0, path: [[500, 0], [900, 0]], step: 6,
     event: { kind: "add", pos: [0, 2000] } },
@@ -40,6 +49,7 @@ const SCEN = {
 };
 const errors = [];
 window.addEventListener("error", (e) => errors.push(String(e.error && e.error.stack || e.message)));
+window.addEventListener("unhandledrejection", (e) => errors.push(String(e.reason && e.reason.stack || e.reason)));
 try {
   const sc = SCEN[new URLSearchParams(location.search).get("s")];
   localStorage.clear(); // tests/js/design/grow.html?<label> is as tall as localStorage "h:<label>", else 900
@@ -48,8 +58,13 @@ try {
   const ent = { id: 1, name: "Home", status: "exploring", hypothesis: "H", focus: "F", rationale: "R",
     variants: sc.pos.map(([x, y], k) => variant(k, x, y)) };
   const writes = [];
+  const saved = []; // positions of each PUT, in label order
   window.fetch = async (url, opts = {}) => {
     if ((opts.method || "GET") !== "GET") writes.push(`${opts.method} ${url}`);
+    if (opts.method === "PUT") {
+      const rows = JSON.parse(opts.body).positions;
+      saved.push(ent.variants.map((v) => { const r = rows.find((q) => q.variant_id === v.id); return r ? [r.x, r.y] : null; }));
+    }
     const body = /deltas/.test(url) ? [] : /\/api\/screens\/1$/.test(url) ? JSON.parse(JSON.stringify(ent)) : {};
     return { ok: true, status: 200, json: async () => body };
   };
@@ -93,13 +108,13 @@ try {
   const events = []; // trace indexes right after a live event
   ev("pointerdown", x0, y0, el0);
   let at = [0, 0]; // screen px from drag start
-  for (const [leg, [wx, wy]] of sc.path.entries()) {
+  for (const [leg, [wx, wy, legStep]] of sc.path.entries()) {
     if (sc.event && leg === 1) {
       await liveEvent(sc.event);
       events.push(trace.length);
     }
     const goal = [wx * scale, wy * scale];
-    const n = Math.max(1, Math.ceil(Math.hypot(goal[0] - at[0], goal[1] - at[1]) / sc.step));
+    const n = Math.max(1, Math.ceil(Math.hypot(goal[0] - at[0], goal[1] - at[1]) / (legStep || sc.step)));
     const from = at;
     for (let k = 1; k <= n; k++) {
       at = [from[0] + (goal[0] - from[0]) * k / n, from[1] + (goal[1] - from[1]) * k / n];
@@ -110,10 +125,17 @@ try {
   }
   ev("pointerup", x0 + at[0], y0 + at[1]);
   const up = read();
+  if (sc.after === "regrab") {
+    ev("pointerdown", x0 + at[0], y0 + at[1], el0);
+    for (let k = 1; k <= 4; k++) ev("pointermove", x0 + at[0] + 5 * k, y0 + at[1] + 5 * k);
+    ev("pointerup", x0 + at[0] + 20, y0 + at[1] + 20);
+  }
+  if (sc.after === "leave") location.hash = "#/screens";
   // the drop saves once released frames are home (they glide, ~60 steps/s)
-  for (let t = 0; t < 60 && !writes.length; t++) await new Promise((r) => setTimeout(r, 50));
+  const saves = sc.after === "regrab" ? 2 : 1;
+  for (let t = 0; t < 60 && writes.length < saves; t++) await new Promise((r) => setTimeout(r, 50));
   await new Promise((r) => setTimeout(r, 100));
   out.textContent = JSON.stringify({ scale, labels, start: start.concat(labels.slice(start.length).map(() => null)),
-    trace: trace.map((t) => t.concat(labels.slice(t.length).map(() => null))), want, events, up, end: read(), writes, errors });
+    trace: trace.map((t) => t.concat(labels.slice(t.length).map(() => null))), want, events, up, end: read(), writes, saved, errors });
 } catch (e) { out.textContent = JSON.stringify({ error: String(e && e.stack || e) }); }
 </script></body></html>

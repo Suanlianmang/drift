@@ -115,6 +115,23 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     drag = null;
   }
 
+  // The drag is over: forget it and save the layout once.
+  function endDrag() {
+    stopDrag();
+    lane = laneBounds(rects);
+    drawLane();
+    savePositions();
+  }
+
+  // The pointer is up but frames still glide home, and the board must move on
+  // (a new grab, leaving the view): bring them home at once and save.
+  function finishGlide() {
+    for (let k = 0; k < 10000 && !drag.state.settled; k++) drag.state = dragTo(drag.state, drag.dx, drag.dy);
+    apply(drag.state.rects, true);
+    placeAll();
+    endDrag();
+  }
+
   function dragStep() {
     drag.state = dragTo(drag.state, drag.dx, drag.dy);
     apply(drag.state.rects, true);
@@ -128,6 +145,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     if (!drag.state.settled) {
       if (!drag.raf) {
         drag.raf = win.requestAnimationFrame(() => {
+          if (!drag) return;
           drag.raf = 0;
           dragStep();
           settleDrag();
@@ -135,16 +153,13 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
       }
       return;
     }
-    if (!drag.released) return;
-    drag = null;
-    lane = laneBounds(rects);
-    drawLane();
-    savePositions();
+    if (drag.released) endDrag();
   }
 
   const dragItems = {
     start(id) {
-      stopDrag(); // a new drag takes over one still settling; it saves at its own end
+      if (drag?.released) finishGlide(); // grabbed again while frames still glide home
+      stopDrag();
       drag = { id, ids: order.map((f) => f.id), state: dragStart(rects, order.findIndex((f) => f.id === id)), dx: 0, dy: 0, released: false, raf: 0 };
     },
     move(id, dx, dy) {
@@ -272,5 +287,10 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     for (const f of frames.values()) if (files.includes(f.file)) f.reload();
   }
 
-  return { design, data, elements() {}, dispose() { stopDrag(); unbindKeys(); canvas.dispose(); } };
+  return { design, data, elements() {}, dispose() {
+    if (drag?.released) finishGlide(); // the drop is saved even if the view goes mid-glide
+    stopDrag();
+    unbindKeys();
+    canvas.dispose();
+  } };
 }
