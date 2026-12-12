@@ -8,7 +8,7 @@ drift also tracks **element identities** — shared visual properties (`data-dri
 
 ## Install
 
-Requires Python 3.11+. No external dependencies (stdlib only).
+Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/). The installer creates a venv at `~/.drift/venv` with drift's dependencies and downloads Playwright's Chromium (used for screenshots and lint).
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Suanlianmang/drift/main/get.sh | bash
@@ -67,10 +67,11 @@ drift/
   analysis/        scan (selectolax), css (tinycss2), lint, var_scope — str -> result functions;
                    var_scope asks the browser which elements a selector hits
   capture/         browser.py — every headless-browser job (screenshots, lint matching), through Playwright
-  server/          app.py (router/socket glue), api.py (pure handle(method,path,query,body)),
-                   static.py, inline.py, sse.py
-  cli/             Typer app: common.py (command wrapper), cmd_*.py per command group, render.py (Rich)
-                   (owns all terminal output)
+  server/          Starlette app run by uvicorn: app.py (routes, origin check, serve()), api.py (JSON
+                   endpoints), static.py + inline.py (design files: includes, elements.css), sse.py
+                   (live reload via watchfiles), liveness.py (per-project server lock)
+  cli/             Typer app: common.py (command wrapper), cmd_*.py per command group,
+                   render.py (Rich; owns all terminal output)
   ui/              index.html, css/, js/ — native ES modules, hash router, no build step
 ```
 
@@ -102,7 +103,7 @@ Contributors use [uv](https://docs.astral.sh/uv/). Users install with the comman
 ```sh
 uv sync                                                  # create .venv from pyproject.toml
 uv run playwright install chromium                       # once: the browser for screenshots and tests
-uv run python -m unittest discover -s tests -t .         # drag/push rules
+uv run python -m unittest discover -s tests -t .         # all tests: board drag/push rules + one end-to-end CLI run (~1 min)
 uv run --project <repo> drift serve                      # dev server, run from a scratch project dir
 ```
 
