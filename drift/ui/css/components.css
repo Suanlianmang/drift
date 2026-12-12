@@ -754,9 +754,16 @@ path.conn {
   color: var(--color-text);
 }
 
-/* The empty frame's note stays on one line at screen size, like mock B's stub. */
+/* The empty frame's note stays on one line at screen size, like mock B's stub,
+   but never wider than the frame: zoomed far out it shrinks with the frame.
+   --note-ch is the note's length; a character is about 0.55em, so 150cqi / ch
+   keeps the line within about 82% of the frame width, whatever the type name. */
+.board-frame-empty .board-shot {
+  container-type: inline-size;
+}
+
 .board-frame-empty .frame-none {
-  font-size: calc(15px / var(--s));
+  font-size: min(calc(15px / var(--s)), calc(150cqi / var(--note-ch, 20)));
   white-space: nowrap;
 }
 

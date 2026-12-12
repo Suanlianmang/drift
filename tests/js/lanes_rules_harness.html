@@ -1,0 +1,102 @@
+<!doctype html>
+<html><head><link rel="stylesheet" href="/ui/css/reset.css"><link rel="stylesheet" href="/ui/css/tokens.css"><link rel="stylesheet" href="/ui/css/layout.css"><link rel="stylesheet" href="/ui/css/components.css"></head><body><pre id="result">pending</pre>
+<script type="module">
+// Rule harness for d-081 (frames at exact type size) and the mock B lane extent
+// (every screen-type lane band holds its origin frame [0,W]x[0,H] plus 60px pad,
+// grows only during a drag, never shrinks past that floor, and all bands share
+// one left edge). Seeded random positions; the same cases every run.
+const out = document.getElementById("result");
+try {
+  const { createLane } = await import("/ui/js/board/lane.js");
+  const { createBoard } = await import("/ui/js/board/board.js");
+  const { createKeymap } = await import("/ui/js/keys.js");
+  let s = 4242;
+  const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  const pick = (a) => a[Math.floor(rnd() * a.length)];
+  const TYPES = [[1280, 800], [375, 667], [768, 1024], [1440, 900], [390, 844]];
+  const PAD = 60;
+  const holdsFloor = (b, w, h) => b !== null && b.x0 <= -PAD && b.y0 <= -PAD && b.x1 >= w + PAD && b.y1 >= h + PAD;
+  const within = (a, b) => b.x0 <= a.x0 && b.y0 <= a.y0 && b.x1 >= a.x1 && b.y1 >= a.y1;
+
+  // Manual animation queue: a drop's glide is stepped to the end by hand.
+  const queue = new Map(); let nextId = 1;
+  const win = { requestAnimationFrame: (cb) => { queue.set(nextId, cb); return nextId++; }, cancelAnimationFrame: (id) => queue.delete(id) };
+  const flush = () => { for (let k = 0; k < 5000 && queue.size; k++) { const cbs = [...queue.values()]; queue.clear(); cbs.forEach((cb) => cb(0)); } };
+
+  // A. One lane at a time: random saved positions, then a random drag and drop.
+  const laneCases = [];
+  for (let c = 0; c < 150; c++) {
+    const [w, h] = pick(TYPES);
+    const n = Math.floor(rnd() * 4); // 0 frames -> the empty stub
+    const lane = createLane({ key: 7, name: "t", width: w, height: h, win, onChange() {}, onDrop() {} });
+    const frames = Array.from({ length: n }, (_, i) => ({ id: `variant:${i + 1}`, variantId: i + 1, height: h, el: document.createElement("div") }));
+    const saved = new Map(frames.map((f) => [f.id, rnd() < 0.2 ? null : { x: Math.round(rnd() * 6000 - 3000), y: Math.round(rnd() * 6000 - 3000) }]));
+    lane.sync({ name: "t", frames, saved });
+    const r = { w, h, n, afterSync: holdsFloor(lane.box(), w, h), grewOnly: true, afterDrop: true };
+    if (n > 0) {
+      lane.dragStart(frames[0].id);
+      let prev = lane.box();
+      const dx = rnd() * 4000 - 2000, dy = rnd() * 4000 - 2000;
+      for (let k = 1; k <= 20; k++) {
+        lane.dragMove(dx * k / 20, dy * k / 20);
+        const b = lane.box();
+        if (!within(prev, b)) r.grewOnly = false;
+        prev = b;
+      }
+      lane.dragEnd();
+      flush();
+      r.afterDrop = holdsFloor(lane.box(), w, h) && !lane.dragging;
+    }
+    laneCases.push(r);
+  }
+
+  // B. Whole boards: random positions over three lanes; bands and labels line up,
+  // and frames stay exactly their type size even for pages taller than the type.
+  localStorage.setItem("h:tall", "3000");
+  const api = {
+    savePositions: async () => {}, clearPositions: async () => {}, selectVariant: async () => {},
+    getEntity: async () => null, entityDeltas: async () => [],
+  };
+  const boardCases = [];
+  for (let c = 0; c < 12; c++) {
+    const types = [0, 1, 2].map((k) => { const [w, h] = pick(TYPES); return { type_id: k + 1, name: `t${k + 1}`, width: w, height: h }; });
+    const variants = [];
+    for (const t of types) {
+      const n = Math.floor(rnd() * 3);
+      for (let i = 0; i < n; i++) {
+        const id = variants.length + 1;
+        const pos = rnd() < 0.2 ? null : { x: Math.round(rnd() * 6000 - 3000), y: Math.round(rnd() * 6000 - 3000) };
+        variants.push({ id, file: "grow.html?tall", label: `V${id}`, is_selected: 0, status: "exploring", screen_type_id: t.type_id, pos });
+      }
+    }
+    const lanes = types.map((t) => ({ ...t, variant_ids: variants.filter((v) => v.screen_type_id === t.type_id).map((v) => v.id) }));
+    const ent = { id: 1, name: "Home", status: "exploring", variants, lanes };
+    const host = document.createElement("div");
+    host.style.cssText = "position:fixed;inset:0";
+    document.body.appendChild(host);
+    const keymap = createKeymap();
+    const board = createBoard(host, { entityType: "screen", entity: ent, deltas: [], api, keymap, rerender: async () => {}, navigate() {}, win: window });
+    await new Promise((r) => setTimeout(r, 400)); // let the iframes load (a growing frame would grow now)
+    const bands = [...host.querySelectorAll(".board-lane")].map((el) => ({
+      x0: parseFloat(el.style.left), y0: parseFloat(el.style.top),
+      x1: parseFloat(el.style.left) + parseFloat(el.style.width), y1: parseFloat(el.style.top) + parseFloat(el.style.height),
+    }));
+    const labelRights = [...host.querySelectorAll(".board-lane-label")].map((el) => el.getBoundingClientRect().right);
+    const frames = [...host.querySelectorAll(".board-frame")].map((el) => {
+      const v = variants.find((q) => `V${q.id}` === el.querySelector(".board-caption")?.textContent);
+      const note = el.querySelector(".frame-none")?.textContent;
+      const t = v ? types.find((q) => q.type_id === v.screen_type_id) : types.find((q) => note === `No ${q.name} variant`);
+      const iframe = el.querySelector("iframe");
+      return {
+        w: parseFloat(el.style.width), h: parseFloat(el.style.height),
+        iframeW: iframe ? iframe.style.width : null, iframeH: iframe ? iframe.style.height : null,
+        typeW: t ? t.width : null, typeH: t ? t.height : null,
+      };
+    });
+    boardCases.push({ types, bands, labelRights, frames });
+    board.dispose();
+    host.remove();
+  }
+  out.textContent = JSON.stringify({ laneCases, boardCases });
+} catch (e) { out.textContent = JSON.stringify({ error: String(e) + " " + (e.stack || "") }); }
+</script></body></html>

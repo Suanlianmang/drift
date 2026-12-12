@@ -1,6 +1,8 @@
 // board/lanes.js — pure lane stacking and lane label text for the screens
 // board. No DOM, no clock, no I/O; inputs are never mutated.
 
+import { LANE_PAD } from "/ui/js/board/arrange.js";
+
 export const LANE_GAP = 240; // world px between one lane's box bottom and the next lane's box top (mock B LGAP)
 
 function need(ok, msg) {
@@ -38,6 +40,17 @@ export function stackLanes(boxes, { anchor = 0, anchorTop = 0, gap = LANE_GAP } 
     tops[k] = tops[k + 1] + yOf(boxes[k + 1]).y0 - gap - yOf(boxes[k]).y1;
   }
   return tops;
+}
+
+// The one left edge every lane band shares, so the bands and their labels line
+// up in one column (mock B): the lane origin x = 0 less the pad, or further left
+// if any lane's box reaches past it. boxes as for stackLanes; null boxes are skipped.
+export function laneLeft(boxes, { pad = LANE_PAD } = {}) {
+  need(Array.isArray(boxes) && boxes.length > 0, "boxes must be a non-empty array");
+  boxes.forEach(checkBox);
+  need(Number.isFinite(pad) && pad >= 0, `pad must be finite and >= 0: ${pad}`);
+  const lefts = boxes.filter((b) => b !== null).map((b) => b.x0);
+  return Math.min(-pad, ...lefts);
 }
 
 // [name, "W × H", "N variant(s)"]; singular only for exactly one.

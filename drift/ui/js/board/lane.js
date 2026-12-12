@@ -21,8 +21,9 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
   let order = []; // variant frames in variant order; each carries variantId
   let rects = []; // lane-relative, parallel to order
   const pos = new Map(); // frame id -> {x, y}, lane-relative world px
-  let box = null; // laneBounds of rects (grown while dragging, d-041)
+  let box = null; // laneBounds of rects (grown while dragging, d-041), see bounds()
   let top = 0; // world y of lane-relative y = 0
+  let left = null; // the band's left edge shared by all lanes (laneLeft), or null to keep box.x0
   let stub = null; // the inert empty frame of a type without variants (d-076)
   let stubName = null; // the type name its note was built for
   // While a frame is dragged (and after release, until pushed frames are home):
@@ -36,14 +37,26 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
   const labelEl = name === null ? null : h("div", { class: "board-lane-label" }, [nameEl, " ", sizeEl, " ", countEl]);
   const el = h("div", { class: "board-lane" }, labelEl ? [labelEl] : []);
   const stubRect = { x0: 0, y0: 0, x1: width, y1: height };
+  // A screen-type lane never shrinks past one type frame at its origin (mock B
+  // extent): its box always holds [0, width] x [0, height]. The components
+  // pseudo-lane hugs its frames as before.
+  function bounds(prev, grow) {
+    const floor = name === null ? [] : [stubRect];
+    return laneBounds([...rects, ...floor], prev, { dragging: grow });
+  }
   const world = (r) => ({ x0: r.x0, y0: r.y0 + top, x1: r.x1, y1: r.y1 + top });
 
+  // The band in world px: box at this lane's top, from the shared left edge.
+  function band() {
+    if (!box) return null;
+    return { x0: left === null ? box.x0 : Math.min(left, box.x0), y0: box.y0 + top, x1: box.x1, y1: box.y1 + top };
+  }
+
   function drawBand() {
-    el.hidden = !box;
-    if (!box) return;
-    Object.assign(el.style, {
-      left: `${box.x0}px`, top: `${box.y0 + top}px`, width: `${box.x1 - box.x0}px`, height: `${box.y1 - box.y0}px`,
-    });
+    const b = band();
+    el.hidden = !b;
+    if (!b) return;
+    Object.assign(el.style, { left: `${b.x0}px`, top: `${b.y0}px`, width: `${b.x1 - b.x0}px`, height: `${b.y1 - b.y0}px` });
   }
 
   function drawLabel(laneName, count) {
@@ -61,7 +74,7 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
       pos.set(f.id, { x: next[i].x0, y: next[i].y0 });
       f.rect = () => world(rects[i]);
     });
-    box = laneBounds(rects, box, { dragging: grow });
+    box = bounds(box, grow);
     drawBand();
     onChange(lane);
   }
@@ -104,7 +117,7 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
   // The drag is over: forget it, shrink the band to fit and hand the drop over once.
   function endDrag() {
     stopDrag();
-    box = laneBounds(rects);
+    box = bounds(null, false);
     drawBand();
     onChange(lane);
     onDrop(lane);
@@ -174,7 +187,7 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
     rects = [];
     if (laneName !== null) {
       if (!stub || stubName !== laneName) stub = stubFrame(laneName);
-      box = laneBounds([stubRect]);
+      box = bounds(null, false);
     } else {
       stub = null;
       box = null;
@@ -189,10 +202,14 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
     items: () => (order.length ? order : stub ? [stub] : []),
     has: (id) => order.some((f) => f.id === id),
     box: () => box,
+    band,
     get top() { return top; },
-    setTop(next) {
-      need(Number.isFinite(next), `lane top must be finite: ${next}`);
-      top = next;
+    // Where the board stacked this lane: its world top, and the band's shared left edge.
+    place({ top: nextTop, left: nextLeft }) {
+      need(Number.isFinite(nextTop), `lane top must be finite: ${nextTop}`);
+      need(nextLeft === null || Number.isFinite(nextLeft), `lane left must be finite or null: ${nextLeft}`);
+      top = nextTop;
+      left = nextLeft;
       drawBand();
     },
     relayout() {
@@ -224,7 +241,7 @@ export function createLane({ key, name = null, width, height, win, onChange, onD
       }
       if (!drag) return;
       stopDrag();
-      box = laneBounds(rects);
+      box = bounds(null, false);
       drawBand();
       onChange(lane);
     },

@@ -9,7 +9,7 @@ import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
 import { deltaLog, entitySection } from "/ui/js/board/inspector-parts.js";
 import { createLane } from "/ui/js/board/lane.js";
-import { stackLanes } from "/ui/js/board/lanes.js";
+import { laneLeft, stackLanes } from "/ui/js/board/lanes.js";
 import { FRAME_W, START_H } from "/ui/js/board/layout.js";
 import { openMenu } from "/ui/js/board/menu.js";
 
@@ -71,8 +71,11 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
       anchorKey = lanes[0].key;
       anchorTop = lanes[0].top;
     }
-    const tops = stackLanes(lanes.map((l) => l.box()), { anchor, anchorTop });
-    lanes.forEach((l, k) => l.setTop(tops[k]));
+    const boxes = lanes.map((l) => l.box());
+    const tops = stackLanes(boxes, { anchor, anchorTop });
+    // Screen-type lanes share one left edge; the components pseudo-lane keeps its own.
+    const left = lanes[0].key === null ? null : laneLeft(boxes);
+    lanes.forEach((l, k) => l.place({ top: tops[k], left }));
     for (const l of lanes) for (const it of l.items()) canvas.place(it.id);
   }
 
@@ -169,19 +172,25 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   const tidyBtn = h("button", { class: "zoom-btn", title: "Tidy (T)", "aria-label": "Tidy (T)", onclick: tidyNow }, "Tidy");
   const canvas = createCanvas(container, {
     keymap, win, help: HELP, emptyNote: "No variants yet.", inspector, dragItems, pillExtras: [tidyBtn],
+    // Fit also covers screen-type lane bands (they reach past the frames to the
+    // lane origin); the components board fits its frames as before.
+    extraRects: () => (lanes[0]?.key === null ? [] : lanes.map((l) => l.band()).filter((b) => b !== null)),
   });
   const unbindKeys = keymap.bind({ t: tidyNow, "Shift+t": creationOrder }, "board");
 
-  // A frame is kept across syncs only while its width is unchanged (d-077).
-  function frameFor(v, width, height) {
+  // A frame is kept across syncs only while its size rule is unchanged (d-077, d-081).
+  function frameFor(v, { key, width, height }) {
+    const fixed = key !== null;
     const id = `variant:${v.id}`;
     variants.set(id, v);
     const old = frames.get(id);
-    if (old && old.width === width) {
+    if (old && old.width === width && old.fixed === fixed && (!fixed || old.height === height)) {
       old.cap.textContent = frameLabel(v);
       return old;
     }
-    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, onMeasured: () => measured(id) });
+    // Screen-type lanes show frames at exactly the type size (d-081); the
+    // components pseudo-lane (key null) keeps growing to content height.
+    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, onMeasured: () => measured(id) });
     f.variantId = v.id;
     frames.set(id, f);
     return f;
@@ -210,7 +219,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     const keep = new Set();
     specs.forEach((spec, k) => {
       const list = spec.ids.map((id) => byId.get(id)).filter(Boolean);
-      const laneFrames = list.map((v) => frameFor(v, spec.width, spec.height));
+      const laneFrames = list.map((v) => frameFor(v, spec));
       for (const f of laneFrames) keep.add(f.id);
       const saved = new Map(list.map((v) => [`variant:${v.id}`, v.pos || null]));
       lanes[k].sync({ name: spec.name, frames: laneFrames, saved });
@@ -227,7 +236,9 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   }
 
   sync(current);
-  if (frames.size) unmeasured = new Set(frames.keys());
+  // Only frames that grow to content height report a height worth refitting for.
+  const growing = [...frames.values()].filter((f) => !f.fixed).map((f) => f.id);
+  if (growing.length) unmeasured = new Set(growing);
 
   async function data() {
     const [next, nextLog] = await Promise.all([api.getEntity(entityType, entity.id), api.entityDeltas(entityType, entity.id)]);

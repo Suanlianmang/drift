@@ -22,7 +22,7 @@ const PILL_CLEAR = 60;
 
 export function createCanvas(container, {
   keymap, win = window, help = [], emptyNote = null, inspector = null, focusable = true, onPick = null,
-  dragItems = null, pillExtras = [],
+  dragItems = null, pillExtras = [], extraRects = () => [],
 }) {
   const doc = win.document;
   const css = win.getComputedStyle(doc.documentElement);
@@ -39,7 +39,7 @@ export function createCanvas(container, {
   let swallowClick = false;
   let forwarded = null;
   let fitted = false;
-  let viewMoved = false; // the view changed after the first fit (pan, zoom, keys, focus)
+  let viewMoved = false; // the view changed or the board was touched after the first fit (pan, zoom, keys, focus, press)
   let overlayNodes = [];
   const items = new Map();
 
@@ -66,9 +66,10 @@ export function createCanvas(container, {
   container.appendChild(board);
 
   // ---- geometry -----------------------------------------------------------
+  // Fit covers the items plus whatever the owner draws around them (lane bands).
   function allRect() {
     if (!items.size) return null;
-    const rects = [...items.values()].map((it) => it.rect());
+    const rects = [...[...items.values()].map((it) => it.rect()), ...extraRects()];
     return {
       x0: Math.min(...rects.map((r) => r.x0)), y0: Math.min(...rects.map((r) => r.y0)),
       x1: Math.max(...rects.map((r) => r.x1)), y1: Math.max(...rects.map((r) => r.y1)),
@@ -275,6 +276,7 @@ export function createCanvas(container, {
   // they are selected and focused, and tiles (onPick) pan.
   function onPointerDown(e) {
     if (e.button !== 0 || onChrome(e.target)) return;
+    viewMoved = true; // the hand is on the board: a late refit must not move it under the pointer
     tween = null;
     swallowClick = false;
     const hit = itemAt(e);
