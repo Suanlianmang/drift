@@ -2,8 +2,7 @@
 analysis/lint.py — lint checks over a design file + element state.
 
 Every check takes plain data (HTML text, param dicts, the var_scope report)
-and returns LintIssue rows. No DB I/O here; run_all loads the file in the
-browser once (var_scope.analyze) for the var() checks.
+and returns LintIssue rows. No DB or browser I/O here.
 """
 
 import re
@@ -265,26 +264,17 @@ def check_banned_phrase(text: str, file: str, phrases=_RE_BANNED_PHRASES_DEFAULT
     return issues
 
 
-def check_token_only(text: str, file: str, raw_px_pattern: str = r'\b\d+px\b') -> list[LintIssue]:
-    """Flag raw pixel literals that should be a spacing/size token instead."""
-    issues = []
-    for match in re.finditer(raw_px_pattern, text):
-        issues.append(LintIssue("token-only", file, f"raw literal {match.group(0)!r} — use a spacing token"))
-    return issues
-
-
 def run_all(
-    text: str, file: str, defined_params: set[str] | None = None, params_by_key: ParamsByKey | None = None,
-    url: str | None = None,
+    text: str, file: str, report: ScopeReport, defined_params: set[str] | None = None,
+    params_by_key: ParamsByKey | None = None,
 ) -> list[LintIssue]:
     """Run every lint check and return the combined issue list.
 
-    `url` is the same file for the browser to load (var_scope.analyze); without
+    `report` is var_scope.analyze for the same text; with no browser data in
     it the var() checks still run, with generic hints. check_unregistered_param
     needs DB-resolved param names, so it only runs when the caller supplies
     defined_params.
     """
-    report = var_scope.analyze(text, url)
     issues: list[LintIssue] = []
     issues += check_var_fallback(file, params_by_key, report)
     if defined_params is not None:

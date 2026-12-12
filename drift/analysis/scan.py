@@ -27,18 +27,15 @@ class ElementOccurrence:
     key: str
     has_inline_override: bool
     inline_style: str | None
-    in_script: bool = False
 
 
 @dataclass
 class ScanResult:
     elements: list[ElementOccurrence] = field(default_factory=list)
     includes: list[str] = field(default_factory=list)
-    tag_count: int = 0
-    text_tokens: list[str] = field(default_factory=list)
 
 
-def _occurrence(value: str, style: str | None, in_script: bool) -> ElementOccurrence | None:
+def _occurrence(value: str, style: str | None) -> ElementOccurrence | None:
     """Build one ElementOccurrence from a raw "role/variant" value, or None if
     either half is empty. Shared by the markup and script extraction paths.
     """
@@ -55,7 +52,6 @@ def _occurrence(value: str, style: str | None, in_script: bool) -> ElementOccurr
         key=f"{role}/{variant}",
         has_inline_override=bool(style and style.strip()),
         inline_style=style if (style and style.strip()) else None,
-        in_script=in_script,
     )
 
 
@@ -103,7 +99,7 @@ def _parse(text: str) -> LexborHTMLParser:
 def scan_html(text: str) -> ScanResult:
     """Parse one HTML document's text and return its ScanResult: data-drift
     identities (markup and <script> bodies, document order), drift-component
-    includes, element count, and lowercased text tokens (for shingling).
+    includes.
 
     Pure function: no file access, no DB access. Never raises on malformed markup.
     """
@@ -114,22 +110,20 @@ def scan_html(text: str) -> ScanResult:
         return result
 
     for node in tree.root.traverse():
-        result.tag_count += 1
         attrs = node.attributes
         drift_attr = attrs.get("data-drift")
         if drift_attr:
-            occurrence = _occurrence(drift_attr, attrs.get("style"), in_script=False)
+            occurrence = _occurrence(drift_attr, attrs.get("style"))
             if occurrence is not None:
                 result.elements.append(occurrence)
         if node.tag == "link" and (attrs.get("rel") or "").strip().lower() == _RE_COMPONENT_REL and attrs.get("href"):
             result.includes.append(attrs["href"])
         if node.tag == "script":
             for value in find_script_drift_keys(node.text(deep=True) or ""):
-                occurrence = _occurrence(value, None, in_script=True)
+                occurrence = _occurrence(value, None)
                 if occurrence is not None:
                     result.elements.append(occurrence)
 
-    result.text_tokens = [token.lower() for token in (tree.root.text(separator=" ") or "").split()]
     return result
 
 
@@ -141,37 +135,3 @@ def attribute_values(text: str) -> list[str]:
     return [value for node in tree.root.traverse() for name, value in node.attributes.items()
             if value and name != "style"]
 
-
-_SHINGLE_SIZE = 5
-
-
-def shingle(tokens: list[str], size: int = _SHINGLE_SIZE) -> set[str]:
-    """Return the set of size-gram shingles (joined token windows) from a token list.
-
-    Used for cross-file near-duplicate detection (P8). Pure, no I/O.
-    """
-    assert isinstance(tokens, list), f"tokens must be a list: {type(tokens)!r}"
-    assert size > 0, f"size must be positive: {size}"
-
-    if len(tokens) < size:
-        return {" ".join(tokens)} if tokens else set()
-
-    shingles: set[str] = set()
-    last_start = len(tokens) - size
-    for start in range(last_start + 1):
-        shingles.add(" ".join(tokens[start:start + size]))
-    return shingles
-
-
-def structural_signature(result: ScanResult) -> str:
-    """A cheap structural fingerprint: tag count + sorted element keys + include list.
-
-    Two files with the same signature are very likely visually identical
-    structure; used as a fast pre-filter before the full shingle Jaccard (P8).
-    """
-    parts = [
-        str(result.tag_count),
-        ",".join(sorted(e.key for e in result.elements)),
-        ",".join(sorted(result.includes)),
-    ]
-    return "|".join(parts)

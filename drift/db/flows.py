@@ -89,15 +89,6 @@ def _run(db_path, fn, in_flow: int | None = None) -> dict:
         conn.close()
 
 
-def get_graph(flow_id: int, db_path=None) -> dict:
-    _assert_positive_id(flow_id, "flow_id")
-    conn = get_db(db_path)
-    try:
-        return graph_in(conn, flow_id)
-    finally:
-        conn.close()
-
-
 def add_step(flow_id: int, screen_id: int, after: int | None = None, label: str | None = None,
              link: bool = True, db_path=None) -> dict:
     """Place a screen in the flow as a new step. With `after` (a step id) the step goes right after it

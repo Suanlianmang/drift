@@ -38,14 +38,6 @@ def param_problem(name: str, value: str) -> str | None:
         return f"param value for {name!r} may not contain {{, }}, ; or a line break."
     return None
 
-# DELETE ... RETURNING needs SQLite >= 3.35 (Python's bundled sqlite3 varies
-# by platform/build) — unset_param uses it to make its read-then-remove one
-# atomic statement instead of a SELECT followed by a separate DELETE, which
-# would otherwise leave a window where another connection could delete the
-# same row in between, after which the (now stale) SELECT result would be
-# reported as "removed" even though nothing was actually deleted.
-_SQLITE_SUPPORTS_RETURNING = tuple(int(part) for part in sqlite3.sqlite_version.split(".")) >= (3, 35, 0)
-
 
 def _make_key(role: str, variant: str) -> str:
     role, variant = role.strip(), variant.strip()
@@ -216,34 +208,14 @@ def unset_param(element_id: int, name: str, db_path=None) -> dict | None:
         conn.close()
         raise ValueError(f"Element {element_id} not found")
 
-    if _SQLITE_SUPPORTS_RETURNING:
-        # One atomic statement: no window between reading the row and
-        # removing it where a concurrent connection could delete it first.
-        row = conn.execute(
-            "DELETE FROM element_params WHERE element_id = ? AND name = ? "
-            "RETURNING name, value, source",
-            (element_id, name),
-        ).fetchone()
-        if row is None:
-            conn.close()
-            return None
-        removed = row_to_dict(row)
-    else:
-        # RETURNING unsupported on this SQLite build — an explicit
-        # transaction closes the same window: no other connection can see
-        # (and delete) this row between the SELECT and the DELETE below.
-        conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT name, value, source FROM element_params WHERE element_id = ? AND name = ?",
-            (element_id, name),
-        ).fetchone()
-        if row is None:
-            conn.execute("ROLLBACK")
-            conn.close()
-            return None
-        removed = row_to_dict(row)
-        conn.execute("DELETE FROM element_params WHERE element_id = ? AND name = ?", (element_id, name))
-
+    row = conn.execute(
+        "DELETE FROM element_params WHERE element_id = ? AND name = ? RETURNING name, value, source",
+        (element_id, name),
+    ).fetchone()
+    if row is None:
+        conn.close()
+        return None
+    removed = row_to_dict(row)
     conn.execute("UPDATE elements SET updated_at = ? WHERE id = ?", (clock.now(), element_id))
     conn.commit()
     conn.close()

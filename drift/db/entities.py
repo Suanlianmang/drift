@@ -4,7 +4,6 @@ db/entities.py — CRUD for the three entity types: screen, component, flow.
 All three share an identical shape (name/description/usage/
 rationale/hypothesis/focus/needs_review/status; screens and components add selected_file), so this module is generic
 over `entity_type` rather than tripling the same functions three times.
-Every function takes an explicit db_path so tests can pass ":memory:".
 """
 
 import sqlite3
@@ -322,8 +321,7 @@ def delete_entity(entity_type: str, entity_id: int, db_path=None) -> bool:
 def _would_create_cycle(conn: sqlite3.Connection, screen_id: int, parent_id: int) -> bool:
     """True if walking parent_id up to the root ever reaches screen_id.
 
-    Bounded by the number of screens — no recursion, a fixed work loop with
-    an explicit step cap, same shape as get_screen_tree's traversal.
+    Bounded by the number of screens: a fixed work loop with an explicit step cap.
     """
     max_steps = conn.execute("SELECT COUNT(*) AS n FROM screens").fetchone()["n"] + 1
     current = parent_id
@@ -365,31 +363,6 @@ def set_screen_parent(screen_id: int, parent_id: int | None, db_path=None) -> di
     return result
 
 
-def get_screen_tree(db_path=None) -> list[dict]:
-    """Return root screens with nested 'children' built via adjacency list (no recursive SQL)."""
-    conn = get_db(db_path)
-    all_rows = [row_to_dict(r) for r in conn.execute("SELECT * FROM screens ORDER BY created_at, id").fetchall()]
-    conn.close()
-
-    children_by_parent: dict[int | None, list[dict]] = {}
-    for screen in all_rows:
-        children_by_parent.setdefault(screen["parent_id"], []).append(screen)
-
-    # Bounded by number of screens — no recursion, breadth-first via a work queue.
-    roots = children_by_parent.get(None, [])
-    queue = list(roots)
-    steps = 0
-    max_steps = len(all_rows) + 1
-    while queue and steps < max_steps:
-        node = queue.pop(0)
-        node["children"] = children_by_parent.get(node["id"], [])
-        queue.extend(node["children"])
-        steps += 1
-    assert steps <= max_steps, "screen tree traversal exceeded entity count — cycle?"
-
-    return roots
-
-
 def link_component_screen(component_id: int, screen_id: int, db_path=None) -> bool:
     """Manually link a component to a screen. INSERT OR IGNORE — always True.
 
@@ -423,6 +396,18 @@ def clear_scanned_usage_for_file(file: str, db_path=None) -> None:
     assert file and file.strip(), "file must not be empty"
     conn = get_db(db_path)
     conn.execute("DELETE FROM component_usage WHERE file = ? AND origin = 'scanned'", (file,))
+    conn.commit()
+    conn.close()
+
+
+def add_scanned_component_usage(component_ids: list[int], screen_id: int, file: str, db_path=None) -> None:
+    """Record that a screen's file includes these components (origin 'scanned')."""
+    conn = get_db(db_path)
+    conn.executemany(
+        "INSERT OR IGNORE INTO component_usage (component_id, screen_id, origin, variant_id, file) "
+        "VALUES (?, ?, 'scanned', NULL, ?)",
+        [(component_id, screen_id, file) for component_id in component_ids],
+    )
     conn.commit()
     conn.close()
 

@@ -194,28 +194,6 @@ def list_global_prefs(db_path=None) -> list[dict]:
     return [row_to_dict(r) for r in rows]
 
 
-def resolve_param(element_key: str, role: str, param: str, db_path=None) -> tuple[str, str] | None:
-    """Resolve one param's preferred value: element -> role -> global.
-
-    Returns (value, scope) for the first scope with a preference, or None.
-    """
-    assert element_key and element_key.strip(), "element_key must not be empty"
-    assert role and role.strip(), "role must not be empty"
-    assert param and param.strip(), "param must not be empty"
-
-    conn = get_db(db_path)
-    for scope, scope_key in (("element", element_key), ("role", role), ("global", GLOBAL_SCOPE_KEY)):
-        row = conn.execute(
-            "SELECT value FROM param_prefs WHERE scope = ? AND scope_key = ? AND param = ?",
-            (scope, scope_key, param),
-        ).fetchone()
-        if row is not None:
-            conn.close()
-            return row["value"], scope
-    conn.close()
-    return None
-
-
 def resolve_all(element_key: str, role: str, db_path=None) -> dict[str, tuple[str, str]]:
     """Resolve preferred values for every param known at any scope relevant to this element.
 

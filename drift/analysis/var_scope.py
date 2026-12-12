@@ -3,7 +3,8 @@ analysis/var_scope.py — for every var() use in a design file, which data-drift
 element(s) govern it and what the value resolves to.
 
 The file text gives the uses (line, fallback, the rule's selector or the
-inline style they sit in); the real browser says which elements each
+inline style they sit in); the caller asks the real browser (capture/browser.py
+var_targets, with the selectors from browser_selectors()) which elements each
 selector or style attribute lands on and their data-drift ancestry.
 resolve()/use_status() take already-resolved param data from the caller
 (cmd_quality.params_by_key).
@@ -16,7 +17,6 @@ from typing import Iterable, Mapping, NamedTuple
 
 from drift.analysis.css import find_var_calls
 from drift.analysis.scan import scan_html
-from drift.capture import browser
 
 
 class Target(NamedTuple):
@@ -88,24 +88,24 @@ def _is_key(value: str) -> bool:
     return bool(slash and role and variant and role == role.strip() and variant == variant.strip())
 
 
-def analyze(text: str, url: str | None) -> ScopeReport:
-    """For every var() use in `text`, its governing data-drift element(s), read
-    from the page at `url` (the same file, loaded in the browser).
+def browser_selectors(text: str) -> list[str] | None:
+    """The selectors to ask the browser about, or None when `text` has no var() use (no browser needed)."""
+    calls = find_var_calls(text)
+    if not calls:
+        return None
+    return list(_dedupe(q for c in calls if c.context == "rule" and (q := _queryable(c.selector))))
 
-    Without a url, or if the browser fails, every use comes back "unsupported"
+
+def analyze(text: str, live: dict | None) -> ScopeReport:
+    """For every var() use in `text`, its governing data-drift element(s), read
+    from `live` (browser.var_targets for the same file and browser_selectors(text)).
+
+    With live None (no browser, or it failed), every use comes back "unsupported"
     with no targets and keys come from the text scan, so lint still runs with
     its generic messages.
     """
     assert isinstance(text, str), f"text must be str: {type(text)!r}"
     calls = find_var_calls(text)
-
-    live = None
-    if url is not None and calls:
-        selectors = _dedupe(q for c in calls if c.context == "rule" and (q := _queryable(c.selector)))
-        try:
-            live = browser.var_targets(url, list(selectors))
-        except browser.BrowserError:
-            live = None
 
     uses = []
     for call in calls:

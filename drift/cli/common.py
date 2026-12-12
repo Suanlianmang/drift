@@ -16,7 +16,6 @@ from typing import Callable, Literal, get_args
 import typer
 
 from drift import ids, paths
-from drift.analysis.variant_ids import parse_variant_id
 from drift.cli import render
 from drift.db import migrate
 
@@ -30,6 +29,11 @@ _state = {"json": False}
 
 def set_json(value: bool) -> None:
     _state["json"] = value
+
+
+def emit(result: dict) -> None:
+    """Render a result now, mid-command (e.g. before a long-running server blocks)."""
+    render.render(result, json_mode=_state["json"])
 
 
 def upgrade_line(up: migrate.UpgradeResult) -> str:
@@ -124,13 +128,6 @@ def group(name: str | None, help: str) -> typer.Typer:
 root = group(None, "drift design exploration tracker CLI")
 
 
-def _variant_id(text: str) -> int:
-    try:
-        return parse_variant_id(text)
-    except ValueError as exc:
-        raise typer.BadParameter(str(exc)) from exc
-
-
 def variant_id_option(required: bool = False, help: str | None = None, name: str = "--variant-id"):
-    return typer.Option(... if required else None, name, parser=_variant_id, help=help, show_default=False)
+    return typer.Option(... if required else None, name, min=1, help=help, show_default=False)
 

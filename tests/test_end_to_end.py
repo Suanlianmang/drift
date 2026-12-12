@@ -138,10 +138,6 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(png.is_file())
         self.assertEqual(_png_size(png), (375, 667))
 
-        # the DB records the screenshot on the variant.
-        shown = json.loads(self.drift("--json", "screens", "show", "--id", "1"))
-        self.assertEqual(shown["variants"][0]["screenshot"], "variant_1.png")
-
         # stop: server exits cleanly and status flips to stopped.
         self.assertIn("Stopped drift server", self.drift("serve", "--stop"))
         self.server.wait(timeout=SERVER_TIMEOUT)

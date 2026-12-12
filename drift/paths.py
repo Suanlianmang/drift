@@ -4,19 +4,10 @@ paths.py — the ONLY source of filesystem paths in the codebase.
 Every path constant here is resolved relative to a "current working
 directory" (the host project root). Call configure(cwd) once, before any
 other drift function runs, to point every constant at a different project
-(tests use this to target a scratch directory or :memory: DB).
+(tests use this to target a scratch directory).
 """
 
 from pathlib import Path
-
-# ---------------------------------------------------------------------------
-# Install-time constants — never change with configure(cwd)
-# ---------------------------------------------------------------------------
-
-INSTALL_DIR = Path.home() / ".drift"
-LIB_DIR     = INSTALL_DIR / "lib"
-BIN_DIR     = INSTALL_DIR / "bin"
-TEMPLATE_PATH = LIB_DIR / "drift" / "data" / "system.md"
 
 # ---------------------------------------------------------------------------
 # Project-relative constants — reset by configure(cwd)

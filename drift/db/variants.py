@@ -189,10 +189,6 @@ def delete_variant(variant_id: int, db_path=None) -> bool:
         conn.close()
 
 
-# Same operation under the CLI's verb (`remove-variant`).
-remove_variant = delete_variant
-
-
 def move_variant(variant_id: int, to_entity_id: int, db_path=None) -> dict | None:
     """Move a variant to a different parent entity of its own type. None if the variant is missing."""
     _assert_positive_id(variant_id, "variant_id")
@@ -224,12 +220,3 @@ def move_variant(variant_id: int, to_entity_id: int, db_path=None) -> dict | Non
     conn.close()
     return moved
 
-
-def update_variant_screenshot(variant_id: int, screenshot_path: str, db_path=None) -> bool:
-    """Set the screenshot field on a variant."""
-    _assert_positive_id(variant_id, "variant_id")
-    conn = get_db(db_path)
-    cursor = conn.execute("UPDATE variants SET screenshot = ? WHERE id = ?", (screenshot_path, variant_id))
-    conn.commit()
-    conn.close()
-    return cursor.rowcount > 0

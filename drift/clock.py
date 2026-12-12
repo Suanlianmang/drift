@@ -9,5 +9,6 @@ from datetime import datetime, timezone
 
 
 def now() -> str:
-    """Return the current UTC time as an ISO-8601 string, second precision."""
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    """The current UTC time as "YYYY-MM-DD HH:MM:SS": the same text as SQLite's datetime('now'),
+    which the schema uses for column defaults, so stamps from both sort together."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")

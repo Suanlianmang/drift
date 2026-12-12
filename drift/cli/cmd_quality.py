@@ -5,24 +5,21 @@ Scan orchestration lives here (not in analysis/) because it does file I/O
 and DB writes; analysis/scan.py stays a pure str -> ScanResult function.
 """
 
-import hashlib
 from typing import Iterable
 
 import typer
 
 from drift import paths
 from drift.analysis import lint as lint_analysis
+from drift.analysis import var_scope
 from drift.analysis.css import parse_custom_properties
-from drift.analysis.scan import scan_html, shingle, structural_signature
-from drift.cli.common import command, message, root
+from drift.analysis.scan import scan_html
+from drift.capture import browser
+from drift.cli.common import command, error, message, root
 from drift.db import elements as elements_db
 from drift.db import entities as entities_db
 from drift.db import prefs as prefs_db
 from drift.db import quality as quality_db
-
-
-def _file_hash(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def _all_variant_hosts() -> list[tuple[str, int, str]]:
@@ -36,7 +33,7 @@ def _all_variant_hosts() -> list[tuple[str, int, str]]:
 
 
 def run_scan(force: bool = False) -> dict:
-    """Scan every HTML file in .drift/design/, updating elements + usage + signatures.
+    """Scan every HTML file in .drift/design/, updating elements, usage and the scan cache.
 
     Returns a summary dict: {"scanned": n, "skipped": n, "elements_seen": n}.
     """
@@ -96,9 +93,7 @@ def run_scan(force: bool = False) -> dict:
                 for include_file in result.includes:
                     _rebuild_scanned_component_usage(include_file, host_id, path.name)
 
-        signature = structural_signature(result)
-        shingles = sorted(shingle(result.text_tokens))
-        quality_db.upsert_file_signature(path.name, stat.st_mtime, stat.st_size, signature, shingles)
+        quality_db.upsert_file_signature(path.name, stat.st_mtime, stat.st_size)
         scanned_count += 1
 
     return {"scanned": scanned_count, "skipped": skipped_count, "elements_seen": len(elements_seen)}
@@ -106,24 +101,12 @@ def run_scan(force: bool = False) -> dict:
 
 def _rebuild_scanned_component_usage(include_file: str, screen_id: int, screen_file: str) -> None:
     """If an include filename matches a registered component's variant file, record scanned usage."""
-    from drift.db import get_db
-
     matches = [
-        component for component in entities_db.list_entities("component")
+        component["id"] for component in entities_db.list_entities("component")
         if any(v["file"] == include_file for v in component["variants"])
     ]
-    if not matches:
-        return
-
-    conn = get_db(None)
-    for component in matches:
-        conn.execute(
-            "INSERT OR IGNORE INTO component_usage (component_id, screen_id, origin, variant_id, file) "
-            "VALUES (?, ?, 'scanned', NULL, ?)",
-            (component["id"], screen_id, screen_file),
-        )
-    conn.commit()
-    conn.close()
+    if matches:
+        entities_db.add_scanned_component_usage(matches, screen_id, screen_file)
 
 
 @command(root, "scan", help="Scan .drift/design/ for data-drift identities and includes")
@@ -192,6 +175,17 @@ def _defined_params(keys: set[str], keyed_params: dict[str, dict[str, tuple[str,
     return names
 
 
+def scope_report(text: str, path) -> var_scope.ScopeReport:
+    """var_scope.analyze for a design file, with the browser's view of the page at `path` when it loads."""
+    selectors, live = var_scope.browser_selectors(text), None
+    if selectors is not None:
+        try:
+            live = browser.var_targets(path.resolve().as_uri(), selectors)
+        except browser.BrowserError:
+            live = None
+    return var_scope.analyze(text, live)
+
+
 def lint_file(name: str) -> list[lint_analysis.LintIssue] | None:
     """Lint one file in DESIGN_DIR. None if missing/unreadable (OSError, UnicodeDecodeError).
 
@@ -208,7 +202,7 @@ def lint_file(name: str) -> list[lint_analysis.LintIssue] | None:
     keys = {e.key for e in scan_html(text).elements}
     keyed_params = params_by_key(keys)
     defined_params = _defined_params(keys, keyed_params)
-    return lint_analysis.run_all(text, name, defined_params, keyed_params, url=path.resolve().as_uri())
+    return lint_analysis.run_all(text, name, scope_report(text, path), defined_params, keyed_params)
 
 
 def lint_summary(name: str) -> dict | None:
@@ -240,11 +234,11 @@ def lint(file_arg: str | None = typer.Option(None, "--file", help="Lint one file
     if file_arg:
         if not (paths.DESIGN_DIR / file_arg).is_file():
             text = f"Error: not found or unreadable in .drift/design/: {file_arg}"
-            return {"kind": "error", "text": text, "data": {"error": text}}
+            return error(text)
         issues = lint_file(file_arg)
         if issues is None:
             text = f"Error: not found or unreadable in .drift/design/: {file_arg}"
-            return {"kind": "error", "text": text, "data": {"error": text}}
+            return error(text)
         all_issues = list(issues)
     else:
         names = sorted(

@@ -11,6 +11,7 @@ import os
 import socket
 import sys
 from pathlib import Path
+from typing import Callable
 from urllib.parse import urlparse
 
 import uvicorn
@@ -20,14 +21,13 @@ from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from drift import paths
 from drift.db import entities as entities_db
 from drift.db import screen_types as screen_types_db
-from drift.db import variants as variants_db
 from drift.server import api, liveness, sse, static
 
 _UI_DIR = Path(__file__).resolve().parent.parent / "ui"
@@ -105,32 +105,8 @@ async def screen_page(request: Request) -> Response:
     return static.design_response(paths.DESIGN_DIR, selected)
 
 
-async def system_md(_request: Request) -> Response:
-    if not paths.SYSTEM_MD_PATH.exists():
-        raise HTTPException(404, "system.md not found")
-    return PlainTextResponse(paths.SYSTEM_MD_PATH.read_text(encoding="utf-8"))
-
-
 async def elements_css(_request: Request) -> Response:
     return Response(api.generate_elements_css(), media_type="text/css; charset=utf-8")
-
-
-async def upload_screenshot(request: Request) -> Response:
-    if not _origin_allowed(request):
-        return JSONResponse({"error": "cross-origin request rejected"}, 403)
-    variant_id = request.path_params["id"]
-    async with request.form() as form:
-        upload = next((v for v in form.values() if hasattr(v, "read")), None)
-        if upload is None:
-            return JSONResponse({"error": "No file in request"}, 400)
-        data = await upload.read()
-    paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
-    # Bare filename: /screenshots/<name> resolves names relative to SCREENSHOTS_DIR.
-    name = f"variant_{variant_id}.png"
-    (paths.SCREENSHOTS_DIR / name).write_bytes(data)
-    if not variants_db.update_variant_screenshot(variant_id, name):
-        return JSONResponse({"error": f"variant {variant_id} not found"}, 404)
-    return JSONResponse({"screenshot": name})
 
 
 async def _http_error(_request: Request, exc: HTTPException) -> Response:
@@ -172,10 +148,8 @@ def create_app() -> Starlette:
         Route("/design/{path:path}", design_file),
         Mount("/screenshots", RevalidatingStaticFiles(directory=paths.SCREENSHOTS_DIR, check_dir=False)),
         Route("/screen/{id:int}", screen_page),
-        Route("/system.md", system_md),
         Route("/drift/elements.css", elements_css),
         Route("/sse/reload", sse.stream),
-        Route("/variants/{id:int}/screenshot", upload_screenshot, methods=["POST"]),
         *[Route(r.path, _api(r.endpoint), methods=r.methods) for r in api.ROUTES],
     ]
     middleware = [
@@ -227,33 +201,16 @@ def _remove_server_info(lock_fd: int) -> None:
     paths.PID_FILE.unlink(missing_ok=True)
 
 
-def serve(host: str, port: int) -> None:
+def serve(host: str, port: int, announce: Callable[[int], None]) -> None:
     """Run the drift server until SIGINT/SIGTERM.
 
     Takes the lock on .drift/server.pid, binds the first free port from
-    `port` upward, then writes .drift/server.json. Both files are removed on
-    exit or bind failure.
+    `port` upward, writes .drift/server.json, then calls announce(bound port).
+    Both files are removed on exit or bind failure.
     """
     lock_fd = liveness.acquire_server_lock()
     if lock_fd is None:
         sys.exit("drift server already running for this project (.drift/server.pid is locked).")
-
-    if paths.DB_PATH.exists():
-        from drift.cli import upgrade_line
-        from drift.db import migrate
-        try:
-            upgraded = migrate.upgrade(paths.DB_PATH)
-        except migrate.SchemaError as exc:
-            os.close(lock_fd)
-            sys.exit(str(exc))
-        if upgraded is not None:
-            print(upgrade_line(upgraded))
-
-    try:
-        from drift.cli.cmd_quality import run_scan
-        run_scan()
-    except Exception as exc:  # scan must never block server startup
-        print(f"Warning: initial scan failed: {exc}")
 
     try:
         sock = _bind_first_free(host, port)
@@ -263,11 +220,7 @@ def serve(host: str, port: int) -> None:
         sys.exit(f"drift server could not bind: {exc}")
     bound = sock.getsockname()[1]
     _write_server_info(bound)
-
-    print(f"drift → http://{host}:{bound}", flush=True)
-    print(f"  DB:     {paths.DB_PATH}")
-    print(f"  Design: {paths.DESIGN_DIR}")
-    print(f"  System: {paths.SYSTEM_MD_PATH}", flush=True)
+    announce(bound)
 
     config = uvicorn.Config(create_app(), log_level="warning", timeout_graceful_shutdown=1)
     try:

@@ -510,6 +510,27 @@ def _v8_flow_graph(conn: StepConn) -> None:
     conn.execute("ALTER TABLE flows DROP COLUMN selected_file")
 
 
+_DEAD_COLUMNS = (
+    ("variants", "screenshot"), ("elements", "status"),
+    ("file_signatures", "structural_sig"), ("file_signatures", "shingles"),
+)
+
+
+def _v9_drop_dead_columns(conn: StepConn) -> None:
+    """Columns written but never read: variant screenshot path, element status, scan fingerprints.
+
+    Also rewrites ISO stamps ("2026-01-02T03:04:05+00:00", from the old clock.now()) as
+    datetime('now') text ("2026-01-02 03:04:05"), so every *_at column sorts in one format.
+    """
+    for table, column in _DEAD_COLUMNS:
+        conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+    for table in tables:
+        for column in [r[1] for r in conn.execute(f"PRAGMA table_info({table})") if r[1].endswith("_at")]:
+            conn.execute(f"UPDATE {table} SET {column} = replace(substr({column}, 1, 19), 'T', ' ') "
+                         f"WHERE {column} LIKE '____-__-__T%'")
+
+
 MIGRATIONS: tuple[Step, ...] = (
     Step(1, "baseline", _v1_baseline),
     Step(2, "board_positions", _v2_board_positions),
@@ -519,6 +540,7 @@ MIGRATIONS: tuple[Step, ...] = (
     Step(6, "screen_type_na", _v6_screen_type_na),
     Step(7, "list_order", _v7_list_order),
     Step(8, "flow_graph", _v8_flow_graph),
+    Step(9, "drop_dead_columns", _v9_drop_dead_columns),
 )
 
 
@@ -562,7 +584,6 @@ def upgrade(db_path: Path, steps: Sequence[Step] = MIGRATIONS) -> UpgradeResult 
     """Bring db_path to the latest schema version. None when already current."""
     _check_steps(steps)
     db_path = Path(db_path)
-    assert str(db_path) != ":memory:", "cannot upgrade an in-memory DB"
     assert db_path.exists(), f"no DB at {db_path}"
 
     latest = steps[-1].version

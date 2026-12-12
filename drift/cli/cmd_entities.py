@@ -39,7 +39,7 @@ def _own_variant(entity_type: str, variant_id: int) -> dict:
                 f"use `drift {v['entity_type']}s <command>`.")
     else:
         return {"variant": v}
-    return {"kind": "error", "text": text, "data": {"error": text}}
+    return error(text)
 
 
 def _resolve_id_or_name(entity_type: str, value: str) -> int:

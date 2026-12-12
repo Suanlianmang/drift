@@ -7,6 +7,7 @@ import os
 import shutil as _shutil
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Callable
@@ -17,7 +18,9 @@ import typer
 
 from drift import ids, paths
 from drift.cli.cmd_entities import Outcome
-from drift.cli.common import ENTITY_TYPES, EntityType, VariantType, command, place_design_file, root, variant_id_option
+from drift.cli.common import lines as lines_result
+from drift.cli.common import (ENTITY_TYPES, EntityType, VariantType, command, emit, error, message, place_design_file, root,
+                              variant_id_option)
 from drift.capture.browser import screenshot as browser_screenshot
 from drift.db import init_db
 from drift.db import deltas as deltas_db
@@ -41,8 +44,7 @@ def _get_item(entity_type: str, entity_id: int) -> dict | None:
 
 
 def _not_found(entity_type: str, entity_id) -> dict:
-    text = f"Error: {entity_type.capitalize()} #{entity_id} not found."
-    return {"kind": "error", "text": text, "data": {"error": text}}
+    return error(f"{entity_type.capitalize()} #{entity_id} not found.")
 
 
 def _safe_lint_summary(file_name: str) -> tuple[dict | None, str]:
@@ -238,7 +240,7 @@ def log(
         variant = next((v for v in item.get("variants", []) if v["id"] == variant_id), None)
         if variant is None:
             text = f"Error: variant #{variant_id} not found on {type} #{id}."
-            return {"kind": "error", "text": text, "data": {"error": text}}
+            return error(text)
 
     delta = deltas_db.add_delta(
         entity_type=type, entity_id=id, type="other", reason=message,
@@ -277,14 +279,6 @@ def _stop_server(pid: int, kill: Callable[[int, int], None] = os.kill,
     return False
 
 
-def _message(text: str, data: dict) -> dict:
-    return {"kind": "message", "text": text, "data": data}
-
-
-def _plain_error(text: str, data: dict) -> dict:
-    return {"kind": "error", "text": text, "data": data}
-
-
 @command(root, "serve", help="Start the drift server")
 def serve(
     port: int = typer.Option(7842, "--port"),
@@ -294,42 +288,54 @@ def serve(
     create_db: bool = typer.Option(False, "--create-db", help="Create the DB schema and .drift/ dirs first if they don't exist yet"),
 ) -> dict:
     if stop + restart + status > 1:
-        return _plain_error("Error: --stop, --restart and --status are mutually exclusive.", {})
+        return error("--stop, --restart and --status are mutually exclusive.")
     live = liveness.live_server()
     stopped = live is None
     starting = live is not None and (live.pid is None or live.port is None)
 
     if status:
         if stopped:
-            return _plain_error("drift server not running.", {"state": "stopped", "port": None, "pid": None})
+            return error("drift server not running.", state="stopped", port=None, pid=None)
         if starting:
-            return _plain_error("drift server starting, retry.", {"state": "starting", "port": None, "pid": live.pid})
-        return _message(f"drift server running at http://{SERVER_HOST}:{live.port} (PID {live.pid}).",
+            return error("drift server starting, retry.", state="starting", port=None, pid=live.pid)
+        return message(f"drift server running at http://{SERVER_HOST}:{live.port} (PID {live.pid}).",
                         {"state": "running", "port": live.port, "pid": live.pid})
 
     if stop and stopped:
-        return _message("drift server not running.", {"stopped": False, "pid": None})
+        return message("drift server not running.", {"stopped": False, "pid": None})
     if (stop or restart) and starting:
-        return _plain_error("drift server starting, retry.", {"state": "starting"})
+        return error("drift server starting, retry.", state="starting")
     if (stop or restart) and not stopped:
         if _stop_server(live.pid):
             if stop:
-                return _message(f"Stopped drift server (PID {live.pid}).", {"stopped": True, "pid": live.pid})
+                return message(f"Stopped drift server (PID {live.pid}).", {"stopped": True, "pid": live.pid})
         else:
             text = f"Error: drift server (PID {live.pid}) did not stop within 3 s."
-            return _plain_error(text, {"error": text})
+            return error(text)
     elif not stopped:
         if starting:
-            return _message("drift server starting, retry.", {"state": "starting"})
+            return message("drift server starting, retry.", {"state": "starting"})
         text = f"drift server already running at http://{SERVER_HOST}:{live.port} (PID {live.pid}). Use --stop to stop it."
-        return _message(text, {"already_running": True, "port": live.port, "pid": live.pid})
+        return message(text, {"already_running": True, "port": live.port, "pid": live.pid})
 
     if create_db and not paths.DB_PATH.exists():
         init_db()
 
+    from drift.cli.cmd_quality import run_scan
     from drift.server.app import serve as run_server
-    run_server(SERVER_HOST, port)  # blocks; a failed lock/bind exits non-zero with its reason
-    return {"kind": "message", "text": "drift server stopped.", "data": {}}
+    try:
+        run_scan()
+    except Exception as exc:  # scan must never block server startup
+        emit(message(f"Warning: initial scan failed: {exc}", {"scan_error": str(exc)}))
+
+    def announce(bound: int) -> None:
+        url = f"http://{SERVER_HOST}:{bound}"
+        emit(lines_result([f"drift → {url}", f"  DB:     {paths.DB_PATH}", f"  Design: {paths.DESIGN_DIR}",
+                    f"  System: {paths.SYSTEM_MD_PATH}"], {"url": url, "port": bound}))
+        sys.stdout.flush()
+
+    run_server(SERVER_HOST, port, announce)  # blocks; a failed lock/bind exits non-zero with its reason
+    return message("drift server stopped.", {})
 
 
 def _variant_screen_type(entity_type: str, screen_type: str | None, source_variant: dict | None) -> int | None:
@@ -362,18 +368,18 @@ def add_variant(
         source_variant = variants_db.get_variant(from_variant_id)
         if source_variant is None:
             text = f"Error: variant #{from_variant_id} not found."
-            return {"kind": "error", "text": text, "data": {"error": text}}
+            return error(text)
     try:
         screen_type_id = _variant_screen_type(type, screen_type, source_variant)
     except ValueError as exc:
-        return {"kind": "error", "text": f"Error: {exc}", "data": {"error": f"Error: {exc}"}}
+        return error(str(exc))
 
     if source_variant is not None:
 
         source_path = paths.DESIGN_DIR / source_variant["file"]
         if not source_path.exists():
             text = f"Error: source file not found: {source_path}"
-            return {"kind": "error", "text": text, "data": {"error": text}}
+            return error(text)
         new_name = f"{source_path.stem}-{ids.suffix()}{source_path.suffix}"
         _shutil.copy2(source_path, paths.DESIGN_DIR / new_name)
 
@@ -395,12 +401,12 @@ def add_variant(
     file_arg = file
     if not file_arg:
         text = "Error: provide --file or --from-variant-id."
-        return {"kind": "error", "text": text, "data": {"error": text}}
+        return error(text)
 
     try:
         stored, lines = place_design_file(file_arg)
     except ValueError as exc:
-        return {"kind": "error", "text": f"Error: {exc}", "data": {"error": str(exc)}}
+        return error(str(exc))
 
     variant = variants_db.create_variant(
         type, id, stored, label=label,
@@ -429,7 +435,7 @@ def _running_server_info() -> dict | None:
 
 def _server_required_error(action_label: str) -> dict:
     text = f"Error: {action_label} requires the drift server running (`drift serve`)."
-    return {"kind": "error", "text": text, "data": {"error": text}}
+    return error(text)
 
 
 def _normalize_route(route: str) -> str:
@@ -494,16 +500,16 @@ def _screenshot_route(route: str, width: int | None, height: int | None, conflic
     """Capture a dashboard route (e.g. "elements") instead of a design file."""
     if conflicts:
         text = "Error: --route can't be combined with --type/--id/--variant-id/--element/--js/--class."
-        return {"kind": "error", "text": text, "data": {"error": text}}
+        return error(text)
 
     if not route or not route.strip():
         text = "Error: --route must not be empty."
-        return {"kind": "error", "text": text, "data": {"error": text}}
+        return error(text)
     try:
         slug = _route_slug(route)
     except (AssertionError, ValueError) as exc:
         text = f"Error: invalid --route {route!r}: {exc}"
-        return {"kind": "error", "text": text, "data": {"error": text}}
+        return error(text)
 
     server_info = _running_server_info()
     if server_info is None:
@@ -515,10 +521,10 @@ def _screenshot_route(route: str, width: int | None, height: int | None, conflic
     out = paths.SCREENSHOTS_DIR / f"route-{slug}.png"
     out.unlink(missing_ok=True)  # a stale file from a previous failed run can't fake success
 
-    error = browser_screenshot(url, out, width or _DEFAULT_WIDTH, height or _DEFAULT_HEIGHT)
-    if error or not out.exists():
-        text = error or "Error: screenshot not created."
-        return {"kind": "error", "text": text, "data": {"error": text}}
+    failure = browser_screenshot(url, out, width or _DEFAULT_WIDTH, height or _DEFAULT_HEIGHT)
+    if failure or not out.exists():
+        text = failure or "Error: screenshot not created."
+        return error(text)
 
     lines = [f"Screenshot saved: {out}"]
     data = {"path": str(out), "route": _normalize_route(route), "url": url}
@@ -567,24 +573,24 @@ def screenshot(
     if variant_id is not None:
         if type is not None or id is not None:
             text = "Error: --variant-id takes no --type/--id; variant ids are plain."
-            return {"kind": "error", "text": text, "data": {"error": text}}
+            return error(text)
         variant = variants_db.get_variant(variant_id)
         if variant is None:
             text = f"Error: variant #{variant_id} not found."
-            return {"kind": "error", "text": text, "data": {"error": text}}
+            return error(text)
         entity_type, entity_id = variant["entity_type"], variant["entity_id"]
         selected_file = variant["file"]
     else:
         if entity_type is None or entity_id is None:
             text = "Error: provide --variant-id, or both --type and --id."
-            return {"kind": "error", "text": text, "data": {"error": text}}
+            return error(text)
         item = _get_item(entity_type, entity_id)
         if item is None:
             return _not_found(entity_type, entity_id)
         selected_file = item.get("selected_file")
         if not selected_file:
             text = f"Error: {entity_type} #{entity_id} has no selected file. Select a variant first."
-            return {"kind": "error", "text": text, "data": {"error": text}}
+            return error(text)
         variant = next((v for v in item["variants"] if v["file"] == selected_file), None)
 
     width, height = _capture_size(width, height, variant)
@@ -592,27 +598,21 @@ def screenshot(
     design_file = paths.DESIGN_DIR / selected_file
     if not design_file.exists():
         text = f"Error: Design file not found: {design_file}"
-        return {"kind": "error", "text": text, "data": {"error": text}}
+        return error(text)
 
     paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
     out = paths.SCREENSHOTS_DIR / (f"variant_{variant['id']}.png" if variant else f"{entity_type}-{entity_id}-x.png")
 
     server_info = _running_server_info()
     port = int(server_info["port"]) if server_info else None
-    error = browser_screenshot(_design_url(selected_file, port), out, width, height,
+    failure = browser_screenshot(_design_url(selected_file, port), out, width, height,
                                selector=element, js=js, classes=classes)
-    if error:
-        return {"kind": "error", "text": error, "data": {"error": error}}
+    if failure:
+        return error(failure)
 
     if not out.exists():
         text = "Error: screenshot not created."
-        return {"kind": "error", "text": text, "data": {"error": text}}
-
-    if variant:
-        # Bare filename, not the absolute path — matches how /screenshots/<name>
-        # (server/app.py) resolves names relative to SCREENSHOTS_DIR, and how
-        # the server's own upload path (_upload_screenshot) stores screenshots.
-        variants_db.update_variant_screenshot(variant["id"], out.name)
+        return error(text)
 
     summary, lint_line = _safe_lint_summary(selected_file)
     lines = [f"Screenshot saved: {out}"]
@@ -631,9 +631,9 @@ def update() -> dict:
     r1 = subprocess.run(f"curl -fsSL {_UPDATE_BASE_URL}/get.sh | bash", shell=True)
     if r1.returncode != 0:
         text = "Error: CLI update failed."
-        return {"kind": "error", "text": text, "data": {"error": text}}
+        return error(text)
     r2 = subprocess.run(f"curl -fsSL {_UPDATE_BASE_URL}/skill-install.sh | bash", shell=True)
     if r2.returncode != 0:
         text = "Error: skill update failed."
-        return {"kind": "error", "text": text, "data": {"error": text}}
+        return error(text)
     return {"kind": "message", "text": "drift updated.", "data": {"updated": True}}

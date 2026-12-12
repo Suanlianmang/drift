@@ -98,15 +98,3 @@ def update_delta_outcome(delta_id: int, outcome_type: str, db_path=None) -> dict
     row = conn.execute("SELECT * FROM deltas WHERE id = ?", (delta_id,)).fetchone()
     conn.close()
     return row_to_dict(row)
-
-
-def list_deltas_since(days: int, db_path=None) -> list[dict]:
-    """Return all deltas from the last N days, newest first (used by rule promotion, P8)."""
-    assert isinstance(days, int) and days > 0, f"days must be positive int: {days!r}"
-    conn = get_db(db_path)
-    rows = conn.execute(
-        "SELECT * FROM deltas WHERE created_at >= datetime('now', ? || ' days') ORDER BY created_at DESC",
-        (f"-{days}",),
-    ).fetchall()
-    conn.close()
-    return [row_to_dict(r) for r in rows]

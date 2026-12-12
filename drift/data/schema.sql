@@ -80,7 +80,6 @@ CREATE TABLE IF NOT EXISTS variants (
     file           TEXT NOT NULL,
     label          TEXT,
     ui_description TEXT,
-    screenshot     TEXT,
     notes          TEXT,
     rationale      TEXT,
     flag           TEXT,
@@ -160,8 +159,6 @@ CREATE TABLE IF NOT EXISTS elements (
     variant       TEXT NOT NULL,
     parent_id     INTEGER REFERENCES elements(id) ON DELETE SET NULL,
     origin        TEXT NOT NULL DEFAULT 'scanned' CHECK(origin IN ('scanned','manual')),
-    status        TEXT NOT NULL DEFAULT 'exploring'
-                  CHECK(status IN ('exploring','approved','finalised')),
     fork_reason   TEXT,
     approve_count INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT DEFAULT (datetime('now')),
@@ -226,8 +223,6 @@ CREATE TABLE IF NOT EXISTS file_signatures (
     file           TEXT NOT NULL UNIQUE,
     mtime          REAL NOT NULL,
     size           INTEGER NOT NULL,
-    structural_sig TEXT NOT NULL,
-    shingles       TEXT NOT NULL,
     scanned_at     TEXT DEFAULT (datetime('now'))
 );
 

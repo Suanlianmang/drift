@@ -263,9 +263,9 @@ def resolve(
     text = _read_design_file(file_name)
     if text is None:
         error_text = f"Error: not found or unreadable in .drift/design/: {file_name}"
-        return {"kind": "error", "text": error_text, "data": {"error": error_text}}
+        return error(error_text)
 
-    report = var_scope.analyze(text, (paths.DESIGN_DIR / file_name).resolve().as_uri())
+    report = cmd_quality.scope_report(text, paths.DESIGN_DIR / file_name)
     scan_keys = [element.key for element in scan_html(text).elements]
     params_by_key = cmd_quality.params_by_key(_ordered_key_union(report, scan_keys))
 
