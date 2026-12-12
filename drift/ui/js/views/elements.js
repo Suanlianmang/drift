@@ -19,7 +19,7 @@ const LIST_HELP = [
   ["Click", "Open the element's board"],
   ["Drag", "Pan the canvas"],
   ["Scroll", "Pan"],
-  ["Ctrl/Cmd + scroll", "Zoom at the pointer"],
+  ["Ctrl/Cmd + scroll, pinch", "Zoom at the pointer"],
 ];
 
 const DETAIL_HELP = [
@@ -27,10 +27,10 @@ const DETAIL_HELP = [
   ["1", "Actual size (selected frame, or centre)"],
   ["Esc", "Leave frame, deselect, then fit"],
   ["Click", "Select a frame"],
-  ["Double-click", "Focus a frame and interact"],
+  ["Dbl-click, double-tap", "Focus a frame and interact"],
   ["Drag", "Pan the canvas"],
   ["Scroll", "Pan"],
-  ["Ctrl/Cmd + scroll", "Zoom at the pointer"],
+  ["Ctrl/Cmd + scroll, pinch", "Zoom at the pointer"],
 ];
 
 const TILE = { w: 240, h: 120, colGap: 40, rowGap: 70 };

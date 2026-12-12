@@ -19,13 +19,13 @@ const HELP = [
   ["1", "Actual size (selected frame, or centre)"],
   ["Esc", "Leave frame, deselect, then fit"],
   ["Click", "Select a frame"],
-  ["Double-click", "Focus a frame and interact"],
+  ["Dbl-click, double-tap", "Focus a frame and interact"],
   ["Drag frame", "Move it; others are pushed"],
   ["T", "Tidy: one row per lane"],
   ["Shift+T", "Creation order"],
   ["Drag background", "Pan the canvas"],
   ["Scroll", "Pan"],
-  ["Ctrl/Cmd + scroll", "Zoom at the pointer"],
+  ["Ctrl/Cmd + scroll, pinch", "Zoom at the pointer"],
 ];
 
 
@@ -166,15 +166,33 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     openMenu({ anchor, keymap, win, items: entityActions(entityType, current, { api, win, navigate, onBoard: true }) });
   }
 
+  // Phone sheet header (mock phone-board .hd): name, "Chosen · <type> W×H", Select / Chosen ✓ and Open ↗.
+  // Hidden on desktop, where the title, file badge and action buttons below stay as they were.
+  function sheetHead(v, isSelected) {
+    const lane = (current.lanes || []).find((l) => l.variant_ids.includes(v.id));
+    const where = lane ? ` \u00b7 ${lane.name} ${lane.width}\u00d7${lane.height}` : "";
+    return h("div", { class: "sheet-head" }, [
+      h("div", { class: "sh-ti" }, [
+        h("b", {}, frameLabel(v)),
+        h("span", {}, `${isSelected ? "Chosen" : "Not chosen"}${where}`),
+      ]),
+      isSelected
+        ? h("button", { class: "sh-btn sh-done", type: "button" }, "Chosen \u2713")
+        : h("button", { class: "sh-btn sh-main", type: "button", onclick: () => selectVariant(v) }, "Select"),
+      h("button", { class: "sh-btn sh-open", type: "button", onclick: () => win.open(`/design/${v.file}`, "_blank", "noopener") }, "Open \u2197"),
+    ]);
+  }
+
   function variantSection(v) {
     const isSelected = v.file === current.selected_file;
     return h("div", { class: "inspector-section" }, [
-      h("div", { class: "inspector-title" }, frameLabel(v)),
-      h("div", { class: "card-meta" }, [
+      sheetHead(v, isSelected),
+      h("div", { class: "inspector-title hd-desk" }, frameLabel(v)),
+      h("div", { class: "card-meta hd-desk" }, [
         isSelected ? h("span", { class: "badge status-approved" }, "selected") : h("span", { class: "badge" }, v.file),
       ]),
       v.rationale ? h("div", { class: "card-meta" }, v.rationale) : null,
-      h("div", { class: "card-actions" }, [
+      h("div", { class: "card-actions hd-desk" }, [
         isSelected ? null : h("button", { class: "btn", onclick: () => selectVariant(v) }, "Select this variant"),
         h("button", { class: "btn", onclick: () => win.open(`/design/${v.file}`, "_blank", "noopener") }, "Open"),
       ]),

@@ -833,3 +833,199 @@ path.conn {
   cursor: default;
   background: none;
 }
+
+/* ---- phone board (mock phone-board): desktop above 600px is untouched ---- */
+.sheet-grip,
+.zoom-done,
+.sheet-head {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  html,
+  body {
+    overscroll-behavior: none;
+  }
+
+  button {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .board-caption {
+    font-size: 12px;
+  }
+
+  .board-caption .cap-name,
+  .board-caption .cap-size {
+    margin-right: 6px;
+  }
+
+  .board-world.far .cap-pill {
+    display: none;
+  }
+
+  /* The keys card is for keyboards; touch gestures are the mock's only help. */
+  .board-help-btn,
+  .board-help {
+    display: none !important;
+  }
+
+  /* Zoom pill: only Fit, or Done while a frame is live; hidden while the sheet is up. */
+  .board-zoom {
+    bottom: calc(20px + env(safe-area-inset-bottom));
+    padding: 4px;
+  }
+
+  .board-zoom > * {
+    display: none;
+  }
+
+  .board-zoom .zoom-fit,
+  .board.is-focus .zoom-done {
+    display: block;
+    height: 44px;
+    padding: 0 24px;
+    border-radius: 99px;
+    color: var(--color-text);
+    font-weight: var(--weight-semibold);
+  }
+
+  .board.is-focus .zoom-fit {
+    display: none;
+  }
+
+  .board.is-focus .zoom-done {
+    background: var(--color-accent);
+    color: #fff;
+  }
+
+  .board.has-sel:not(.is-focus) .board-zoom {
+    display: none;
+  }
+
+  /* Inspector becomes a bottom sheet: peek, half, full (grip tap or drag). */
+  .board-inspector {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    max-height: none;
+    padding: 0;
+    border-radius: 20px 20px 0 0;
+    box-shadow: 0 -4px 24px #0003;
+    transform: none;
+    transition: height 0.28s cubic-bezier(0.25, 0.1, 0.25, 1), transform 0.28s cubic-bezier(0.25, 0.1, 0.25, 1);
+  }
+
+  .board:not(.has-sel) .board-inspector,
+  .board.is-focus .board-inspector {
+    transform: translateY(105%);
+    box-shadow: none;
+    pointer-events: none;
+  }
+
+  .board-inspector[data-st="peek"] {
+    height: 132px;
+    overflow: hidden;
+  }
+
+  .board-inspector[data-st="half"] {
+    height: 55%;
+  }
+
+  .board-inspector[data-st="full"] {
+    height: calc(100% - 64px);
+  }
+
+  .sheet-grip {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 24px;
+    background: var(--color-surface);
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .sheet-grip i {
+    width: 40px;
+    height: 5px;
+    border-radius: 99px;
+    background: #0003;
+  }
+
+  .board-inspector > .inspector-section {
+    margin-right: 16px;
+    margin-left: 16px;
+  }
+
+  .board-inspector > .inspector-section:last-child {
+    margin-bottom: calc(24px + env(safe-area-inset-bottom));
+  }
+
+  .board-inspector[data-st="peek"] .inspector-section ~ .inspector-section,
+  .board-inspector[data-st="peek"] .card-meta ~ .card-meta {
+    display: none;
+  }
+
+  /* The variant section opens with the mock's sheet header; its desktop title, badge and buttons hide. */
+  .board-inspector .hd-desk {
+    display: none;
+  }
+
+  .sheet-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 14px;
+  }
+
+  .sh-ti {
+    display: grid;
+    flex: 1;
+    gap: 2px;
+    min-width: 0;
+    touch-action: none;
+  }
+
+  .sh-ti b {
+    overflow: hidden;
+    font-size: var(--font-size-lg);
+    font-weight: var(--weight-semibold);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sh-ti span {
+    overflow: hidden;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-sm);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sh-btn {
+    flex: none;
+    height: 44px;
+    padding: 0 14px;
+    border-radius: 8px;
+    background: #0001;
+    color: var(--color-text);
+    font-weight: var(--weight-semibold);
+  }
+
+  .sh-main {
+    background: var(--color-accent);
+    color: #fff;
+  }
+
+  .sh-done {
+    background: #1a8a4a;
+    color: #fff;
+    cursor: default;
+  }
+}
