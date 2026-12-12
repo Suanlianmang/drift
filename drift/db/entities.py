@@ -125,11 +125,32 @@ def _attach_extras(conn: sqlite3.Connection, entity_type: str, entity: dict) -> 
     if entity_type == "screen":
         entity["children"] = _fetch_screen_children(conn, entity["id"])
         entity["components"] = _fetch_screen_components(conn, entity["id"])
+        entity["lanes"] = _fetch_lanes(conn, entity["variants"])
     elif entity_type == "component":
         entity["used_in"] = _fetch_component_used_in(conn, entity["id"])
     else:
         entity["screens"] = _fetch_flow_screens(conn, entity["id"])
     return entity
+
+
+def _fetch_lanes(conn: sqlite3.Connection, variants: list[dict]) -> list[dict]:
+    """One lane per screen type (list_types order) with the ids of its variants.
+
+    A type with no variant is still a lane, with [] ids: the board draws it an
+    empty frame (d-076). Every variant lands in exactly one lane because the
+    schema makes screen_type_id NOT NULL for screen variants.
+    """
+    assert isinstance(variants, list), "variants must be a list"
+    rows = conn.execute("SELECT id, name, width, height FROM screen_types ORDER BY id").fetchall()
+    lanes = [
+        {
+            "type_id": row["id"], "name": row["name"], "width": row["width"], "height": row["height"],
+            "variant_ids": [v["id"] for v in variants if v["screen_type_id"] == row["id"]],
+        }
+        for row in rows
+    ]
+    assert sum(len(lane["variant_ids"]) for lane in lanes) == len(variants), "every variant must sit in one lane"
+    return lanes
 
 
 def list_entities(entity_type: str, db_path=None) -> list[dict]:

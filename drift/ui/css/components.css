@@ -728,10 +728,34 @@ path.conn {
   white-space: nowrap;
 }
 
-/* Faint edge of the board's single lane; frames move inside it. */
+/* Faint edge of one lane (a screen type's frames); frames move inside it. */
 .board-lane {
   position: absolute;
   pointer-events: none;
   border: 1px dashed var(--color-border);
   border-radius: 16px;
+}
+
+/* The lane's name, size and count, outside its left edge at screen size (mock B .lab). */
+.board-lane-label {
+  position: absolute;
+  right: calc(100% + 28px / var(--s));
+  top: 60px;
+  transform: scale(calc(1 / var(--s)));
+  transform-origin: 100% 0;
+  display: grid;
+  gap: 2px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.board-lane-name {
+  font-size: 15px;
+  color: var(--color-text);
+}
+
+.board-lane-size,
+.board-lane-count {
+  font-size: 13px;
+  color: var(--color-text-muted);
 }
