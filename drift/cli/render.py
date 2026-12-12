@@ -187,8 +187,30 @@ def _render_screen_line(screen: dict, indent: int, full: bool) -> list[str]:
         lines.append(f"{sub}Hypothesis: {screen['hypothesis']}")
     if screen.get("needs_review"):
         lines.append(f"{sub}needs-review")
-    if full and screen.get("rationale"):
-        lines.append(f"{sub}Rationale: {screen['rationale']}")
+    if full:
+        lines += _full_lines(screen, sub)
+    return lines
+
+
+def _change_line(d: dict) -> str:
+    date_str = (d.get("created_at") or "")[:10]
+    change = f"{d.get('from_val') or ''!r} → {d.get('to_val') or ''!r}" if (d.get("from_val") or d.get("to_val")) else ""
+    target = f"{d.get('target') or ''}: {change}" if change else (d.get("target") or "")
+    head = "  ".join(x for x in (date_str, d["type"], target) if x)
+    reason = f" — {d['reason']}" if d.get("reason") else ""
+    outcome = f" [{d['outcome_type']}]" if d.get("outcome_type") else ""
+    return f"{head}{reason}{outcome}"
+
+
+def _full_lines(item: dict, sub: str, variants: bool = True) -> list[str]:
+    """`tree --full` extras for one item: rationale, every variant, the last 3 changes."""
+    lines = [f"{sub}Rationale: {item['rationale']}"] if item.get("rationale") else []
+    if variants:
+        lines += [_format_variant_line(v, item.get("selected_file"), sub) for v in item.get("variants", [])]
+    changes = item.get("recent_changes") or []
+    if changes:
+        lines.append(f"{sub}Last changes:")
+        lines += [f"{sub}  {_change_line(d)}" for d in changes]
     return lines
 
 
@@ -235,6 +257,8 @@ def _format_tree(result: dict) -> list[str]:
     if result["components"]:
         for c in result["components"]:
             lines += [f"  {l}" for l in _format_entity_summary(c, "component")]
+            if full:  # the summary already lists the variants
+                lines += _full_lines(c, "        ", variants=False)
     else:
         lines.append("  (none)")
 
@@ -243,6 +267,8 @@ def _format_tree(result: dict) -> list[str]:
     if result["flows"]:
         for f in result["flows"]:
             lines += [f"  {l}" for l in _format_entity_summary(f, "flow")]
+            if full:
+                lines += _full_lines(f, "        ", variants=False)
     else:
         lines.append("  (none)")
     return lines
@@ -328,13 +354,13 @@ def _format_elements_list(result: dict) -> list[str]:
     lines = [f"=== ELEMENTS ({len(result['items'])}) ==="]
     for el in result["items"]:
         params = ", ".join(f"{k}={v}" for k, v in el["params"].items()) or "(no params)"
-        lines.append(f"  #{el['id']} {el['key']}  [{el['status']}/{el['origin']}]  {params}")
+        lines.append(f"  #{el['id']} {el['key']}  [{el['origin']}]  {params}")
     return lines
 
 
 def _format_element_detail(result: dict) -> list[str]:
     el = result["item"]
-    lines = [f"#{el['id']} {el['key']}  [{el['status']}/{el['origin']}]"]
+    lines = [f"#{el['id']} {el['key']}  [{el['origin']}]"]
     if el.get("parent_id"):
         lines.append(f"  Forked from: #{el['parent_id']} — {el.get('fork_reason') or ''}")
     lines.append(f"  Approve count: {el['approve_count']}")

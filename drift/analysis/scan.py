@@ -25,7 +25,6 @@ class ElementOccurrence:
     role: str
     variant: str
     key: str
-    has_inline_override: bool
     inline_style: str | None
 
 
@@ -50,7 +49,6 @@ def _occurrence(value: str, style: str | None) -> ElementOccurrence | None:
         role=role,
         variant=variant,
         key=f"{role}/{variant}",
-        has_inline_override=bool(style and style.strip()),
         inline_style=style if (style and style.strip()) else None,
     )
 

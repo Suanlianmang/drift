@@ -38,7 +38,8 @@ const LIST_HELP = [
   ["Ctrl/Cmd + scroll, pinch", "Zoom at the pointer"],
 ];
 
-const TILE = { w: 240, h: 120, colGap: 40, rowGap: 70 };
+// rowGap fits the meta line plus the next caption down to ~62% zoom; below that the meta fades out (.tile-meta).
+const TILE = { w: 240, h: 120, colGap: 40, rowGap: 96 };
 // Live previews of the files that use the element, at most this many.
 const MAX_PREVIEWS = 6;
 const SHEET_W = 372;

@@ -219,6 +219,10 @@ def tree(full: bool = typer.Option(False, "--full")) -> dict:
     screens = entities_db.list_entities("screen")
     components = entities_db.list_entities("component")
     flows = entities_db.list_entities("flow")
+    if full:
+        for entity_type, items in (("screen", screens), ("component", components), ("flow", flows)):
+            for item in items:
+                item["recent_changes"] = deltas_db.list_deltas(entity_type, item["id"], limit=3)
     data = {"screens": screens, "components": components, "flows": flows}
     return {"kind": "tree", "full": full, **data, "data": data}
 

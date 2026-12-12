@@ -81,9 +81,6 @@ def unset(key: str = typer.Option(..., "--key"), param: str = typer.Option(..., 
 
     out = [f"{key}: {param} unset (was {removed['value']})"]
     notes = []
-    if removed["source"] == "scan":
-        notes.append(f'came from an inline style="--{param}:…" in a design file '
-                     "— the next scan re-adds it; remove it there.")
     pref = prefs_db.resolve_all(element["key"], element["role"]).get(param)
     if pref is not None:
         value, scope = pref

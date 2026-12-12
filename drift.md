@@ -113,7 +113,7 @@ If it warns "target was changed N times before", check whether this was already 
 
 Then take a screenshot (`drift screenshot --type screen --id N`, or `--variant-id N`; see CLI Reference and Screenshot options) and read it with the `Read` tool. Never report an iteration as done without seeing the actual output.
 
-`drift log` and `drift screenshot` both end with a `lint:` line. If it isn't `lint: clean`, run `drift lint --file <f>` and fix `var-fallback` / `unregistered-param` / `no-raw-hex` / `local-root-token` issues before reporting done. If screenshot warns the server isn't running, start `drift serve` and recapture. A `file://` capture has no drift params.
+`drift log` and `drift screenshot` both end with a `lint:` line. If it isn't `lint: clean`, run `drift lint --file <f>` and fix `var-fallback` / `unregistered-param` / `no-raw-hex` / `local-root-token` / `inline-override` / `no-raw-motion` / `weights` (more than 2 font weights) / `banned-phrase` (lorem ipsum, click here, todo, fixme) issues before reporting done. If screenshot warns the server isn't running, start `drift serve` and recapture. A `file://` capture has no drift params.
 
 ---
 
@@ -260,10 +260,10 @@ drift screenshot --type screen --id N --class ".selector:classname"             
 drift screenshot --type screen --id N --js "document.querySelector(...).classList.add('expanded')"
 drift screenshot --route elements                  # capture a dashboard page (server must be running)
 drift screenshot --route "#/elements?key=button/primary"
-drift serve [--port N]             # per project; auto-picks a free port from N (default 7842) up
+drift serve [--port N]             # per project; auto-picks a free port from N (default 7842) up; runs in the foreground (blocks)
 drift serve --status               # this project's URL, or "not running" (exit 1); `drift --json serve --status` gives {state, port, pid}
 drift serve --stop
-drift serve --restart
+drift serve --restart             # stops the running server, then serves in the foreground like `drift serve`
 drift update
 
 # --json is a root option, placed before the command: drift --json screens show --id 1
@@ -301,7 +301,7 @@ Nav order: **Elements → Components → Screens → Flows** — systems before 
 
 Design happens at the screen level. Extract a component only when the same UI pattern is confirmed in 2+ approved or finalised screens; registering earlier fights the preview mechanics and yields fragments with no benefit. Component registrations are approved pattern records plus agent style reference, not speculative extractions.
 
-The CLI enforces this: `drift components add --name "..."` is blocked if <2 approved/finalised screens; `--force` bypasses the guard. `drift tree` flags components with fewer than 2 linked screens as `[speculative]`, `drift components list` shows a reuse count, and `drift context --type component --id N` prints the rule every pass.
+The CLI enforces this: `drift components add --name "..."` is blocked if <2 approved/finalised screens; `--force` bypasses the guard. `drift tree` marks components used in fewer than 2 screens `⚠ speculative — not confirmed in 2+ screens`, `drift tree` and `drift components list` name the screens each component is used in, and `drift context --type component --id N` prints the rule every pass.
 
 ## Component reuse (server-side include)
 

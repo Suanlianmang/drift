@@ -1,6 +1,6 @@
 # drift
 
-A terminal tool for tracking design exploration alongside AI coding sessions. Keeps screens and components (each with multiple variants) and the flows between screens moving through an explicit lifecycle: **exploring → approved → finalised**. Produces a `system.md` that gives Claude a ground-truth record of what was decided and why.
+A terminal tool for tracking design exploration alongside AI coding sessions. Keeps screens and components (each with multiple variants) and the flows between screens moving through an explicit lifecycle: **exploring → approved → finalised**. Claude reads what was decided and why (status, rationale, logged outcomes) through `drift tree` and `drift context`; `system.md` holds the project's global rules.
 
 drift also tracks **element identities** — shared visual properties (`data-drift="role/variant"`) that live once and ripple to every screen that uses them, instead of being copy-pasted into N files.
 

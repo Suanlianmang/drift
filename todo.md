@@ -34,7 +34,8 @@
 ### P5 UI overlaps
 - [x] Components caption pill overlaps next name (captions clamp to frame + gap, name ellipsizes)
 - [x] Elements group heads overlap tiles with sheet open (`.kind-head` top)
-- [ ] Elements: tile meta line touches the next row's caption below ~70% zoom (rowGap 70 world px); more row gap, or hide meta when zoomed out?
+- [x] Elements: tile meta line touched the next row's caption below ~85% zoom: rowGap 96, meta fades out below 62%
+- [x] `elements list` / `show` crashed (KeyError `status`, left over from P4 dropping `elements.status`)
 - [x] Long tile titles overflow (`.tile-cap`)
 - [x] Flow step names truncated by invisible `.cap-tools`
 - [x] Help card covers top pill at 1024x768 (capped height, scrolls)
@@ -52,10 +53,10 @@
 - [x] button/primary sample text contrast; mobile flow lane has no names; diff rows repeat role
 
 ### P7 drift.md ↔ code
-- [ ] `tree --full` promises variants + last 3 changes (only rationale today)
-- [ ] Inline `style="--x"` override: lint check promised, scan imports it instead
-- [ ] Lint list missing `no-raw-motion`, `weights`, `banned-phrase`; `serve --restart` blocks; `[speculative]` wording; reuse count
-- [ ] README says drift produces `system.md` decisions — it doesn't; `docs/notes/constraints-and-conditions.md` stale
+- [x] `tree --full`: rationale, every variant, last 3 changes, for screens, components and flows
+- [x] Inline `style="--x"` override: scan no longer imports it into the element; lint flags it (`inline-override`) and suggests a fork
+- [x] Lint list missing `no-raw-motion`, `weights`, `banned-phrase`; `serve --restart` blocks; `[speculative]` wording; reuse count
+- [x] README says drift produces `system.md` decisions — it doesn't; `docs/notes/constraints-and-conditions.md` stale (now marked stale with what changed)
 
 ### P8 Feature cuts (owner decides)
 - [ ] Merge six `set-*` into one `set`; `change` into `log`; 3× `record-outcome` into one; `show` into `context`; `resolve` into `lint`
