@@ -15,7 +15,7 @@
 import { h } from "/ui/js/dom.js";
 import { chevronDownIcon, dotsIcon } from "/ui/js/icons.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
-import { elementSample } from "/ui/js/board/element-sample.js";
+import { elementSample, printsParams } from "/ui/js/board/element-sample.js";
 import { factList, sheetSection } from "/ui/js/board/inspector-parts.js";
 import { columnsLayout } from "/ui/js/board/layout.js";
 import { openMenu } from "/ui/js/board/menu.js";
@@ -54,11 +54,13 @@ const FILTERS = [
 
 const SCOPES = [["element", "This element"], ["role", "Its role"], ["global", "Global"]];
 
-const metaOf = (el) => {
-  const values = Object.values(el.params).join(" · ") || "no params";
-  return (el.usage || []).length ? values : `unused · ${values}`;
+// The meta line lists the values unless the sample above it already prints them.
+const metaOf = (el, kind) => {
+  const values = printsParams(el, kind) ? "" : Object.values(el.params).join(" · ") || "no params";
+  const unused = !(el.usage || []).length;
+  return [unused ? "unused" : "", values].filter(Boolean).join(" · ");
 };
-const tileFields = (el) => ({ title: el.key, status: el.state, needsReview: false, meta: metaOf(el) });
+const tileFields = (el, kind) => ({ title: el.key, status: el.state, needsReview: false, meta: metaOf(el, kind) });
 const tileData = (el, kind) => ({ kind, state: el.state });
 
 const hostHash = {
@@ -169,7 +171,7 @@ export async function elementsListView(container, { api, params, keymap, rerende
     const rec = tiles.get(`element:${detail.key}`);
     if (!rec) return;
     const view = { ...detail.element, usage: detail.usage, params: draft };
-    rec.tile.update(tileFields(view));
+    rec.tile.update(tileFields(view, elementKind(detail.element)));
     rec.tile.el.querySelector(".tile-shot").replaceChildren(elementSample(view, elementKind(detail.element)));
   }
 
@@ -465,12 +467,12 @@ export async function elementsListView(container, { api, params, keymap, rerende
     const sig = JSON.stringify([el.params, kind, el.state, (el.usage || []).length]);
     let rec = tiles.get(id);
     if (!rec) {
-      const tile = createTile({ id, ...tileFields(el), thumb: elementSample(el, kind), data: tileData(el, kind) });
+      const tile = createTile({ id, ...tileFields(el, kind), thumb: elementSample(el, kind), data: tileData(el, kind) });
       rec = { tile, sig };
       tiles.set(id, rec);
     } else if (rec.sig !== sig) {
       rec.sig = sig;
-      rec.tile.update(tileFields(el));
+      rec.tile.update(tileFields(el, kind));
       rec.tile.el.querySelector(".tile-shot").replaceChildren(elementSample(el, kind));
       Object.assign(rec.tile.el.dataset, tileData(el, kind));
     }

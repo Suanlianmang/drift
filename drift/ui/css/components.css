@@ -1315,6 +1315,11 @@ path.conn-hit {
   background: #f4f4f6;
 }
 
+/* In the sheet the value inputs below already list raw params; a sample that only prints them goes. */
+.board-inspector .element-sample.sample-rows {
+  display: none;
+}
+
 .element-sample.sample-other {
   flex-direction: column;
   align-items: flex-start;

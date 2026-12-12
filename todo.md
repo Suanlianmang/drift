@@ -74,10 +74,10 @@ Hints, alignment, missing pieces on list board and detail page.
 - [x] Elements — help wording
 
 ## Open decisions
-- [ ] Two ⓘ icons on a board: top-bar Info (board details, `I`) and frame-caption Details (that variant). Now distinct jobs; decide whether the frame one stays, gets its own icon, or goes
+- [x] Two ⓘ icons on a board: frame-caption Details removed (caption click opens the sheet); top-bar Info stays
 - [ ] Phone: top-bar Info / `I` still shows the selected variant (phone sheet is selection-first); align with desktop or keep
-- [ ] Elements list tile: "other" kind preview prints the params, and the meta line repeats them; drop one
-- [ ] Element sheet: params shown twice (sample block above the inputs) for "other" kind
+- [x] Elements list tile: when the preview prints raw params, the meta line drops them
+- [x] Element sheet: a sample that only prints raw params is hidden (the inputs list them)
 
 ## Planned features (each needs a design talk first)
 - [ ] Constraint spec per screen: target viewport, device, context
@@ -88,7 +88,7 @@ Hints, alignment, missing pieces on list board and detail page.
 - [ ] Playwright MCP so Claude can inspect the served UI itself
 
 ## Housekeeping
-- [ ] Stray old server on port 7842 against `/tmp/drift-dev`, not tracked by `drift serve --stop`; still on old code
+- [x] Stray old server on port 7842 stopped
 - [ ] `CLAUDE.md` is gitignored, so the hints convention and test count live on this machine only; decide whether to track it
 
 ## Done (this round)

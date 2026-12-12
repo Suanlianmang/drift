@@ -7,7 +7,7 @@
 // The inspector is a side sheet on a desktop, a bottom sheet on a phone. Desktop: one open/closed
 // state (class has-sheet), toggled by I, the pill's info button, the sheet's close button and Esc;
 // selecting a frame never opens it. Its subject is "board" (I and the pill: the entity's details,
-// whatever is selected) or "selection" (showSheet, from a frame's Details button or a sheet row: the
+// whatever is selected) or "selection" (showSheet, from a caption click or a sheet row: the
 // selected variant, which then follows the selection; the entity when nothing is selected). inspector(selId) returns {title, subtitle?, chips, tools, sections};
 // the sheet adds the close button. The pill and the canvas talk over two document events,
 // "drift:info-toggle" (pill to canvas) and "drift:info-state" {open, subject} (canvas to pill).
@@ -320,7 +320,7 @@ export function createCanvas(container, {
     sheetChanged();
   }
 
-  // A frame's Details button or a sheet row: the selected frame's details.
+  // A caption click or a sheet row: the selected frame's details.
   function showSheet() {
     sheetSubject = "selection";
     setInfo(true);

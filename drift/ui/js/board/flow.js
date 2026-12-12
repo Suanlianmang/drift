@@ -302,10 +302,9 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       (old.el.querySelector(".cap-name") || old.el.querySelector(".board-caption"))?.replaceChildren(...caption(step, n, lane));
       return old;
     }
-    const details = () => { canvas.select(id); canvas.showSheet(); };
     const f = createFrame({
       id, file, caption: caption(step, n, lane), width: lane.width, height: lane.height, fixed: true, empty: !file, na,
-      sizeNote: "", tools: { onOpen: () => win.open(`/design/${file}`, "_blank", "noopener"), onDetails: details },
+      sizeNote: "", tools: { onOpen: () => win.open(`/design/${file}`, "_blank", "noopener") },
     });
     f.inert = false; // a missing step is still a step: select it, draw arrows from it
     f.note = !file; // but its note shrinks like a stub's when small on screen

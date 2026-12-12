@@ -238,7 +238,7 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
     }
     // Screen-type lanes show frames at exactly the type size (d-081); the
     // components pseudo-lane (key null) keeps growing to content height.
-    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, fit, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", tools: { onOpen: () => openVariant(v), onDetails: () => { canvas.select(id); canvas.showSheet(); } }, onMeasured: () => measured(id) });
+    const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, fit, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", tools: { onOpen: () => openVariant(v) }, onMeasured: () => measured(id) });
     f.setCaption(frameLabel(v), isChosen(v));
     f.variantId = v.id;
     frames.set(id, f);
