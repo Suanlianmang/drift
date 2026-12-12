@@ -54,9 +54,24 @@ def _api(endpoint):
     return wrapped
 
 
+class RevalidatingStaticFiles(StaticFiles):
+    """StaticFiles that forces revalidation, so browsers never serve a stale UI after an update.
+
+    ETag/Last-Modified stay in place, so an unchanged file still answers 304.
+    """
+
+    def file_response(self, *args, **kwargs) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 async def index(_request: Request) -> Response:
     html = (_UI_DIR / "index.html").read_text(encoding="utf-8")
-    return HTMLResponse(html.replace("{{PROJECT_NAME}}", Path.cwd().name))
+    return HTMLResponse(
+        html.replace("{{PROJECT_NAME}}", Path.cwd().name),
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 async def design_file(request: Request) -> Response:
@@ -140,9 +155,9 @@ def create_app() -> Starlette:
     """The app for the project paths.configure() last pointed at."""
     routes = [
         Route("/", index),
-        Mount("/ui", StaticFiles(directory=_UI_DIR)),
+        Mount("/ui", RevalidatingStaticFiles(directory=_UI_DIR)),
         Route("/design/{path:path}", design_file),
-        Mount("/screenshots", StaticFiles(directory=paths.SCREENSHOTS_DIR, check_dir=False)),
+        Mount("/screenshots", RevalidatingStaticFiles(directory=paths.SCREENSHOTS_DIR, check_dir=False)),
         Route("/screen/{id:int}", screen_page),
         Route("/system.md", system_md),
         Route("/drift/elements.css", elements_css),

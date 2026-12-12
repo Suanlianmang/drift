@@ -120,8 +120,14 @@ class EndToEnd(unittest.TestCase):
         with urllib.request.urlopen(f"{base}/design/login.html", timeout=10) as r:
             self.assertEqual(r.status, 200)
             body = r.read().decode()
+            self.assertIn("no-cache", r.headers["Cache-Control"])
         self.assertIn("/drift/elements.css", body)
         self.assertIn('data-drift="hero"', body)
+
+        # UI assets must revalidate on every load, or an update shows a stale UI.
+        with urllib.request.urlopen(f"{base}/ui/js/main.js", timeout=10) as r:
+            self.assertEqual(r.status, 200)
+            self.assertIn("no-cache", r.headers["Cache-Control"])
 
         # screenshot: file saved at the screen type's exact size.
         out = self.drift("screenshot", "--type", "screen", "--id", "1")
