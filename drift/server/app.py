@@ -16,10 +16,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from drift import ids, paths
-from drift.analysis.variant_ids import parse_variant_ids
 from drift.db import entities as entities_db
 from drift.db import variants as variants_db
-from drift.capture.sheet import render_compare_sheet
 from drift.server import api, liveness, sse, static
 
 _UI_DIR = Path(__file__).resolve().parent.parent / "ui"
@@ -179,10 +177,6 @@ class DriftHandler(BaseHTTPRequestHandler):
             _send(self, 200, {"Content-Type": "text/css; charset=utf-8"}, css.encode("utf-8"))
             return
 
-        if path == "/compare":
-            self._serve_compare(query)
-            return
-
         if path == "/sse/reload":
             self._serve_sse()
             return
@@ -280,35 +274,6 @@ class DriftHandler(BaseHTTPRequestHandler):
             selected = variants[0]["file"]
         status, headers, body = static.read_design_file(paths.DESIGN_DIR, selected, query, _JS_NONCE)
         _send(self, status, headers, body)
-
-    def _serve_compare(self, query: str) -> None:
-        qs = parse_qs(query)
-        raw_ids = qs.get("ids", [""])[0]
-        try:
-            variant_ids = parse_variant_ids(raw_ids)
-        except ValueError as exc:
-            _json_error(self, str(exc), 400)
-            return
-
-        entries = []
-        for variant_id in variant_ids:
-            entry = self._find_variant_entry(variant_id)
-            if entry is None:
-                _json_error(self, f"variant {variant_id} not found", 404)
-                return
-            entries.append(entry)
-
-        html = render_compare_sheet(entries)
-        _send(self, 200, {"Content-Type": "text/html; charset=utf-8"}, html.encode("utf-8"))
-
-    @staticmethod
-    def _find_variant_entry(variant_id: int) -> dict | None:
-        variant = variants_db.get_variant(variant_id)
-        if variant is None:
-            return None
-        entity = entities_db.get_entity(variant["entity_type"], variant["entity_id"])
-        label = variant.get("label") or variant["file"]
-        return {"src": f"/design/{variant['file']}", "label": f"{entity['name']} — {label}"}
 
     def _serve_sse(self) -> None:
         self.send_response(200)

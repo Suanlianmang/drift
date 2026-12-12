@@ -120,7 +120,6 @@ def build_entity_subparser(sub, group_name: str, entity_type: str) -> None:
     p = cmds.add_parser("set-status", help="Update status")
     p.add_argument("--id", type=int, required=True)
     p.add_argument("--status", required=True, choices=_STATUS_CHOICES)
-    p.add_argument("--force", action="store_true", help="Skip the checklist gate on finalised")
 
     p = cmds.add_parser("set-rationale", help="Set rationale")
     p.add_argument("--id", type=int, required=True)
@@ -244,19 +243,10 @@ def dispatch_entity(entity_type: str, args: argparse.Namespace) -> dict:
         return {"kind": "entity_detail", "entity_type": entity_type, "item": item, "data": item}
 
     if command == "set-status":
-        if args.status == "finalised" and not getattr(args, "force", False):
-            from drift.db import quality as quality_db
-            all_done, pending = quality_db.checklist_complete(entity_type, args.id)
-            if not all_done:
-                text = (f"Error: {entity_type} #{args.id} has pending checklist items: {', '.join(pending)}. "
-                        f"Use --force to finalise anyway.")
-                return {"kind": "error", "text": text, "data": {"error": text, "pending": pending}}
         item = entities_db.update_entity(entity_type, args.id, status=args.status)
         if item is None:
             return _not_found(entity_type, args.id)
         text = f"{entity_type.capitalize()} #{item['id']} status → {item['status']}"
-        if args.status == "finalised" and getattr(args, "force", False):
-            text += "  (checklist gate skipped via --force)"
         return {"kind": "message", "text": text, "data": item}
 
     if command in _SIMPLE_UPDATE_FIELD:

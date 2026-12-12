@@ -15,8 +15,6 @@ from drift.db import entities as entities_db
 from drift.db import variants as variants_db
 from drift.db import deltas as deltas_db
 from drift.db import prefs as prefs_db
-from drift.db import colors as colors_db
-from drift.db import quality as quality_db
 from drift.db import positions as positions_db
 from drift.db import screen_types as screen_types_db
 
@@ -105,18 +103,6 @@ def _parse_body(body: bytes) -> dict:
     return parsed
 
 
-def _parse_limit(query: dict) -> int | None:
-    if not query.get("limit"):
-        return None
-    try:
-        limit = int(query["limit"][0])
-    except ValueError:
-        raise ValueError("limit must be a positive integer") from None
-    if limit < 1:
-        raise ValueError("limit must be a positive integer")
-    return limit
-
-
 # ---------------------------------------------------------------------------
 # Route table: (method, compiled_regex, handler)
 # handler(match, query, data, db_path) -> Response
@@ -141,7 +127,6 @@ _RE_ELEMENT_FORK = re.compile(r"^/api/elements/(\d+)/fork$")
 _RE_ELEMENT_USAGE = re.compile(r"^/api/elements/(\d+)/usage$")
 
 _RE_MEASURE = re.compile(r"^/api/measure/([a-zA-Z0-9]+)$")
-_RE_COLOR_COMBOS = re.compile(r"^/api/colors/combos$")
 
 _SINGULAR = {"screens": "screen", "components": "component", "flows": "flow"}
 
@@ -282,13 +267,6 @@ def handle(method: str, path: str, query: dict, body: bytes, db_path=None) -> Re
     if path == "/api/screen-types" and method == "GET":
         return _json_response(screen_types_db.list_types(db_path))
 
-    if _RE_COLOR_COMBOS.match(path) and method == "GET":
-        try:
-            limit = _parse_limit(query)
-        except ValueError as exc:
-            return _error(str(exc))
-        return _json_response(colors_db.list_combos(db_path, limit=limit))
-
     return _error("not found", 404)
 
 
@@ -335,19 +313,9 @@ def _create_entity(entity_type: str, data: dict, db_path) -> Response:
 
 def _update_entity(entity_type: str, entity_id: int, data: dict, db_path) -> Response:
     fields = dict(data)
-    force = bool(fields.pop("force", False))
+    fields.pop("force", None)
     if not fields:
         return _error("No fields provided")
-    if fields.get("status") == "finalised" and not force:
-        if entities_db.get_entity(entity_type, entity_id, db_path) is None:
-            return _error("not found", 404)
-        all_done, pending = quality_db.checklist_complete(entity_type, entity_id, db_path)
-        if not all_done:
-            message = (
-                f"{entity_type} #{entity_id} has pending checklist items: "
-                f"{', '.join(pending)}. Pass force to finalise anyway."
-            )
-            return _json_response({"error": message, "pending": pending}, 400)
     try:
         result = entities_db.update_entity(entity_type, entity_id, db_path, **fields)
     except (ValueError, AssertionError) as exc:

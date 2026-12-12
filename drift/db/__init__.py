@@ -56,13 +56,11 @@ def get_db(db_path: str | Path | None = None) -> sqlite3.Connection:
 
 
 def init_db(db_path: str | Path | None = None) -> None:
-    """Create DB schema, project dirs, copy system.md template, load colors.
+    """Create DB schema, project dirs, copy system.md template.
 
     db_path defaults to paths.DB_PATH (also drives directory creation via
     paths.* when db_path is the default).
     """
-    from drift.db import colors as colors_db
-
     from drift.db import migrate
 
     using_default = db_path is None
@@ -89,11 +87,6 @@ def init_db(db_path: str | Path | None = None) -> None:
         raw.close()
     if not in_memory and has_tables:
         migrate.upgrade(Path(target))
-
-    conn = get_db(db_path)
-    colors_db.load_default_colors(conn)
-    conn.commit()
-    conn.close()
 
     if using_default and not paths.SYSTEM_MD_PATH.exists():
         template = Path(__file__).resolve().parent.parent / "data" / "system.md"

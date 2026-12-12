@@ -1,6 +1,6 @@
 """
-cli/cmd_top.py — top-level commands: init, start, sync-system, context, tree,
-explain, suggest, log, serve, add-variant, screenshot, update.
+cli/cmd_top.py — top-level commands: init, context, tree, log, serve,
+add-variant, screenshot, update.
 """
 
 import argparse
@@ -17,7 +17,6 @@ from typing import Callable
 import difflib
 
 from drift import clock, ids, paths
-from drift.analysis.variant_ids import parse_variant_ids
 from drift.cli.cmd_entities import variant_id_arg
 from drift.capture.chrome import find_chrome, run_chrome
 from drift.db import init_db
@@ -25,7 +24,6 @@ from drift.db import deltas as deltas_db
 from drift.db import elements as elements_db
 from drift.db import entities as entities_db
 from drift.db import prefs as prefs_db
-from drift.db import quality as quality_db
 from drift.db import screen_types as screen_types_db
 from drift.db import variants as variants_db
 from drift.server import liveness
@@ -38,9 +36,7 @@ _UPDATE_BASE_URL = "https://raw.githubusercontent.com/Suanlianmang/drift/main"
 
 
 def build_top_parsers(sub) -> None:
-    sub.add_parser("start", help="Session brief: needs-review, hypotheses, open items, recent outcomes")
     sub.add_parser("init", help="Init DB, copy system.md, seed from design/")
-    sub.add_parser("sync-system", help="Write decisions table to system.md")
     sub.add_parser("update", help="Update the drift CLI to the latest version")
 
     p_serve = sub.add_parser("serve", help="Start the drift server")
@@ -92,16 +88,6 @@ def build_top_parsers(sub) -> None:
 
     p_tree = sub.add_parser("tree", help="Show project tree")
     p_tree.add_argument("--full", action="store_true")
-
-    p_exp = sub.add_parser("explain", help="Show reorientation doc for a screen/component/flow")
-    p_exp.add_argument("--type", required=True, choices=_ENTITY_TYPES)
-    p_exp.add_argument("--id", type=int, required=True)
-
-    p_cmp = sub.add_parser("compare", help="Capture a contact-sheet PNG of 1-4 variants (server must be running)")
-    p_cmp.add_argument("--variant-ids", required=True, dest="variant_ids",
-                        help="Comma-separated plain variant ids, e.g. 24,31")
-    p_cmp.add_argument("--width", type=int, default=1200)
-    p_cmp.add_argument("--height", type=int, default=900)
 
     p_log = sub.add_parser("log", help="Log a one-line iteration note")
     p_log.add_argument("--type", required=True, choices=_ENTITY_TYPES)
@@ -196,51 +182,6 @@ def _seed_from_design(html_files: list[str]) -> int:
     return len(groups)
 
 
-_DECISIONS_START, _DECISIONS_END = "<!-- DECISIONS-START -->", "<!-- DECISIONS-END -->"
-_PENDING_START, _PENDING_END = "<!-- PENDING-START -->", "<!-- PENDING-END -->"
-
-
-def _cmd_sync_system(_args: argparse.Namespace) -> dict:
-    assert paths.SYSTEM_MD_PATH.exists(), f"system.md not found at {paths.SYSTEM_MD_PATH!r} — run init first"
-
-    decided, pending = [], []
-    for entity_type in _ENTITY_TYPES:
-        for item in entities_db.list_entities(entity_type):
-            row = {**item, "type": entity_type}
-            if item["status"] in ("approved", "finalised"):
-                decided.append(row)
-            elif item["status"] == "exploring":
-                pending.append(row)
-    decided.sort(key=lambda r: (r["type"], r["name"]))
-    pending.sort(key=lambda r: (r["type"], r["name"]))
-
-    decision_lines = ["", "| # | Type | Name | Status | Selected File | Rationale |", "|---|------|------|--------|--------------|-----------|"]
-    for item in decided:
-        rationale = (item.get("rationale") or "").replace("|", "\\|")
-        decision_lines.append(f"| {item['id']} | {item['type']} | {item['name']} | {item['status']} | {item.get('selected_file') or ''} | {rationale} |")
-    decision_lines.append("")
-
-    content = paths.SYSTEM_MD_PATH.read_text(encoding="utf-8")
-    assert _DECISIONS_START in content and _DECISIONS_END in content, "DECISIONS markers not found in system.md"
-    start = content.index(_DECISIONS_START) + len(_DECISIONS_START)
-    end = content.index(_DECISIONS_END)
-    content = content[:start] + "\n".join(decision_lines) + content[end:]
-
-    if _PENDING_START in content and _PENDING_END in content:
-        pending_lines = ["", "| # | Type | Name | Variants | Hypothesis |", "|---|------|------|----------|------------|"]
-        for item in pending:
-            hyp = (item.get("hypothesis") or "").replace("|", "\\|")
-            pending_lines.append(f"| {item['id']} | {item['type']} | {item['name']} | {len(item['variants'])} | {hyp} |")
-        pending_lines.append("")
-        ps = content.index(_PENDING_START) + len(_PENDING_START)
-        pe = content.index(_PENDING_END)
-        content = content[:ps] + "\n".join(pending_lines) + content[pe:]
-
-    paths.SYSTEM_MD_PATH.write_text(content, encoding="utf-8")
-    text = f"system.md updated: {paths.SYSTEM_MD_PATH}"
-    return {"kind": "message", "text": text, "data": {"path": str(paths.SYSTEM_MD_PATH)}}
-
-
 def _cmd_context(args: argparse.Namespace) -> dict:
     if args.type is None or args.id is None:
         return _cmd_context_global(args)
@@ -257,20 +198,18 @@ def _cmd_context(args: argparse.Namespace) -> dict:
             text = content[content.index(start_marker) + len(start_marker):content.index(end_marker)].strip()
             rules_text = text or None
 
-    deltas = deltas_db.list_deltas(args.type, args.id, limit=5)
+    deltas = deltas_db.list_deltas(args.type, args.id)
     result = {"item": item, "entity_type": args.type, "rules_text": rules_text, "deltas": deltas}
     return {"kind": "context", **result, "data": {"item": item, "deltas": deltas}}
 
 
 def _cmd_context_global(args: argparse.Namespace) -> dict:
-    """Project-wide reuse briefing (P10): preferred defaults, existing
-    elements/components, open suggestions, rules, recent outcomes — in that
-    order, so Claude sees what exists before proposing anything new."""
+    """Project-wide reuse briefing: preferred defaults, existing
+    elements/components, recent outcomes — in that order, so Claude sees
+    what exists before proposing anything new."""
     global_prefs = prefs_db.list_global_prefs()
     elements = elements_db.list_elements()
     components = entities_db.list_entities("component")
-    suggestions = quality_db.list_suggestions("open")
-    rules = quality_db.list_rules()
     recent_accepted = deltas_db.list_recent_outcome_deltas("accepted", days=14, limit=5)
     recent_rejected = deltas_db.list_recent_outcome_deltas("rejected", days=14, limit=5)
 
@@ -309,18 +248,6 @@ def _cmd_context_global(args: argparse.Namespace) -> dict:
         if not scored:
             lines.append("  (no components registered yet)")
 
-    lines += ["", f"OPEN SUGGESTIONS ({len(suggestions)})"]
-    for s in suggestions:
-        lines.append(f"  #{s['id']} {s['kind']}")
-    if not suggestions:
-        lines.append("  (none)")
-
-    lines += ["", f"RULES ({len(rules)})"]
-    for r in rules:
-        lines.append(f"  {r['target']} → {r['to_val']}")
-    if not rules:
-        lines.append("  (none)")
-
     lines += ["", "RECENT OUTCOMES (last 14 days)"]
     for d in recent_accepted:
         lines.append(f"  accepted  {d['entity_type']} #{d['entity_id']}  {d.get('reason') or d.get('target') or ''}")
@@ -331,7 +258,6 @@ def _cmd_context_global(args: argparse.Namespace) -> dict:
 
     data = {
         "preferred_defaults": global_prefs, "elements": elements, "components": components,
-        "suggestions": suggestions, "rules": rules,
         "recent_outcomes": {"accepted": recent_accepted, "rejected": recent_rejected},
     }
     return {"kind": "lines", "lines": lines, "data": data}
@@ -343,14 +269,6 @@ def _cmd_tree(args: argparse.Namespace) -> dict:
     flows = entities_db.list_entities("flow")
     data = {"screens": screens, "components": components, "flows": flows}
     return {"kind": "tree", "full": getattr(args, "full", False), **data, "data": data}
-
-
-def _cmd_explain(args: argparse.Namespace) -> dict:
-    item = _get_item(args.type, args.id)
-    if item is None:
-        return _not_found(args.type, args.id)
-    deltas = deltas_db.list_deltas(args.type, args.id)
-    return {"kind": "explain", "item": item, "entity_type": args.type, "deltas": deltas, "data": {"item": item, "deltas": deltas}}
 
 
 def _cmd_log(args: argparse.Namespace) -> dict:
@@ -852,35 +770,6 @@ def _cmd_screenshot(args: argparse.Namespace) -> dict:
                      "width": width, "height": height}}
 
 
-def _cmd_compare(args: argparse.Namespace) -> dict:
-    server_info = _running_server_info()
-    if server_info is None:
-        return _server_required_error("compare")
-    port = int(server_info["port"])
-
-    try:
-        variant_ids = parse_variant_ids(args.variant_ids)
-    except ValueError as exc:
-        text = f"Error: {exc}"
-        return {"kind": "error", "text": text, "data": {"error": text}}
-
-    paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
-    slug = "-".join(str(i) for i in variant_ids)
-    out = paths.SCREENSHOTS_DIR / f"compare-{slug}-{ids.suffix()}.png"
-    url = f"http://localhost:{port}/compare?ids={','.join(str(i) for i in variant_ids)}"
-
-    result = run_chrome(url, out, args.width, args.height, ["--virtual-time-budget=5000"])
-    if result.returncode != 0:
-        text = f"Error: Chrome exited {result.returncode}. {result.stderr[:400] if result.stderr else ''}"
-        return {"kind": "error", "text": text, "data": {"error": text}}
-    if not out.exists():
-        text = "Error: compare screenshot not created — Chrome may have failed silently."
-        return {"kind": "error", "text": text, "data": {"error": text}}
-
-    text = f"Compare screenshot saved: {out}"
-    return {"kind": "message", "text": text, "data": {"path": str(out)}}
-
-
 def _cmd_update(_args: argparse.Namespace) -> dict:
     r1 = subprocess.run(f"curl -fsSL {_UPDATE_BASE_URL}/get.sh | bash", shell=True)
     if r1.returncode != 0:
@@ -894,17 +783,13 @@ def _cmd_update(_args: argparse.Namespace) -> dict:
 
 
 _DISPATCH = {
-    "init": _cmd_init, "sync-system": _cmd_sync_system, "serve": _cmd_serve,
+    "init": _cmd_init, "serve": _cmd_serve,
     "add-variant": _cmd_add_variant, "screenshot": _cmd_screenshot, "update": _cmd_update,
-    "context": _cmd_context, "tree": _cmd_tree, "explain": _cmd_explain, "log": _cmd_log,
-    "compare": _cmd_compare,
+    "context": _cmd_context, "tree": _cmd_tree, "log": _cmd_log,
 }
 
 
 def dispatch_top(args: argparse.Namespace) -> dict:
-    if args.group == "start":
-        from drift.cli.cmd_start import cmd_start
-        return cmd_start(args)
     handler = _DISPATCH.get(args.group)
     if handler is None:
         text = f"Error: Unknown group: {args.group!r}"

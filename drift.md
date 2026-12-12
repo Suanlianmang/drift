@@ -35,11 +35,10 @@ Do not tell the user unless the server was just started. If started, run `drift 
 
 Run `drift tree`: one-shot project overview; use it before touching anything. It replaces `screens list` / `components list` / `flows list`. Variations:
 
-- `drift start` — session brief: needs-review, active hypotheses, open items, recent outcomes.
-- `drift context` — project-wide reuse briefing (preferred defaults, elements, components, open suggestions, rules, recent outcomes, in that order). Add `--new-screen "<description>"` to rank existing components as reuse candidates before building something new.
+- `drift context` — project-wide reuse briefing (preferred defaults, elements, components, recent outcomes, in that order). Add `--new-screen "<description>"` to rank existing components as reuse candidates before building something new.
 - `drift tree --full` — use when resuming after a gap: adds rationale, all variants, and last 3 changes per item.
 
-Read `.drift/system.md` for approved decisions and global rules.
+Read `.drift/system.md` for global rules.
 
 ## Step 4 — Report to user
 
@@ -86,7 +85,7 @@ Before touching any HTML file, run `drift context --type screen|component|flow -
 2. **State the test** — what specific thing is this iteration testing?
 3. **Only then** write or modify HTML.
 
-Not optional. Generation without grounding is drift (the failure mode this tool is named after). If you cannot state the constraints and the test, run `drift explain` first. If the context ends with `--- GENERATE AGAINST THIS ---`, that is a hard stop — respond to it before proceeding.
+Not optional. Generation without grounding is drift (the failure mode this tool is named after). If you cannot state the constraints and the test, reread the full `drift context --type T --id N` output first. If the context ends with `--- GENERATE AGAINST THIS ---`, that is a hard stop — respond to it before proceeding.
 
 Also check `drift components list` and `drift elements list`. Never reimplement a component or visual pattern that already exists as approved.
 
@@ -102,7 +101,7 @@ Record what changed with the lightweight log command:
 drift log --type screen|component|flow --id N [--outcome accepted|rejected|revised] "what changed and why"
 ```
 
-It prints the delta ID — use it later with `record-outcome`. Include `--outcome` whenever the result is known; this builds pattern memory and feeds `drift audit`'s rule-promotion detection.
+It prints the delta ID — use it later with `record-outcome`. Include `--outcome` whenever the result is known; this builds pattern memory.
 
 For structured deltas (from/to values or specific change types):
 
@@ -120,7 +119,7 @@ Then take a screenshot (`drift screenshot --type screen --id N`, or `--variant-i
 
 ## Feedback, hypothesis, focus, and re-orientation
 
-**User gives feedback on a result** → record the outcome immediately. Find the delta ID from `drift context`, `drift explain`, or the line `drift log` printed. Outcomes are the project's memory: `drift screens record-outcome --delta-id N --outcome "what happened"`.
+**User gives feedback on a result** → record the outcome immediately. Find the delta ID from `drift context --type T --id N` or the line `drift log` printed. Outcomes are the project's memory: `drift screens record-outcome --delta-id N --outcome "what happened"`.
 
 **Hypothesis and focus** — set them when first working on an item or when the user states a goal:
 
@@ -133,7 +132,7 @@ Hypothesis = what you're trying to prove. Focus = where to concentrate. If eithe
 
 **Stuck or asked for next steps** → read the recent changes and outcomes in `drift context --type screen --id N`, then propose 1-3 focused next changes grounded in that history.
 
-**Re-orienting after a gap** → `drift explain --type screen|component|flow --id N` outputs current state, what's been tried, and open questions (changes with no outcome). Use it instead of asking the user to recap.
+**Re-orienting after a gap** → `drift context --type screen|component|flow --id N` outputs current state, everything tried, and open questions (changes with no outcome). Use it instead of asking the user to recap.
 
 ---
 
@@ -146,7 +145,6 @@ drift screens select-variant --variant-id N          # by ID
 drift screens select-variant --id N --file "f.html"  # by filename (when ID unknown)
 drift screens set-rationale --id N --rationale "why this variant won"
 drift screens set-status --id N --status approved
-drift sync-system
 ```
 
 Rationale is mandatory before `set-status approved`; if missing, ask the user first. `select-variant` carries the chosen variant's own rationale onto the parent when the parent has none yet — pass `--rationale` to override.
@@ -154,14 +152,10 @@ Rationale is mandatory before `set-status approved`; if missing, ask the user fi
 **Finalising** — locked, no further changes (rationale must already exist):
 
 ```bash
-drift checklist show --type screen --id N            # empty / overflow / error / loading states
-drift checklist set --type screen --id N --item empty --status done|na
-drift screens set-status --id N --status finalised    # blocked until every checklist item is done or na
-drift screens set-status --id N --status finalised --force  # escape hatch; prints what was skipped
-drift sync-system
+drift screens set-status --id N --status finalised
 ```
 
-After any batch of approvals → always `sync-system`.
+Before finalising, check the design's empty, overflow, error and loading states.
 
 **Needs-review handoff** — when a design needs human judgment, run `drift screens needs-review --id N` (the dashboard highlights it). Clear it with `drift screens clear-needs-review --id N` when resolved.
 
@@ -179,13 +173,11 @@ A screen type is a named viewport size (`desktop 1280x800`, `mobile 375x667`), n
 
 ```bash
 # Orientation
-drift start                    # session brief: needs-review, hypotheses, open items, recent outcomes
 drift tree
 drift tree --full              # full context: rationale, all variants, last 3 changes per item
 drift context                                                # project-wide reuse briefing
 drift context --new-screen "<description>"                   # + ranked component reuse candidates
-drift context --type screen|component|flow --id N            # per-entity context (pre-flight)
-drift explain --type screen|component|flow --id N
+drift context --type screen|component|flow --id N            # per-entity: state, everything tried, open questions
 
 # Screens / Components / Flows (same surface on all three, plus a few type-specific commands)
 drift screens list
@@ -232,29 +224,14 @@ drift elements resolve --file f.html [--line N] [--var x] [--unresolved]
 # (argparse treats a bare "--radius" after --var as another flag, not its value)
 drift elements delete --id N
 
-# Quality gates
+# Scan and lint
 drift lint [--file f.html]          # also auto-summarized by log/screenshot
-drift audit                          # near-duplicate markup + rule-promotion candidates -> suggestions
-drift suggestions list
-drift suggestions dismiss --id N
-drift rules list
-drift rules promote --suggestion-id N
-drift check contrast [--pair fg:bg]
-drift check impl
-drift link-impl --id N --path <shipped-file>
-drift checklist show --type screen|component|flow --id N
-drift checklist set --type screen|component|flow --id N --item empty|overflow|error|loading --status pending|done|na
 
 # Screen types (names: a-z, 0-9, -)
 drift screen-type add NAME WxH             # e.g. drift screen-type add mobile 375x667
 drift screen-type list
 drift screen-type edit NAME [--name NEW] [--size WxH]
 drift screen-type rm NAME
-
-# Colors
-drift colors combos [--near "#hex"] [--limit N]
-drift colors near "#hex"
-drift colors show N
 
 # Logging (lightweight, preferred over screens change)
 drift log --type screen|component|flow --id N [--outcome accepted|rejected|revised] "what changed and why"
@@ -270,7 +247,6 @@ drift screenshot --type screen --id N --class ".selector:classname"             
 drift screenshot --type screen --id N --js "document.querySelector(...).classList.add('expanded')"
 drift screenshot --route elements                  # capture a dashboard page (server must be running)
 drift screenshot --route "#/element?key=button/primary"
-drift sync-system
 drift serve [--port N]             # per project; auto-picks a free port from N (default 7842) up
 drift serve --status               # this project's URL, or "not running" (exit 1); --json gives {state, port, pid}
 drift serve --stop
@@ -290,7 +266,7 @@ drift screenshot --type screen --id 1 \
   --js "document.querySelector('#headerControls').style.display='none'"
 ```
 
-`--route` captures a dashboard page (elements list, element detail, anything behind a `#/...` hash route) instead of a design file. `--route`, `--element`, `--js`, `--class`, and `drift compare --variant-ids 24,31` (a contact-sheet PNG of 1-4 variants, plain ids) need this project's server running (`drift serve`); they fail with a plain error otherwise.
+`--route` captures a dashboard page (elements list, element detail, anything behind a `#/...` hash route) instead of a design file. `--route`, `--element`, `--js` and `--class` need this project's server running (`drift serve`); they fail with a plain error otherwise.
 
 ## Dashboard
 
@@ -302,7 +278,6 @@ drift serve --stop
 Nav order: **Elements → Components → Screens → Flows** — systems before screens.
 
 - **Elements** page: edit params inline; resolved preferred defaults and a live grid of every screen using that identity show alongside.
-- **Compare**: click cards to add them to the compare bar (up to 4), then open `#/compare` — a full page, not a modal.
 - Design file edits live-reload the page.
 
 ---
@@ -321,7 +296,7 @@ Screen variants can reference shared components instead of copy-pasting HTML/CSS
 <link rel="drift-component" href="compose.html">
 ```
 
-The server inlines the referenced file at serve time (preview drawer, compare page, `drift screenshot`). Components can nest up to 10 levels deep. A missing file becomes an HTML comment. Use it only when reuse is confirmed (see late extraction rule). When writing new variants, check `drift components list` and reference approved components instead of reimplementing.
+The server inlines the referenced file at serve time (board frames, `drift screenshot`). Components can nest up to 10 levels deep. A missing file becomes an HTML comment. Use it only when reuse is confirmed (see late extraction rule). When writing new variants, check `drift components list` and reference approved components instead of reimplementing.
 
 ## Inter-screen navigation
 

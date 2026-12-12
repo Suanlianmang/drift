@@ -7,8 +7,6 @@ message that names the plain form.
 
 import re
 
-MAX_COMPARE = 4
-
 _PLAIN = re.compile(r"^\d+$")
 _TYPED = re.compile(r"^(?:screen|component|flow):(\d+)$")
 
@@ -22,12 +20,3 @@ def parse_variant_id(text: str) -> int:
     if typed:
         raise ValueError(f"'{text}' is a type:id form; variant ids are plain now: use {int(typed.group(1))}")
     raise ValueError(f"'{text}' is not a variant id")
-
-
-def parse_variant_ids(text: str, max_n: int = MAX_COMPARE) -> list[int]:
-    """Comma-separated plain variant ids, 1..max_n of them. Duplicates are kept."""
-    items = [item for item in text.split(",") if item.strip()]
-    ids = [parse_variant_id(item) for item in items]
-    if not 1 <= len(ids) <= max_n:
-        raise ValueError(f"give 1-{max_n} variant ids")
-    return ids

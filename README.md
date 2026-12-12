@@ -32,11 +32,11 @@ Add `.drift/` to your `.gitignore` — it contains local state, not source.
 
 **Screens, components, and flows** are the three tracked entity types. Each holds multiple **variants** — HTML files representing different design attempts. One variant can be marked as selected (the current working version).
 
-**Status** moves in one direction: `exploring` → `approved` → `finalised`. Finalising is gated by a per-entity checklist (empty / overflow / error / loading states) unless `--force` is passed.
+**Status** moves in one direction: `exploring` → `approved` → `finalised`.
 
 **Element identities** are the propagation mechanism. Mark an element `data-drift="role/variant"` in markup; the server generates `/drift/elements.css` with one rule block per identity and auto-injects it into every served design file. Change a param once, every screen using that identity updates. A per-instance inline-style override still works (it wins on CSS specificity) but `drift lint` flags it as a divergence and suggests forking a new identity instead of silently drifting.
 
-**`system.md`** is a markdown file inside `.drift/` that Claude reads as context. Run `sync-system` after any approval to update it with the decisions table.
+**`system.md`** is a markdown file inside `.drift/` that Claude reads as context. It holds the project's global rules.
 
 ## Full command reference and workflow
 
@@ -49,7 +49,7 @@ See [`drift.md`](drift.md) — the `/drift` skill file — for the complete comm
   design.db        # SQLite database (screens/components/flows, variants, elements, deltas, ...)
   design/          # HTML design files (place variant files here)
   screenshots/     # captured PNGs from `drift screenshot`
-  system.md        # decisions table + global rules, read by Claude as context
+  system.md        # global rules, read by Claude as context
 ```
 
 Tool installed globally at `~/.drift/` — the `drift` wrapper runs `python3 -m drift.cli` against `~/.drift/lib/drift`.
@@ -61,12 +61,12 @@ drift/
   paths.py         cwd-relative path constants + configure(cwd) — the only path source
   clock.py         now() — the only time source
   ids.py           filename suffixes — the only randomness source
-  data/            schema.sql, system.md template, colors.json
+  data/            schema.sql, system.md template
   db/              connection + schema init, split by domain: entities, variants, elements,
-                   prefs, deltas, colors, quality. SQL lives here, nowhere else.
-  analysis/        scan, lint, similarity, contrast, normalize, promote — pure str -> result
+                   prefs, deltas, positions, screen types, scan cache. SQL lives here, nowhere else.
+  analysis/        scan, lint, normalize, selectors — pure str -> result
                    functions, no file I/O, testable with string literals
-  capture/         chrome.py (the only subprocess spawn for headless Chrome), bbox.py, sheet.py
+  capture/         chrome.py (the only subprocess spawn for headless Chrome), bbox.py
   server/          app.py (router/socket glue), api.py (pure handle(method,path,query,body)),
                    static.py, inline.py, sse.py
   cli/             __init__.py (main(argv, out)), cmd_*.py per command group, render.py
@@ -74,17 +74,12 @@ drift/
   ui/              index.html, css/, js/ — native ES modules, hash router, no build step
 ```
 
-## Quality gates
+## Scan and lint
 
 ```sh
 drift scan                 # discover data-drift identities + drift-component includes
 drift lint                 # raw hex, hardcoded params that should be a fork, font-weight sprawl, ...
-drift audit                 # near-duplicate markup across files -> extract-component suggestions
-drift check contrast        # WCAG contrast over fg/bg-style element params
-drift check impl            # compare a shipped implementation file against its mock
 ```
-
-Suggestions are surfaced, never auto-applied: `drift suggestions list`, `drift suggestions dismiss --id N`, `drift rules promote --suggestion-id N`.
 
 ## Internals
 
@@ -92,7 +87,7 @@ Mechanics moved out of the `/drift` skill file (`drift.md`) to keep it short.
 
 **Dashboard capture.** `drift screenshot --route` loads `/?capture=1#/<route>`: the `capture` flag turns off the dashboard's SSE live-reload connection. Headless Chrome's `--virtual-time-budget` pauses while any fetch is pending, and SSE never finishes, so without the flag Chrome writes no file and is killed at the timeout. Plain `--screenshot` without the budget fires at the load event, before the view's API fetch lands, so you get an empty page. Design-file captures don't open SSE and aren't affected.
 
-**The server is per project.** Each project runs its own server (`.drift/server.pid` holds an flock, `.drift/server.json` the port); a second `drift serve` in the same project reports the running one, and different projects run side by side, each auto-picking a free port from 7842 up. `drift serve --status` prints the URL for the current project. `--route`, `--element`/`--js`/`--class` and `drift compare` need that server running and fail with a plain error otherwise; plain `drift screenshot` is more lenient: with no server it is treated the same as no server at all and falls back to the `file://` capture path (with the usual "drift params unresolved" warning).
+**The server is per project.** Each project runs its own server (`.drift/server.pid` holds an flock, `.drift/server.json` the port); a second `drift serve` in the same project reports the running one, and different projects run side by side, each auto-picking a free port from 7842 up. `drift serve --status` prints the URL for the current project. `--route` and `--element`/`--js`/`--class` need that server running and fail with a plain error otherwise; plain `drift screenshot` is more lenient: with no server it is treated the same as no server at all and falls back to the `file://` capture path (with the usual "drift params unresolved" warning).
 
 **Lint selector mapping.** Lint matches the rule's selector against the file's markup, including markup strings in `<script>`. Supported selectors: tag, `*`, `.class`, `#id`, `[attr]`/`[attr=v]`, compounds, descendant/`>`, `:root`. Other pseudos are ignored; `:not/:has/:is/:where`, `+`/`~` and nesting are not mapped. Classes that only JS adds (`.done`, `.open`) are ignored when matching. Elements created with `createElement` + `className` can't be mapped.
 
@@ -106,7 +101,7 @@ Contributors use [uv](https://docs.astral.sh/uv/). Users install with the comman
 
 ```sh
 uv sync                                                  # create .venv from pyproject.toml
-uv run python -m unittest discover -s tests -t .         # full test suite
+uv run python -m unittest discover -s tests -t .         # drag/push rules (needs Chrome)
 uv run --project <repo> drift serve                      # dev server, run from a scratch project dir
 ```
 
