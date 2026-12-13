@@ -19,6 +19,11 @@ from drift.since import since_last_context
 from drift.cli.common import lines as lines_result
 from drift.cli.common import (ENTITY_TYPES, EntityType, VariantType, command, emit, error, message, place_design_file, root,
                               variant_id_option)
+from dataclasses import asdict
+
+from drift.analysis.inspect import CHECKS, find_issues
+from drift.analysis.inspect import rows as inspect_rows
+from drift.capture.browser import BrowserError, inspect_page
 from drift.capture.browser import screenshot as browser_screenshot
 from drift.db import init_db
 from drift.db import deltas as deltas_db
@@ -540,6 +545,10 @@ def _screenshot_route(route: str, width: int | None, height: int | None, conflic
 
 
 _DEFAULT_WIDTH, _DEFAULT_HEIGHT = 1280, 800
+_NO_SERVER_WARNING = (
+    "warning: drift server not running — captured via file://, /drift/elements.css NOT injected, "
+    "so drift params are unresolved. Start `drift serve` and recapture."
+)
 
 
 def _capture_size(width_arg: int | None, height_arg: int | None, variant: dict | None) -> tuple[int, int]:
@@ -574,6 +583,47 @@ def screenshot(
         conflicts = type is not None or id is not None or variant_id is not None or bool(element or js or classes)
         return _screenshot_route(route, width, height, conflicts)
 
+    target = _resolve_target(type, id, variant_id)
+    if target.get("kind") == "error":
+        return target
+    variant, entity_type, entity_id = target["variant"], target["entity_type"], target["entity_id"]
+    selected_file = target["selected_file"]
+
+    width, height = _capture_size(width, height, variant)
+
+    design_file = paths.DESIGN_DIR / selected_file
+    if not design_file.exists():
+        text = f"Error: Design file not found: {design_file}"
+        return error(text)
+
+    paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    out = paths.SCREENSHOTS_DIR / (f"variant_{variant['id']}.png" if variant else f"{entity_type}-{entity_id}-x.png")
+
+    server_info = _running_server_info()
+    port = int(server_info["port"]) if server_info else None
+    try:
+        facts = inspect_page(_design_url(selected_file, port), width, height, selectors=[], props=[],
+                             js=js, classes=classes, out=out, crop=element)
+    except BrowserError as exc:
+        return error(f"Error: {exc}")
+
+    if not out.exists():
+        text = "Error: screenshot not created."
+        return error(text)
+
+    summary, lint_line = _safe_lint_summary(selected_file)
+    inspect_summary, inspect_line = _safe_inspect_line(facts, selected_file, variant, entity_type, entity_id)
+    lines = [f"Screenshot saved: {out}"]
+    if port is None:
+        lines.append(_NO_SERVER_WARNING)
+    lines.append(lint_line)
+    lines.append(inspect_line)
+    return {"kind": "lines", "lines": lines, "data": {"path": str(out), "lint": summary, "inspect": inspect_summary,
+                     "elements_css": port is not None, "width": width, "height": height}}
+
+
+def _resolve_target(type, id, variant_id) -> dict:
+    """The variant a command works on: {"variant", "entity_type", "entity_id", "selected_file"}, or an error result."""
     variant = None
     entity_type = type
     entity_id = id
@@ -600,38 +650,67 @@ def screenshot(
             text = f"Error: {entity_type} #{entity_id} has no selected file. Select a variant first."
             return error(text)
         variant = next((v for v in item["variants"] if v["file"] == selected_file), None)
+    return {"variant": variant, "entity_type": entity_type, "entity_id": entity_id, "selected_file": selected_file}
 
+
+def _safe_inspect_line(facts, file: str, variant: dict | None, entity_type: str | None = None,
+                       entity_id: int | None = None) -> tuple[dict | None, str]:
+    """Run the inspect rules, isolated from analysis exceptions (the screenshot is already saved)."""
+    try:
+        issues = find_issues(facts)
+    except Exception as exc:
+        return None, f"inspect: skipped (analysis failed: {type(exc).__name__}: {exc})"
+    by_check: dict[str, int] = {}
+    for issue in issues:
+        by_check[issue.check] = by_check.get(issue.check, 0) + 1
+    summary = {"total": len(issues), "by_check": by_check}
+    if not issues:
+        return summary, f"inspect: clean ({file})"
+    counts = ", ".join(f"{check} ×{by_check[check]}" for check in CHECKS if check in by_check)
+    follow_up = f"--variant-id {variant['id']}" if variant else f"--type {entity_type} --id {entity_id}"
+    return summary, f"inspect: {len(issues)} issue(s) in {file} — {counts} → run `drift inspect {follow_up}`"
+
+
+@command(root, "inspect", help="Measure the rendered page: layout problems, styles of tagged elements")
+def inspect(
+    type: VariantType | None = typer.Option(None, "--type", help="With --id: inspect that item's selected variant"),
+    id: int | None = typer.Option(None, "--id"),
+    variant_id: int | None = variant_id_option(help="Inspect this exact variant"),
+    width: int | None = typer.Option(None, "--width", help="Default: the screen variant's screen type width, else 1280"),
+    height: int | None = typer.Option(None, "--height", help="Default: the screen type height, else 800"),
+    selector: list[str] = typer.Option([], "--selector", metavar="SEL", help="Also report this element's box and styles (repeatable)"),
+    prop: list[str] = typer.Option([], "--prop", metavar="NAME", help="Also report this computed CSS property (repeatable)"),
+    js: str | None = typer.Option(None, "--js", help="Run this JS in the page before measuring"),
+    classes: list[str] = typer.Option([], "--class", metavar="SELECTOR:CLASS",
+                                      help="Add CLASS to the first SELECTOR match before measuring (repeatable)"),
+) -> dict:
+    target = _resolve_target(type, id, variant_id)
+    if target.get("kind") == "error":
+        return target
+    variant, selected_file = target["variant"], target["selected_file"]
     width, height = _capture_size(width, height, variant)
 
-    design_file = paths.DESIGN_DIR / selected_file
-    if not design_file.exists():
-        text = f"Error: Design file not found: {design_file}"
+    if not (paths.DESIGN_DIR / selected_file).exists():
+        text = f"Error: Design file not found: {paths.DESIGN_DIR / selected_file}"
         return error(text)
-
-    paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
-    out = paths.SCREENSHOTS_DIR / (f"variant_{variant['id']}.png" if variant else f"{entity_type}-{entity_id}-x.png")
 
     server_info = _running_server_info()
     port = int(server_info["port"]) if server_info else None
-    failure = browser_screenshot(_design_url(selected_file, port), out, width, height,
-                               selector=element, js=js, classes=classes)
-    if failure:
-        return error(failure)
+    try:
+        facts = inspect_page(_design_url(selected_file, port), width, height, selectors=selector, props=prop,
+                             js=js, classes=classes)
+    except BrowserError as exc:
+        return error(f"Error: {exc}")
 
-    if not out.exists():
-        text = "Error: screenshot not created."
-        return error(text)
-
-    summary, lint_line = _safe_lint_summary(selected_file)
-    lines = [f"Screenshot saved: {out}"]
-    if port is None:
-        lines.append(
-            "warning: drift server not running — captured via file://, /drift/elements.css NOT injected, "
-            "so drift params are unresolved. Start `drift serve` and recapture."
-        )
-    lines.append(lint_line)
-    return {"kind": "lines", "lines": lines, "data": {"path": str(out), "lint": summary, "elements_css": port is not None,
-                     "width": width, "height": height}}
+    issues = [asdict(i) for i in find_issues(facts)]
+    row_data = [asdict(r) for r in inspect_rows(facts)]
+    data = {"file": selected_file, "variant_id": variant["id"] if variant else None, "width": width, "height": height,
+            "elements_css": port is not None, "rows": row_data, "issues": issues,
+            "unmatched": list(facts.unmatched), "truncated": facts.truncated}
+    summary, summary_line = _safe_inspect_line(facts, selected_file, variant, target["entity_type"], target["entity_id"])
+    lines = [_NO_SERVER_WARNING] if port is None else []
+    lines.append(summary_line)
+    return {"kind": "inspect", "lines": lines, "data": data}
 
 
 @command(root, "update", help="Update the drift CLI to the latest version")

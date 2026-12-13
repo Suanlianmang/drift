@@ -116,6 +116,8 @@ Then take a screenshot (`drift screenshot --type screen --id N`, or `--variant-i
 
 `drift log` and `drift screenshot` both end with a `lint:` line. If it isn't `lint: clean`, run `drift lint --file <f>` and fix `var-fallback` / `unregistered-param` / `no-raw-hex` / `local-root-token` / `inline-override` / `no-raw-motion` / `weights` (more than 2 font weights) / `banned-phrase` (lorem ipsum, click here, todo, fixme) issues before reporting done. If screenshot warns the server isn't running, start `drift serve` and recapture. A `file://` capture has no drift params.
 
+`drift screenshot` also ends with an `inspect:` line. If it is not `inspect: clean`, run `drift inspect` (with the same target) and fix or justify each issue before reporting done.
+
 ---
 
 ## Feedback, hypothesis, focus, and re-orientation
@@ -243,6 +245,10 @@ drift screenshot --type screen --id N --class ".selector:classname"             
 drift screenshot --type screen --id N --js "document.querySelector(...).classList.add('expanded')"
 drift screenshot --route elements                  # capture a dashboard page (server must be running)
 drift screenshot --route "#/elements?key=button/primary"
+# screenshot (non-route) ends with `lint:` and `inspect:` lines; inspect measures the rendered page (overflow, clipped text, overlap, small tap targets on mobile, contrast, console errors, failed requests)
+drift inspect --type screen|component --id N [--width W] [--height H]                 # or --variant-id N; read-only, exit 0 even with issues
+drift inspect --type screen --id N --selector ".card" --prop letter-spacing             # extra rows: box + computed styles (repeatable; data-drift elements are always rows)
+drift inspect --type screen --id N --class ".selector:classname" --js "..."             # apply before measuring, as screenshot does
 drift serve [--port N]             # per project; auto-picks a free port from N (default 7842) up; runs in the foreground (blocks)
 drift serve --status               # this project's URL, or "not running" (exit 1); `drift --json serve --status` gives {state, port, pid}
 drift serve --stop
