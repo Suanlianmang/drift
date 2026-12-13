@@ -44,8 +44,10 @@ export function columnsLayout(counts, { w = 240, h = 120, colGap = 40, rowGap = 
 // A flow graph's grid: {col, row} per step id. steps: [{id}] in flow order; edges: [{from, to}].
 // Arrows that close a loop (found by a depth-first walk from the steps nothing points to, in flow
 // order) are left out of the columns and returned in `back`. A step's column is one past its
-// furthest forward predecessor. In a column, steps sit by the lowest row of their predecessors,
-// then flow order, each below the previous: a branch stacks under the main line.
+// furthest forward predecessor. In a column, steps sit by the lowest row of their predecessors (so
+// arrows stay straight), then by reach (how many steps can be reached forward from them, most first),
+// then flow order, each below the previous: the main line takes the top row, branches stack under it.
+// Steps with no arrow at all sit in a row of their own below everything else, in flow order.
 export function flowGrid(steps, edges) {
   need(Array.isArray(steps) && Array.isArray(edges), "steps and edges must be arrays");
   const ids = steps.map((s) => s.id);
@@ -88,12 +90,34 @@ export function flowGrid(steps, edges) {
   const col = new Map();
   for (const id of topo) col.set(id, Math.max(0, ...preds.get(id).map((p) => col.get(p) + 1)));
 
+  // Reach: distinct steps reachable forward from each step (graphs are tiny, so one walk per step).
+  const forwardOut = new Map(ids.map((id) => [id, []]));
+  for (const e of forward) forwardOut.get(e.from).push(e.to);
+  const reach = new Map();
+  for (const id of ids) {
+    const seen = new Set();
+    const pending = [...forwardOut.get(id)];
+    while (pending.length) {
+      const next = pending.pop();
+      if (seen.has(next)) continue;
+      seen.add(next);
+      pending.push(...forwardOut.get(next));
+    }
+    reach.set(id, seen.size);
+  }
+
+  const linked = ids.filter((id) => hasIn.has(id) || out.get(id).length > 0);
   const row = new Map();
-  const cols = Math.max(0, ...col.values()) + 1;
+  const cols = Math.max(0, ...linked.map((id) => col.get(id))) + 1;
+  const want = (id) => Math.min(Infinity, ...preds.get(id).map((p) => row.get(p)));
+  const above = (a, b) => {
+    const [wa, wb] = [want(a), want(b)];
+    if (wa !== wb) return wa < wb ? -1 : 1;
+    return (reach.get(b) - reach.get(a)) || (order.get(a) - order.get(b));
+  };
   for (let c = 0; c < cols; c++) {
-    const here = ids.filter((id) => col.get(id) === c);
-    const want = (id) => Math.min(Infinity, ...preds.get(id).map((p) => row.get(p)));
-    here.sort((a, b) => (want(a) - want(b)) || (order.get(a) - order.get(b)));
+    const here = linked.filter((id) => col.get(id) === c);
+    here.sort(above);
     let last = -1;
     for (const id of here) {
       const w = want(id);
@@ -102,6 +126,12 @@ export function flowGrid(steps, edges) {
       last = r;
     }
   }
+  const alone = ids.filter((id) => !linked.includes(id));
+  const aloneRow = linked.length ? Math.max(...linked.map((id) => row.get(id))) + 1 : 0;
+  alone.forEach((id, i) => {
+    col.set(id, i);
+    row.set(id, aloneRow);
+  });
   const cells = new Map(ids.map((id) => [id, { col: col.get(id), row: row.get(id) }]));
   return { cells, back: [...back].map((k) => k.split(">").map(Number)) };
 }
