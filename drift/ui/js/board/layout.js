@@ -152,8 +152,8 @@ export function flowGrid(steps, edges) {
   return { cells, back: [...back].map((k) => k.split(">").map(Number)), unlinked: new Set(alone), linkedCount: linked.length };
 }
 
-// Where every step of a flow sits, lane by lane, each lane spaced by its own frame size. grid: flowGrid's
-// result (the order and topology are shared by every lane). lanes: [{id, width, height, edges:
+// Where every step of a flow sits, lane by lane, each lane laid out from its own arrows and spaced by its
+// own frame size. lanes: [{id, width, height, grid (flowGrid of that lane's steps and arrows), edges:
 // [{from, to, labelPx}], captionPx}] where labelPx is the arrow label's width in screen px (0 for none)
 // and captionPx: Map stepId -> the caption's content width in screen px. s: the fit scale; text is
 // screen-sized, so room for text is measured in screen px and turned to world px by u = 1 / s.
@@ -162,23 +162,17 @@ export function flowGrid(steps, edges) {
 // left to right from x = 0. Each band spans only its own lane's content; lanes stack top-down, laneGap apart.
 // Returns [{id, top, rects: Map stepId -> rect, room: Map stepId -> world px (the caption's room past
 // the frame), band, floor, unit}] (unit: the lane's gutter size, the `gap` of flowRoutes).
-export function flowPlace(grid, lanes, { s, laneGap }) {
-  need(grid && grid.cells instanceof Map && grid.unlinked instanceof Set, "grid must come from flowGrid");
+export function flowPlace(lanes, { s, laneGap }) {
   need(Array.isArray(lanes), "lanes must be an array");
   need(Number.isFinite(s) && s > 0, `s must be positive: ${s}`);
   need(Number.isFinite(laneGap) && laneGap >= 0, `laneGap must be non-negative: ${laneGap}`);
-  need(grid.cells.size > 0, "grid must have steps");
   const u = 1 / Math.max(s, 0.04);
-  const allAlone = grid.linkedCount === 0;
-  const ids = [...grid.cells.keys()];
-  const linkedIds = allAlone ? [] : ids.filter((id) => !grid.unlinked.has(id));
-  const aloneIds = ids.filter((id) => allAlone || grid.unlinked.has(id)).sort((a, b) => grid.cells.get(a).col - grid.cells.get(b).col);
-  const columns = linkedIds.length ? Math.max(...linkedIds.map((id) => grid.cells.get(id).col)) + 1 : 0;
-  const backKeys = new Set(grid.back.map(([a, b]) => `${a}>${b}`));
 
   const placed = lanes.map((lane) => {
     need(Number.isFinite(lane.width) && lane.width > 0 && Number.isFinite(lane.height) && lane.height > 0, "lane size must be positive");
     need(lane.captionPx instanceof Map && Array.isArray(lane.edges), "lane needs captionPx (Map) and edges (array)");
+    need(lane.grid && lane.grid.cells instanceof Map && lane.grid.unlinked instanceof Set, "lane.grid must come from flowGrid");
+    need(lane.grid.cells.size > 0, "lane.grid must have steps");
     return placeLane(lane);
   });
 
@@ -196,7 +190,13 @@ export function flowPlace(grid, lanes, { s, laneGap }) {
 
   // One lane laid out from y = 0 (the caller shifts it down).
   function placeLane(lane) {
-    const { width: w, height: h } = lane;
+    const { width: w, height: h, grid } = lane;
+    const allAlone = grid.linkedCount === 0;
+    const ids = [...grid.cells.keys()];
+    const linkedIds = allAlone ? [] : ids.filter((id) => !grid.unlinked.has(id));
+    const aloneIds = ids.filter((id) => allAlone || grid.unlinked.has(id)).sort((a, b) => grid.cells.get(a).col - grid.cells.get(b).col);
+    const columns = linkedIds.length ? Math.max(...linkedIds.map((id) => grid.cells.get(id).col)) + 1 : 0;
+    const backKeys = new Set(grid.back.map(([a, b]) => `${a}>${b}`));
     const base = Math.max(36 * u, 0.12 * w);
     const capGap = (id) => Math.max(0, ((lane.captionPx.get(id) ?? 0) + 40) * u - w);
     const rowGap = Math.max(0.12 * h, 48 * u); // the next row's caption (~32 screen px) and a little air
