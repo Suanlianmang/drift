@@ -15,7 +15,7 @@ import { statusMark } from "/ui/js/board/tiles.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
-import { aboutSection, deltaLog, entityHead, structureSection } from "/ui/js/board/inspector-parts.js";
+import { aboutSection, conditionsSection, deltaLog, entityHead, structureSection } from "/ui/js/board/inspector-parts.js";
 import { createLane } from "/ui/js/board/lane.js";
 import { LANE_GAP, stackLanes, variantCaption } from "/ui/js/board/lanes.js";
 import { LANE_PAD } from "/ui/js/board/arrange.js";
@@ -384,7 +384,7 @@ export function createComponentsBoard(container, { components, logs, focus = nul
         onPick: (v) => pickVariant(c, `variant:${v.id}`),
       })
       : null;
-    return { ...entityHead(c, { onMore }), sections: [aboutSection(c), variantRows, structureSection(c), deltaLog(logOf(c))] };
+    return { ...entityHead(c, { onMore }), sections: [aboutSection(c), conditionsSection(c), variantRows, structureSection(c), deltaLog(logOf(c))] };
   }
 
   function inspector(selId) {

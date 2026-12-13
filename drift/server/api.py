@@ -93,10 +93,15 @@ async def get_entity(request: Request) -> JSONResponse:
 async def update_entity(request: Request) -> JSONResponse:
     entity_type, fields = _kind(request), await _body(request)
     fields.pop("force", None)
-    if not fields:
+    conditions = fields.pop("conditions", None)
+    unknown = sorted(set(fields) - entities_db.EDITABLE_FIELDS)
+    if unknown:
+        return _error(f"Unknown field(s): {', '.join(unknown)}")
+    if not fields and conditions is None:
         return _error("No fields provided")
     try:
-        result = entities_db.update_entity(entity_type, request.path_params["id"], log_board=True, **fields)
+        result = entities_db.update_entity(
+            entity_type, request.path_params["id"], log_board=True, conditions=conditions, **fields)
     except _BAD_INPUT as exc:
         return _error(str(exc))
     return JSONResponse(result) if result else _error("not found", 404)

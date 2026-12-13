@@ -21,12 +21,12 @@ Design exploration tracker. Terminal tool installed at `~/.drift/` (uv venv + `b
 
 ## Tests
 Stdlib `unittest` — pytest NOT installed. From repo root (uv project; `uv sync` once, and `uv run playwright install chromium` once for the browser):
-- All, parallel (155 tests, ~40 s): `uv run python tests/run.py` — one `python -m unittest tests.<module>` process per module, concurrently; prints time + result per module, failing modules' output, non-zero exit on failure. Optional module names as args (`uv run python tests/run.py test_flow_links`).
-- All, sequential (155 tests, ~100 s): `uv run python -m unittest discover -s tests -t .`
+- All, parallel (161 tests, ~40 s): `uv run python tests/run.py` — one `python -m unittest tests.<module>` process per module, concurrently; prints time + result per module, failing modules' output, non-zero exit on failure. Optional module names as args (`uv run python tests/run.py test_flow_links`).
+- All, sequential (161 tests, ~100 s): `uv run python -m unittest discover -s tests -t .`
 - One module: `uv run python -m unittest tests.test_end_to_end -v`
 - One class / test: `uv run python -m unittest tests.test_board_push.<Class>.<test_name>`
 
-Eight modules: `tests/test_inspect_rules.py` (drift inspect rules over hand-built page facts, no browser), `tests/test_inspect_cli.py` (drift inspect / screenshot's inspect line in real Chromium), `tests/test_context_since.py` (context SINCE LAST CONTEXT block), `tests/test_flow_links.py` (flow arrows derived from real links), `tests/test_board_verdicts.py` (board verdict / chosen / status / review deltas over the real API and CLI), `tests/test_schema.py` (fresh schema.sql == every migration from empty), `tests/test_board_push.py` (board drag/push rules in headless Chromium; harness pages in `tests/js/`) and `tests/test_end_to_end.py` (real `python -m drift.cli` subprocesses in a temp project: init → screen-type add → screens add → serve → GET design → screenshot → serve --stop).
+Nine modules: `tests/test_inspect_rules.py` (drift inspect rules over hand-built page facts, no browser), `tests/test_inspect_cli.py` (drift inspect / screenshot's inspect line in real Chromium), `tests/test_context_since.py` (context SINCE LAST CONTEXT block), `tests/test_flow_links.py` (flow arrows derived from real links), `tests/test_board_verdicts.py` (board verdict / chosen / status / review deltas over the real API and CLI), `tests/test_schema.py` (fresh schema.sql == every migration from empty; v14 -> v15 upgrade keeps data), `tests/test_conditions.py` (screen context + approval conditions: approve/dedup/atomic failure, finalise gate on CLI and API, API validation, delete cleanup; real CLI + server), `tests/test_board_push.py` (board drag/push rules in headless Chromium; harness pages in `tests/js/`) and `tests/test_end_to_end.py` (real `python -m drift.cli` subprocesses in a temp project: init → screen-type add → screens add → serve → GET design → screenshot → serve --stop).
 
 Isolation: tests run in a temp project dir and never touch the real `~/.drift` or a real project's `.drift/`. Servers are per project, so a test server does not collide with a dev one.
 

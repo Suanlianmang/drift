@@ -7,7 +7,7 @@ import { h } from "/ui/js/dom.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
-import { aboutSection, deltaLog, entityHead, sheetSection, structureSection } from "/ui/js/board/inspector-parts.js";
+import { aboutSection, conditionsSection, deltaLog, entityHead, sheetSection, structureSection } from "/ui/js/board/inspector-parts.js";
 import { createLane } from "/ui/js/board/lane.js";
 import { LANE_GAP, laneChoice, stackLanes, variantCaption } from "/ui/js/board/lanes.js";
 import { LANE_PAD } from "/ui/js/board/arrange.js";
@@ -232,7 +232,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   function inspector(selId) {
     const v = variants.get(selId);
     if (v) return sheetForVariant(v);
-    return { ...entityHead(current, { onMore }), sections: [aboutSection(current), sheetVariants(), structureSection(current), deltaLog(log)] };
+    return { ...entityHead(current, { onMore }), sections: [aboutSection(current), conditionsSection(current), sheetVariants(), structureSection(current), deltaLog(log)] };
   }
 
   const tidyBtn = h("button", { class: "zoom-btn", "data-tip": "Tidy", "data-key": "T", "data-tip-place": "above", "aria-label": "Tidy", onclick: tidyNow }, "Tidy");
