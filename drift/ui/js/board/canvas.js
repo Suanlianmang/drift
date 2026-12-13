@@ -19,7 +19,8 @@
 // carries class is-dragging and no iframe takes the pointer, so a drag that crosses a live frame
 // keeps going. A double-click or double-tap focuses a frame: a view-only zoom to the full board width with the sheet hidden; Esc or Done leaves it, closing the
 // sheet and deselecting. Enter on the selected frame calls onOpen(id) (the owner opens it in a new
-// tab). Phone: a selection opens the bottom sheet (has-sel). Esc steps back: leave focus, close
+// tab). Phone: a selection opens the bottom sheet (has-sel) on that frame; I and the pill's info button
+// open it on the board's details (has-sheet), as on a desktop. Esc steps back: leave focus, close
 // help, close sheet, deselect, then fit. Backspace calls onExit (back to the list), if given.
 
 import { h } from "/ui/js/dom.js";
@@ -155,7 +156,7 @@ export function createCanvas(container, {
   function phoneViewport(rect) {
     const bar = doc.querySelector(".pill");
     const top = (bar ? bar.getBoundingClientRect().bottom - rect.top : PILL_CLEAR) + PHONE_CAPTION;
-    const sheetUp = inspectorEl && selId !== null && !focusId && sheet !== "full";
+    const sheetUp = inspectorEl && (selId !== null || sheetOpen) && !focusId && sheet !== "full";
     let bottom;
     if (focusId) bottom = rect.height - PHONE_DONE_CLEAR;
     else if (sheetUp) bottom = rect.height - sheetHeight(rect) - 8;
@@ -235,7 +236,7 @@ export function createCanvas(container, {
   function refreshInspector() {
     if (!inspectorEl) return;
     const grip = h("div", { class: "sheet-grip", "data-canvas-ignore": "" }, h("i"));
-    const { title, subtitle = null, chips = [], tools = [], sections } = inspector(sheetSubject === "board" && !phone() ? null : selId);
+    const { title, subtitle = null, chips = [], tools = [], sections } = inspector(sheetSubject === "board" ? null : selId);
     const head = h("div", { class: "sheet-top" }, [
       h("div", { class: "sheet-heading" }, [h("h1", { class: "sheet-title" }, title), subtitle ? h("div", { class: "sheet-sub" }, subtitle) : null]),
       ...chips.filter(Boolean),
@@ -270,7 +271,7 @@ export function createCanvas(container, {
     if (Math.abs(dy) < SHEET_TAP_PX) setSheet(SHEET_STATES[(at + 1) % SHEET_STATES.length]);
     else if (dy < -SHEET_DRAG_PX) setSheet(SHEET_STATES[Math.min(2, at + 1)]);
     else if (dy > SHEET_DRAG_PX) {
-      if (at === 0) select(null);
+      if (at === 0) closeInfo();
       else setSheet(SHEET_STATES[at - 1]);
     }
   }
@@ -308,6 +309,7 @@ export function createCanvas(container, {
 
   function closeInfo() {
     setInfo(false);
+    if (phone()) select(null); // a phone sheet also stands for the selection: closing it lets go of both
     sheetChanged();
   }
 
@@ -315,6 +317,7 @@ export function createCanvas(container, {
   function toggleInfo() {
     const closing = sheetOpen && sheetSubject === "board";
     sheetSubject = "board";
+    if (phone() && !closing) sheet = "half";
     setInfo(!closing);
     refreshInspector();
     sheetChanged();
@@ -330,6 +333,11 @@ export function createCanvas(container, {
 
   function select(id) {
     if (id !== selId) sheet = "peek";
+    // A tap on a phone shows what was tapped: the sheet now stands for the selection, not the board's details.
+    if (phone() && id !== null) {
+      sheetSubject = "selection";
+      if (sheetOpen) setInfo(false);
+    }
     selId = id;
     board.classList.toggle("has-sel", id !== null);
     for (const it of items.values()) it.el.classList.toggle("selected", it.id === id);
