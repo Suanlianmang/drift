@@ -371,17 +371,16 @@ def clear_scanned_usage_for_file(file: str, db_path=None) -> None:
     """
     assert file and file.strip(), "file must not be empty"
     conn = get_db(db_path)
-    conn.execute("DELETE FROM component_usage WHERE file = ? AND origin = 'scanned'", (file,))
+    conn.execute("DELETE FROM component_usage WHERE file = ?", (file,))
     conn.commit()
     conn.close()
 
 
 def add_scanned_component_usage(component_ids: list[int], screen_id: int, file: str, db_path=None) -> None:
-    """Record that a screen's file includes these components (origin 'scanned')."""
+    """Record that a screen's file includes these components."""
     conn = get_db(db_path)
     conn.executemany(
-        "INSERT OR IGNORE INTO component_usage (component_id, screen_id, origin, variant_id, file) "
-        "VALUES (?, ?, 'scanned', NULL, ?)",
+        "INSERT OR IGNORE INTO component_usage (component_id, screen_id, file) VALUES (?, ?, ?)",
         [(component_id, screen_id, file) for component_id in component_ids],
     )
     conn.commit()

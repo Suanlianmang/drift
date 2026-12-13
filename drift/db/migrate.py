@@ -546,6 +546,27 @@ def _v10_trim_cli_fields(conn: StepConn) -> None:
     conn.execute("DELETE FROM component_usage WHERE origin = 'manual'")
 
 
+def _v11_component_usage_without_origin(conn: StepConn) -> None:
+    """component_usage rows all come from scans now: rebuild without `origin` (and its 'manual' CHECK)."""
+    seq = _seq(conn, "component_usage")
+    conn.execute("ALTER TABLE component_usage RENAME TO _component_usage_v10")
+    conn.execute("""
+        CREATE TABLE component_usage (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            component_id INTEGER NOT NULL REFERENCES components(id) ON DELETE CASCADE,
+            screen_id    INTEGER NOT NULL REFERENCES screens(id) ON DELETE CASCADE,
+            variant_id   INTEGER REFERENCES variants(id) ON DELETE SET NULL,
+            file         TEXT NOT NULL,
+            UNIQUE(component_id, screen_id, file)
+        )
+    """)
+    conn.execute("INSERT OR IGNORE INTO component_usage (id, component_id, screen_id, variant_id, file) "
+                 "SELECT id, component_id, screen_id, variant_id, file FROM _component_usage_v10 "
+                 "WHERE origin = 'scanned' AND file IS NOT NULL")
+    conn.execute("DROP TABLE _component_usage_v10")
+    _set_seq(conn, "component_usage", seq)
+
+
 MIGRATIONS: tuple[Step, ...] = (
     Step(1, "baseline", _v1_baseline),
     Step(2, "board_positions", _v2_board_positions),
@@ -557,6 +578,7 @@ MIGRATIONS: tuple[Step, ...] = (
     Step(8, "flow_graph", _v8_flow_graph),
     Step(9, "drop_dead_columns", _v9_drop_dead_columns),
     Step(10, "trim_cli_fields", _v10_trim_cli_fields),
+    Step(11, "component_usage_without_origin", _v11_component_usage_without_origin),
 )
 
 
