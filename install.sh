@@ -45,4 +45,11 @@ if ! grep -q '\.drift/bin' "$RC_FILE" 2>/dev/null; then
     printf '\nexport PATH="$HOME/.drift/bin:$PATH"\n' >> "$RC_FILE"
 fi
 
+CLAUDE_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+if [ -d "$CLAUDE_DIR" ]; then
+    "$VENV/bin/drift" skill install || echo "warning: drift skill install failed; run 'drift skill install' later" >&2
+else
+    echo "Claude Code config not found at $CLAUDE_DIR; run 'drift skill install' after installing Claude Code."
+fi
+
 echo "drift installed. Restart your shell or run: source ~/$(basename "$RC_FILE")"
