@@ -7,6 +7,7 @@ over `entity_type` rather than tripling the same functions three times.
 """
 
 import sqlite3
+from collections.abc import Sequence
 
 from drift import clock
 from drift.db import flows, get_db, row_to_dict, screen_types
@@ -265,15 +266,19 @@ def create_entity(entity_type: str, name: str, description: str | None = None, d
     return result
 
 
-def update_entity(entity_type: str, entity_id: int, db_path=None, log_board: bool = False, **fields) -> dict | None:
+def update_entity(entity_type: str, entity_id: int, db_path=None, log_board: bool = False,
+                  conditions: Sequence[str] = (), **fields) -> dict | None:
     """Update allowed fields on an entity. Returns updated entity or None.
 
     log_board: the board is the caller; a status or needs-review change is logged as a delta in
     the same transaction as the update (and not at all when the value does not change).
+    conditions: handoff notes written with the approval, in the same transaction. ValueError unless
+    this call moves status into approved or finalised, or when any condition is blank.
     """
     _assert_entity_type(entity_type)
     _assert_positive_id(entity_id, "entity_id")
     assert fields, "At least one field required for update"
+    assert not isinstance(conditions, str), "conditions must be a sequence of strings"
 
     # This whitelist is the only thing standing between an arbitrary JSON
     # body key (api.py's _update_entity passes **data straight through) and
@@ -288,6 +293,9 @@ def update_entity(entity_type: str, entity_id: int, db_path=None, log_board: boo
     if "status" in fields and fields["status"] not in _VALID_STATUSES:
         raise ValueError(f"Invalid status: {fields['status']!r}")
 
+    if any(not isinstance(c, str) or not c.strip() for c in conditions):
+        raise ValueError("a condition must not be empty.")
+
     table = TABLE[entity_type]
     assignments = ", ".join(f"{col} = ?" for col in fields)
     values = list(fields.values()) + [clock.now(), entity_id]
@@ -301,6 +309,8 @@ def update_entity(entity_type: str, entity_id: int, db_path=None, log_board: boo
         if current["status"] == "finalised" and set(fields) - {"status"}:
             raise ValueError(locked_message(entity_type, entity_id))
         status = fields.get("status")
+        if conditions and not (status in ("approved", "finalised") and status != current["status"]):
+            raise ValueError("Conditions go with a move to approved or finalised: set --status to a new value.")
         if status in ("approved", "finalised") and status != current["status"]:
             rationale = fields["rationale"] if "rationale" in fields else current["rationale"]
             if not (rationale or "").strip():
@@ -309,10 +319,19 @@ def update_entity(entity_type: str, entity_id: int, db_path=None, log_board: boo
         conn.execute(f"UPDATE {table} SET {assignments}, updated_at = ? WHERE id = ?", values)
         if log_board:
             _log_board_changes(conn, entity_type, entity_id, current, fields)
+        _write_conditions(conn, entity_type, entity_id, conditions, "user" if log_board else "claude")
         conn.commit()
     finally:
         conn.close()
     return get_entity(entity_type, entity_id, db_path)
+
+
+def _write_conditions(conn, entity_type: str, entity_id: int, conditions: Sequence[str], author: str) -> None:
+    """One handoff note per approval condition, on the update's own connection."""
+    from drift.db import notes  # notes imports this module
+
+    for condition in conditions:
+        notes.add_note(entity_type, entity_id, condition, "handoff", author, conn=conn)
 
 
 def _log_board_changes(conn, entity_type: str, entity_id: int, before, fields: dict) -> None:
@@ -340,6 +359,8 @@ def delete_entity(entity_type: str, entity_id: int, db_path=None) -> bool:
     conn = get_db(db_path)
     cursor = conn.execute(f"DELETE FROM {table} WHERE id = ?", (entity_id,))
     deleted = cursor.rowcount > 0
+    if deleted:
+        conn.execute("DELETE FROM notes WHERE entity_type = ? AND entity_id = ?", (entity_type, entity_id))
     conn.commit()
     conn.close()
     return deleted

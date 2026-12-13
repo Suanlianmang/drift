@@ -13,7 +13,7 @@ import { statusMark } from "/ui/js/board/tiles.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
-import { aboutSection, deltaLog, entityHead, sheetSection } from "/ui/js/board/inspector-parts.js";
+import { aboutSection, deltaLog, entityHead, noteHandlers, notesSection, sheetSection } from "/ui/js/board/inspector-parts.js";
 import { flowGrid, flowPlace, flowRoutes } from "/ui/js/board/layout.js";
 import { LANE_GAP } from "/ui/js/board/lanes.js";
 import { openMenu } from "/ui/js/board/menu.js";
@@ -56,6 +56,8 @@ function svgEl(tag, attrs = {}) {
 export function createFlowBoard(container, { entity, deltas, api, keymap, navigate, rerender, win = window }) {
   let current = entity;
   let log = deltas;
+  let notes = [];
+  const noteWrites = noteHandlers(api, "flow", entity.id, win);
   let screens = []; // every screen, for the add-step menu
   let lanes = []; // [{lane, top, rects: Map stepId -> rect, band, floor, unit}]
   let grids = new Map(); // lane type id -> flowGrid of that lane's own arrows
@@ -187,7 +189,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     }, [h("span", {}, `${i + 1}. ${s.name}${again(s) ? " (again)" : ""}`)]));
     return {
       ...entityHead(current, { onMore }),
-      sections: [aboutSection(current), sheetSection(`Steps · ${list.length}`, ...(list.length ? list : [h("div", { class: "card-meta" }, "No steps yet.")])), deltaLog(log)],
+      sections: [aboutSection(current), sheetSection(`Steps · ${list.length}`, ...(list.length ? list : [h("div", { class: "card-meta" }, "No steps yet.")])), notesSection(notes, log, noteWrites), deltaLog(log)],
     };
   }
 
@@ -507,8 +509,11 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   placeLabels();
 
   async function data() {
-    const [next, nextLog] = await Promise.all([api.getEntity("flow", entity.id), api.entityDeltas("flow", entity.id)]);
+    const [next, nextLog, nextNotes] = await Promise.all([
+      api.getEntity("flow", entity.id), api.entityDeltas("flow", entity.id), api.listNotes("flow", entity.id),
+    ]);
     log = nextLog;
+    notes = nextNotes;
     screens = [];
     apply(next);
   }
@@ -518,6 +523,9 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     for (const f of frames.values()) if (files.includes(f.file)) f.reload();
     apply(await api.getEntity("flow", entity.id));
   }
+
+  api.listNotes("flow", entity.id).then((rows) => { notes = rows; canvas.refreshInspector(); })
+    .catch((err) => win.alert(`Failed to load notes: ${err.message}`));
 
   return {
     design, data, elements() {},

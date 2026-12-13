@@ -31,12 +31,18 @@ export const api = {
   // source for a detail page's variant list.
   getEntity: (entityType, id) => request("GET", `/api/${entityType}s/${id}`),
   entityDeltas: (entityType, id) => request("GET", `/api/${entityType}s/${id}/deltas`),
+  // fields may carry conditions: ["..."] with a move to approved/finalised; each becomes a handoff note.
   updateEntity: (type, id, fields) => request("PUT", `/api/${type}s/${id}`, fields),
   deleteEntity: (type, id) => request("DELETE", `/api/${type}s/${id}`),
   // Flow graph writes; each returns the flow as getEntity does (arrows read from the files).
   addFlowStep: (id, body) => request("POST", `/api/flows/${id}/steps`, body),
   moveFlowStep: (id, stepId, position) => request("PUT", `/api/flows/${id}/steps/${stepId}`, { position }),
   removeFlowStep: (id, stepId) => request("DELETE", `/api/flows/${id}/steps/${stepId}`),
+  // Notes: body, kind ("review" | "handoff"), optional variant_id. resolved: true | false.
+  listNotes: (type, id) => request("GET", `/api/${type}s/${id}/notes`),
+  addNote: (type, id, body, kind, variantId) =>
+    request("POST", `/api/${type}s/${id}/notes`, { body, kind, ...(variantId ? { variant_id: variantId } : {}) }),
+  setNoteResolved: (noteId, resolved) => request("PUT", `/api/notes/${noteId}`, { resolved }),
   selectVariant: (variantId) => request("PUT", `/api/variants/${variantId}/select`),
   // outcome: "accepted" | "revised" | "rejected" (Keep / Revise / Drop); note: optional one-liner. Logged as a verdict delta Claude reads.
   addVerdict: (variantId, outcome, note) => request("POST", `/api/variants/${variantId}/verdict`, { outcome, note }),

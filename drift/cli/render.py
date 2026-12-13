@@ -10,6 +10,7 @@ wrapped, never read as markup.
 
 import json
 import sys
+from datetime import datetime
 
 from rich.console import Console
 from rich.text import Text
@@ -244,7 +245,8 @@ def _since_lines(since: dict | None, show_entity: bool) -> list[str]:
         return []
     board, added = since["board"], since["variants_added"]
     files, edits = since["files_edited"], since["element_edits"]
-    if not (board or added or files or edits):
+    noted, resolved = since["notes_added"], since["notes_resolved"]
+    if not (board or added or files or edits or noted or resolved):
         return ["Since last context: no changes."]
 
     lines = [f"SINCE LAST CONTEXT ({clock.ago(since['last_read_at'])}):"]
@@ -260,6 +262,34 @@ def _since_lines(since: dict | None, show_entity: bool) -> list[str]:
         lines.append(f"  {f['file']} edited outside drift{label}")
     for e in edits:
         lines.append(f"  element  {e['key']}  {e['name']} set to {e['value']}")
+    for kind, group in (("note", noted), ("resolved", resolved)):
+        for n in group:
+            where = f"{n['entity_type']} #{n['entity_id']} {n['entity_name']}  " if show_entity else ""
+            tag = f" [{n['variant_label']}]" if n.get("variant_label") else ""
+            lines.append(f"  {kind}  {where}n#{n['id']}{tag}: {n['body']}")
+    return lines
+
+
+def _note_date(created_at: str) -> str:
+    """`Dec 12` for a stored "YYYY-MM-DD ..." timestamp."""
+    return datetime.strptime(created_at[:10], "%Y-%m-%d").strftime("%b %d")
+
+
+def _notes_lines(notes: list[dict]) -> list[str]:
+    """OPEN NOTES (unresolved) and HANDOFF (every handoff note) blocks for one entity's notes."""
+    lines = []
+    open_notes = [n for n in notes if n["resolved_at"] is None]
+    if open_notes:
+        lines += ["", f"OPEN NOTES ({len(open_notes)}):"]
+        for n in open_notes:
+            tag = f"  [{n['variant_label']}]" if n.get("variant_label") else ""
+            lines.append(f"  n#{n['id']}  {n['kind']}{tag}  {n['author']}  — {n['body']}  ({_note_date(n['created_at'])})")
+    handoff = [n for n in notes if n["kind"] == "handoff"]
+    if handoff:
+        lines += ["", "HANDOFF:"]
+        for n in handoff:
+            mark = "✓ " if n["resolved_at"] is not None else ""
+            lines.append(f"  n#{n['id']}  {mark}{n['body']}")
     return lines
 
 
@@ -319,6 +349,8 @@ def _format_context(result: dict) -> list[str]:
 
     if entity_type == "component":
         lines += ["", "Rule: components are late extractions — register only when the same UI is confirmed in 2+ approved/finalised screens."]
+
+    lines += _notes_lines(result.get("notes", []))
 
     lines += ["", "WHAT WE'VE TRIED:"]
     deltas = result["deltas"]

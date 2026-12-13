@@ -111,16 +111,20 @@ def entity_app(entity_type: str) -> typer.Typer:
         name: str | None = typer.Option(None, "--name"),
         hypothesis: str | None = typer.Option(None, "--hypothesis", hidden=entity_type == "flow"),
         focus: str | None = typer.Option(None, "--focus", hidden=entity_type == "flow"),
+        condition: list[str] | None = typer.Option(
+            None, "--condition", help="Handoff condition with an approval; repeatable"),
     ) -> dict:
         given = {"status": status, "rationale": rationale, "description": description, "name": name,
                  "hypothesis": hypothesis, "focus": focus}
         fields = {key: value for key, value in given.items() if value is not None}
+        if not fields and condition:
+            return error("--condition goes with --status approved or finalised.")
         if not fields:
             return error("give at least one of --status, --rationale, --description, --name"
                          + ("" if entity_type == "flow" else ", --hypothesis, --focus") + ".")
         if entity_type == "flow" and ("hypothesis" in fields or "focus" in fields):
             return error("flows have no hypothesis or focus.")
-        return update(id, "updated: " + ", ".join(fields), **fields)
+        return update(id, "updated: " + ", ".join(fields), conditions=condition or (), **fields)
 
     @command(app, "needs-review", help="Mark for human review")
     def needs_review(id: int = _ID) -> dict:

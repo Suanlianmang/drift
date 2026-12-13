@@ -17,6 +17,7 @@ from drift.db import deltas as deltas_db
 from drift.db import elements as elements_db
 from drift.db import entities as entities_db
 from drift.db import flows as flows_db
+from drift.db import notes as notes_db
 from drift.db import positions as positions_db
 from drift.db import prefs as prefs_db
 from drift.db import variants as variants_db
@@ -93,10 +94,14 @@ async def get_entity(request: Request) -> JSONResponse:
 async def update_entity(request: Request) -> JSONResponse:
     entity_type, fields = _kind(request), await _body(request)
     fields.pop("force", None)
+    conditions = fields.pop("conditions", [])
+    if not isinstance(conditions, list):
+        return _error("conditions must be a list of strings")
     if not fields:
         return _error("No fields provided")
     try:
-        result = entities_db.update_entity(entity_type, request.path_params["id"], log_board=True, **fields)
+        result = entities_db.update_entity(entity_type, request.path_params["id"], log_board=True,
+                                           conditions=conditions, **fields)
     except _BAD_INPUT as exc:
         return _error(str(exc))
     return JSONResponse(result) if result else _error("not found", 404)
@@ -136,6 +141,33 @@ async def add_verdict(request: Request) -> JSONResponse:
 
 async def list_deltas(request: Request) -> JSONResponse:
     return JSONResponse(deltas_db.list_deltas(_kind(request), request.path_params["id"]))
+
+
+async def list_notes(request: Request) -> JSONResponse:
+    return JSONResponse(notes_db.list_notes(_kind(request), request.path_params["id"]))
+
+
+async def add_note(request: Request) -> JSONResponse:
+    entity_type, data = _kind(request), await _body(request)
+    body, kind = data.get("body"), data.get("kind")
+    if not isinstance(body, str):
+        return _error("body must be a string")
+    if kind not in notes_db.NOTE_KINDS:
+        return _error(f"kind must be one of {', '.join(notes_db.NOTE_KINDS)}")
+    try:
+        note = notes_db.add_note(entity_type, request.path_params["id"], body, kind, "user",
+                                 variant_id=_int_field(data, "variant_id", required=False))
+    except _BAD_INPUT as exc:
+        return _error(str(exc))
+    return JSONResponse(note, 201)
+
+
+async def resolve_note(request: Request) -> JSONResponse:
+    resolved = (await _body(request)).get("resolved")
+    if not isinstance(resolved, bool):
+        return _error("resolved must be true or false")
+    note = notes_db.set_resolved(request.path_params["id"], resolved, "user")
+    return JSONResponse(note) if note else _error("note not found", 404)
 
 
 def _position_rows(data: dict) -> list[tuple[int, float, float]]:
@@ -330,6 +362,7 @@ ROUTES = [
     Route("/api/elements/prefs", delete_pref, methods=["DELETE"]),
     Route("/api/variants/{id:int}/select", select_variant, methods=["PUT"]),
     Route("/api/variants/{id:int}/verdict", add_verdict, methods=["POST"]),
+    Route("/api/notes/{id:int}", resolve_note, methods=["PUT"]),
     Route("/api/flows/{id:int}/steps", add_flow_step, methods=["POST"]),
     Route("/api/flows/{id:int}/steps/{step:int}", edit_flow_step, methods=["PUT", "DELETE"]),
     Route("/api/{kind}/order", set_list_order, methods=["PUT"]),
@@ -340,6 +373,8 @@ ROUTES = [
     Route("/api/{kind}/{id:int}/positions", save_positions, methods=["PUT"]),
     Route("/api/{kind}/{id:int}/positions", clear_positions, methods=["DELETE"]),
     Route("/api/{kind}/{id:int}/deltas", list_deltas, methods=["GET"]),
+    Route("/api/{kind}/{id:int}/notes", list_notes, methods=["GET"]),
+    Route("/api/{kind}/{id:int}/notes", add_note, methods=["POST"]),
 ]
 
 

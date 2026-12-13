@@ -637,6 +637,26 @@ def _v14_context_reads(conn: StepConn) -> None:
     """)
 
 
+def _v15_notes(conn: StepConn) -> None:
+    """Design notes (review and handoff), and a note watermark for the "since last context" block."""
+    conn.execute("""
+        CREATE TABLE notes (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            entity_type TEXT NOT NULL CHECK(entity_type IN ('screen','component','flow')),
+            entity_id   INTEGER NOT NULL,
+            variant_id  INTEGER REFERENCES variants(id) ON DELETE SET NULL,
+            kind        TEXT NOT NULL CHECK(kind IN ('review','handoff')),
+            author      TEXT NOT NULL CHECK(author IN ('user','claude')),
+            body        TEXT NOT NULL,
+            resolved_at TEXT,
+            resolved_by TEXT CHECK(resolved_by IS NULL OR resolved_by IN ('user','claude')),
+            created_at  TEXT NOT NULL
+        )
+    """)
+    conn.execute("CREATE INDEX idx_notes_entity ON notes(entity_type, entity_id)")
+    conn.execute("ALTER TABLE context_reads ADD COLUMN last_note_id INTEGER NOT NULL DEFAULT 0")
+
+
 MIGRATIONS: tuple[Step, ...] = (
     Step(1, "baseline", _v1_baseline),
     Step(2, "board_positions", _v2_board_positions),
@@ -652,6 +672,7 @@ MIGRATIONS: tuple[Step, ...] = (
     Step(12, "drop_nesting_and_usage_variant", _v12_drop_nesting_and_usage_variant),
     Step(13, "drop_flow_edges", _v13_drop_flow_edges),
     Step(14, "context_reads", _v14_context_reads),
+    Step(15, "notes", _v15_notes),
 )
 
 

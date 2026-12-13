@@ -7,7 +7,7 @@ import { h } from "/ui/js/dom.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
-import { aboutSection, deltaLog, entityHead, sheetSection, structureSection } from "/ui/js/board/inspector-parts.js";
+import { aboutSection, deltaLog, entityHead, noteHandlers, notesSection, sheetSection, structureSection } from "/ui/js/board/inspector-parts.js";
 import { createLane } from "/ui/js/board/lane.js";
 import { LANE_GAP, laneChoice, stackLanes, variantCaption } from "/ui/js/board/lanes.js";
 import { LANE_PAD } from "/ui/js/board/arrange.js";
@@ -52,6 +52,8 @@ function laneSpecs(ent) {
 export function createBoard(container, { entityType, entity, deltas, api, keymap, rerender, navigate, win = window }) {
   let current = entity;
   let log = deltas;
+  let notes = [];
+  const noteWrites = noteHandlers(api, entityType, entity.id, win);
   let lanes = [];
   const frames = new Map(); // item id -> variant frame
   const variants = new Map(); // item id -> variant
@@ -203,7 +205,9 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
       onSelect: () => selectVariant(v), onOpen: () => openVariant(v),
       locked: current.status === "finalised",
       onVerdict: (outcome, note) => saveVerdict(api, v, outcome, note, { win, rerender }),
-      sections: [styles.section(frames.get(`variant:${v.id}`)), differencesFor(v), perTypeSection(), deltaLog(log)],
+      sections: [styles.section(frames.get(`variant:${v.id}`)), differencesFor(v), perTypeSection(),
+        notesSection(notes.filter((n) => n.variant_id === v.id), log.filter((d) => d.variant_id === v.id), { variantId: v.id, ...noteWrites }),
+        deltaLog(log)],
     });
   }
 
@@ -232,7 +236,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   function inspector(selId) {
     const v = variants.get(selId);
     if (v) return sheetForVariant(v);
-    return { ...entityHead(current, { onMore }), sections: [aboutSection(current), sheetVariants(), structureSection(current), deltaLog(log)] };
+    return { ...entityHead(current, { onMore }), sections: [aboutSection(current), sheetVariants(), structureSection(current), notesSection(notes, log, noteWrites), deltaLog(log)] };
   }
 
   const tidyBtn = h("button", { class: "zoom-btn", "data-tip": "Tidy", "data-key": "T", "data-tip-place": "above", "aria-label": "Tidy", onclick: tidyNow }, "Tidy");
@@ -322,10 +326,13 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   if (growing.length) unmeasured = new Set(growing);
 
   async function data() {
-    const [next, nextLog] = await Promise.all([api.getEntity(entityType, entity.id), api.entityDeltas(entityType, entity.id)]);
+    const [next, nextLog, nextNotes] = await Promise.all([
+      api.getEntity(entityType, entity.id), api.entityDeltas(entityType, entity.id), api.listNotes(entityType, entity.id),
+    ]);
     if (!next) return;
     current = next;
     log = nextLog;
+    notes = nextNotes;
     keepingParamFocus(container, () => sync(next));
   }
 
@@ -334,6 +341,8 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     refreshSheet();
   }
   elements().catch((err) => win.alert(`Failed to load elements: ${err.message}`));
+  api.listNotes(entityType, entity.id).then((rows) => { notes = rows; refreshSheet(); })
+    .catch((err) => win.alert(`Failed to load notes: ${err.message}`));
 
   function design(files) {
     for (const f of frames.values()) if (files.includes(f.file)) f.reload();
