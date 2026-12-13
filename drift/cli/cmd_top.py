@@ -12,8 +12,6 @@ import time
 from pathlib import Path
 from typing import Callable, Literal, get_args
 
-import difflib
-
 import typer
 
 from drift import ids, paths
@@ -131,11 +129,9 @@ def _seed_from_design(html_files: list[str]) -> int:
 def context(
     type: EntityType | None = typer.Option(None, "--type"),
     id: int | None = typer.Option(None, "--id"),
-    new_screen: str | None = typer.Option(None, "--new-screen",
-                                          help="Rank existing components as reuse candidates for this description"),
 ) -> dict:
     if type is None or id is None:
-        return _context_global(new_screen)
+        return _context_global()
 
     item = _get_item(type, id)
     if item is None:
@@ -158,7 +154,7 @@ def context(
     return {"kind": "context", **result, "data": {"item": item, "deltas": deltas, "since": since}}
 
 
-def _context_global(new_screen: str | None) -> dict:
+def _context_global() -> dict:
     """Project-wide reuse briefing: preferred defaults, existing
     elements/components, recent outcomes — in that order, so Claude sees
     what exists before proposing anything new."""
@@ -190,19 +186,6 @@ def _context_global(new_screen: str | None) -> dict:
         lines.append(f"  #{c['id']} {c['name']}  — {c.get('description') or '(no description)'}")
     if not components:
         lines.append("  (none)")
-
-    if new_screen:
-        lines += ["", f"REUSE CANDIDATES for \"{new_screen}\":"]
-        scored = []
-        for c in components:
-            haystack = f"{c['name']} {c.get('description') or ''}"
-            score = difflib.SequenceMatcher(None, new_screen.lower(), haystack.lower()).ratio()
-            scored.append((score, c))
-        scored.sort(key=lambda t: t[0], reverse=True)
-        for score, c in scored[:5]:
-            lines.append(f"  {score:.2f}  #{c['id']} {c['name']}")
-        if not scored:
-            lines.append("  (no components registered yet)")
 
     lines += ["", "RECENT OUTCOMES (last 14 days)"]
     for d in recent_accepted:

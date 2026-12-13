@@ -59,9 +59,9 @@
 - [x] README says drift produces `system.md` decisions — it doesn't; `docs/notes/constraints-and-conditions.md` stale (now marked stale with what changed)
 
 ### P8 Feature cuts (owner decides)
-- [ ] Merge six `set-*` into one `set`; `change` into `log`; 3× `record-outcome` into one; `show` into `context`; `resolve` into `lint`
-- [ ] Cut: `list` ×3, `elements list/usage`, `tree --full`?, `context --new-screen`, `flag-variant`, `move-variant`, `set-parent`, `--usage`, `--ui-description`, `--notes`, flow hypothesis/focus
-- [ ] Component usage from scan only (drop manual link)
+- [x] (#49) Merge six `set-*` into one `set`; `change` into `log`; 3× `record-outcome` into one; `show` into `context`; `resolve` into `lint`
+- [x] (#49, rest in this PR: `elements list`, `context --new-screen` cut; `elements resolve` → `lint --resolve`; `tree --full` kept) Cut: `list` ×3, `elements list/usage`, `tree --full`?, `context --new-screen`, `flag-variant`, `move-variant`, `set-parent`, `--usage`, `--ui-description`, `--notes`, flow hypothesis/focus
+- [x] (#49) Component usage from scan only (drop manual link)
 - [x] Gaps (done in the 2026-12-13 queue): board verdict/note per variant reaching Claude; "since last turn" in context; Differences/Styles on screens board
 
 ## Queue (2026-12-13, in order)

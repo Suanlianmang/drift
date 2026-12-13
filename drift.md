@@ -35,7 +35,7 @@ Do not tell the user unless the server was just started. If started, run `drift 
 
 Run `drift tree`: one-shot project overview; use it before touching anything. Variations:
 
-- `drift context` — project-wide reuse briefing (preferred defaults, elements, components, recent outcomes, in that order), with the same `SINCE LAST CONTEXT` block at the top: board actions on any entity and element params set by hand since the previous project-wide run (no file scan). Add `--new-screen "<description>"` to rank existing components as reuse candidates before building something new.
+- `drift context` — project-wide reuse briefing (preferred defaults, elements, components, recent outcomes, in that order), with the same `SINCE LAST CONTEXT` block at the top: board actions on any entity and element params set by hand since the previous project-wide run (no file scan).
 - `drift tree --full` — use when resuming after a gap: adds rationale, all variants, and last 3 changes per item.
 
 Read `.drift/system.md` for global rules.
@@ -67,7 +67,7 @@ Never write a `var()` fallback (`var(--radius, 8px)`). A missing param must visi
 
 `drift lint` also flags every `var(--x)` no drift source defines for the file (`unregistered-param`, one per name): x must be a param on one of the file's data-drift elements, or a role/global pref. Declaring `--x` in the file's own CSS doesn't count — register it with `drift elements set`. Files with no data-drift element get no drift params at all.
 
-Lint names the data-drift key governing each flagged var() by loading the file in a real browser and asking which elements the rule's selector (or the inline style) lands on, scripts included. `:hover`-style states and `::before`-style pseudo-elements are ignored when matching. If no element governs the var, lint says to tag the element first; if the selector matches nothing (a class only JS adds later, a nested `&` rule), it lists the file's keys. To see what every var() resolves to: `drift elements resolve --file f.html [--line N] [--var x] [--unresolved]`.
+Lint names the data-drift key governing each flagged var() by loading the file in a real browser and asking which elements the rule's selector (or the inline style) lands on, scripts included. `:hover`-style states and `::before`-style pseudo-elements are ignored when matching. If no element governs the var, lint says to tag the element first; if the selector matches nothing (a class only JS adds later, a nested `&` rule), it lists the file's keys. To see what every var() resolves to: `drift lint --resolve --file f.html [--line N] [--var x] [--unresolved]`.
 
 data-drift inside `<script>` is scanned too: write literal keys (no `${...}` interpolation). After upgrading drift, run `drift scan --force` once. `drift scan` otherwise runs automatically on server start and after add-variant.
 
@@ -88,7 +88,7 @@ Before touching any HTML file, run `drift context --type screen|component|flow -
 
 Not optional. Generation without grounding is drift (the failure mode this tool is named after). If you cannot state the constraints and the test, reread the full `drift context --type T --id N` output first. If the context ends with `--- GENERATE AGAINST THIS ---`, that is a hard stop — respond to it before proceeding.
 
-Also check the components in `drift tree` and `drift elements list`. Never reimplement a component or visual pattern that already exists as approved.
+Also check the components in `drift tree` and `drift context`. Never reimplement a component or visual pattern that already exists as approved.
 
 **First iteration rule:** If no HTML file exists yet for this item, skip context, write the HTML first, then run context on the next pass.
 
@@ -179,7 +179,6 @@ A screen should have a variant for every screen type, or be marked N/A for the t
 drift tree
 drift tree --full              # full context: rationale, all variants, last 3 changes per item
 drift context                                                # project-wide reuse briefing
-drift context --new-screen "<description>"                   # + ranked component reuse candidates
 drift context --type screen|component|flow --id N            # per-entity: what changed since last run, state, everything tried, open questions
 
 # Screens / Components / Flows (same surface on all three, plus a few type-specific commands)
@@ -208,7 +207,6 @@ drift context --type flow --id N                             # steps with ids, t
 
 # Element identities (data-drift="role/variant")
 drift scan [--force]
-drift elements list
 drift elements show --key role/variant
 drift elements add --role R --variant V
 drift elements set --key role/variant --param P --value V
@@ -217,12 +215,12 @@ drift elements approve --key role/variant [--param P] [--scope element|role|glob
 drift elements unapprove --param P --scope element|role|global [--key role/variant]
 # unapprove --scope role also accepts a bare role for --key (e.g. --key button); approve needs role/variant (it copies that element's value)
 drift elements fork --from role/variant --variant V --reason "..."
-drift elements resolve --file f.html [--line N] [--var x] [--unresolved]
-# --var takes the bare name ("radius") or the dashed form ("--radius")
 drift elements delete --id N
 
 # Scan and lint
 drift lint [--file f.html]          # also auto-summarized by log/screenshot
+drift lint --resolve --file f.html [--line N] [--var x] [--unresolved]
+# --var takes the bare name ("radius") or the dashed form ("--radius")
 
 # Screen types (names: a-z, 0-9, -)
 drift screen-type add NAME WxH             # e.g. drift screen-type add mobile 375x667
