@@ -79,6 +79,7 @@ drift/
 
 ```sh
 drift scan                 # discover data-drift identities + drift-component includes
+drift inspect --type screen --id 1   # measure the rendered page: overflow, clipping, overlap, tap targets, contrast, console/request errors
 drift lint                 # raw hex, hardcoded params that should be a fork, font-weight sprawl, ...
 ```
 

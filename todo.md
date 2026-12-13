@@ -112,7 +112,8 @@ Hints, alignment, missing pieces on list board and detail page.
 - [ ] Review note thread per design
 - [ ] Responsive previews at several sizes
 - [ ] Handoff notes on approved designs
-- [ ] Playwright MCP so Claude can inspect the served UI itself
+- [ ] Swap a component variant inside a screen, temporarily: render the screen with another variant of an included component (`<link rel="drift-component">`) without writing any file. Strategist's shape: serve-time `?swap=compose.html:compose-v2.html` in `server/inline.py`, `drift screenshot` / `drift inspect --swap A=B`, an easy board entry point (Screens board control, or the component sheet's Used in links). Cut: compare lane, saved combos, verdicts on swapped views. Rejected with it: a working-set / "Recent" screens list (2026-12-13)
+- [x] Claude inspects the served UI itself: `drift inspect` (computed styles, overflow / overlap / tap-target / contrast / console / request checks) and an `inspect:` line on every screenshot, instead of Playwright MCP
 
 ## Housekeeping
 - [x] Stray old server on port 7842 stopped
