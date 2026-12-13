@@ -14,7 +14,30 @@ Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/). The installer create
 curl -fsSL https://raw.githubusercontent.com/Suanlianmang/drift/main/get.sh | bash
 ```
 
-One command installs the CLI and, when Claude Code's config directory (`${CLAUDE_CONFIG_DIR:-~/.claude}`) exists, the matching `/drift` skill. Restart your shell (or source your rc file) and start a new Claude Code session afterwards. Re-running the same command updates both. To install only the skill: `drift skill install`.
+One command installs the CLI and, when Claude Code's config directory (`${CLAUDE_CONFIG_DIR:-~/.claude}`) exists, the matching `/drift` skill. Restart your shell (or source your rc file) afterwards. To update, run `drift update` (or re-run the same command): it reinstalls the CLI and the skill that matches it.
+
+## Using drift with Claude Code
+
+drift ships a Claude Code skill, `/drift`, that tells Claude how to work in a drift project. The installer puts it in `${CLAUDE_CONFIG_DIR:-~/.claude}/skills/drift/`. To install or reinstall only the skill:
+
+```sh
+drift skill install [--dest PATH] [--force]
+```
+
+Start a new Claude Code session after installing; running sessions do not pick it up. Type `/drift` to start a design session. Claude can also load the skill on its own when you work in a project with a `.drift/` directory, but that is matched on the skill's description, so `/drift` is the sure way.
+
+A session looks like this:
+
+- Claude checks that drift is set up and asks before installing anything.
+- It orients with `drift tree` and `drift context`, then reports what exists and what needs a decision.
+- Each iteration: read `drift context`, state the constraints and the test, write the HTML, `drift log` the change, `drift screenshot` and read the image back, then fix whatever lint or inspect flags.
+- Your board verdicts (Keep / Revise / Drop) and notes reach Claude through `drift context`, so you do not need to repeat them in chat.
+
+The skill is copied from the installed CLI, so it always matches the CLI version. Notes:
+
+- With a custom `CLAUDE_CONFIG_DIR`, run the installer or `drift update` with it set (for example from inside Claude Code). Otherwise the skill lands in `~/.claude`.
+- An old `commands/drift.md` that drift wrote is removed on install. A `commands/drift.md` drift did not write is kept, with a warning; remove it if `/drift` loads the old instructions.
+- `drift skill install` refuses to replace a `skills/drift` folder that drift did not write. `--force` replaces it.
 
 ## Setup
 
@@ -32,7 +55,7 @@ Add `.drift/` to your `.gitignore` — it contains local state, not source.
 
 **Screens, components, and flows** are the three tracked entity types. Screens and components hold multiple **variants** — HTML files representing different design attempts. One variant can be marked as selected (the current working version). A **flow** is screens placed as steps; its arrows are the `/screen/<id>` links in the steps' files, and the dashboard can play a flow through the real pages.
 
-**Status** moves in one direction: `exploring` → `approved` → `finalised`.
+**Status** is `exploring`, `approved` or `finalised`, and can be set to any of them. Approving or finalising needs a rationale (`--rationale`) first, and finalising is refused while an approval condition is open. A finalised item is locked (no new variants, selections, edits, logs or flow edits) until its status is set back to `approved` or `exploring`.
 
 **Usage context and approval conditions.** A screen can carry a usage context (`drift screens set --id N --context "one-handed, outdoors"`): how and where it is used, shown in `drift context`, `drift tree` and the board's Info sheet. Approving can carry conditions: `drift screens set --id N --status approved --condition "desktop only"` (repeatable) records what the approval does not cover. Conditions stay open until closed with `drift screens resolve-condition --condition-id N` (or `--waive`, `--note`), and any open condition blocks finalising.
 
@@ -47,6 +70,14 @@ Add `.drift/` to your `.gitignore` — it contains local state, not source.
 ## Full command reference and workflow
 
 See the drift skill (`drift/skill/SKILL.md` and `drift/skill/references/`) for the mandatory iteration loop, the complete command reference and the element-identity workflow.
+
+Scan, inspect and lint:
+
+```sh
+drift scan                 # discover data-drift identities + drift-component includes
+drift inspect --type screen --id 1   # measure the rendered page: overflow, clipping, overlap, tap targets, contrast, console/request errors
+drift lint                 # raw hex, hardcoded params that should be a fork, font-weight sprawl, ...
+```
 
 ## Project structure
 
@@ -70,7 +101,9 @@ drift/
   flows.py         a flow's arrows, derived from the /screen/<id> links in its step files
   swap.py          validates ?use / --use and builds the component-variant swap map
   since.py         the SINCE LAST CONTEXT block of `drift context`
-  data/            schema.sql, system.md template
+  skill_install.py copies the packaged skill into a Claude Code skills dir (paths injected, no env reads)
+  skill/           SKILL.md + references/ — the /drift skill, package data installed by `drift skill install`
+  data/            schema.sql, migrations/, system.md template
   db/              connection + schema init, split by domain: entities, variants, elements,
                    prefs, deltas, positions, screen_types, quality (scan cache), conditions,
                    notes, flows, context_reads; migrate.py upgrades older DBs. SQL lives here, nowhere else.
@@ -81,17 +114,9 @@ drift/
   server/          Starlette app run by uvicorn: app.py (routes, origin check, serve()), api.py (JSON
                    endpoints), static.py + inline.py (design files: includes, elements.css), sse.py
                    (live reload via watchfiles), liveness.py (per-project server lock)
-  cli/             Typer app: common.py (command wrapper), cmd_*.py per command group,
-                   render.py (Rich; owns all terminal output)
+  cli/             Typer app: common.py (command wrapper), cmd_*.py per command group
+                   (cmd_skill.py: `drift skill install`), resolve_view.py, render.py (Rich; owns all terminal output)
   ui/              index.html, css/, js/ — native ES modules, hash router, no build step
-```
-
-## Scan and lint
-
-```sh
-drift scan                 # discover data-drift identities + drift-component includes
-drift inspect --type screen --id 1   # measure the rendered page: overflow, clipping, overlap, tap targets, contrast, console/request errors
-drift lint                 # raw hex, hardcoded params that should be a fork, font-weight sprawl, ...
 ```
 
 ## Internals
