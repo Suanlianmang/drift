@@ -62,7 +62,7 @@
 - [ ] Merge six `set-*` into one `set`; `change` into `log`; 3× `record-outcome` into one; `show` into `context`; `resolve` into `lint`
 - [ ] Cut: `list` ×3, `elements list/usage`, `tree --full`?, `context --new-screen`, `flag-variant`, `move-variant`, `set-parent`, `--usage`, `--ui-description`, `--notes`, flow hypothesis/focus
 - [ ] Component usage from scan only (drop manual link)
-- [ ] Gaps: board verdict/note per variant reaching Claude; "since last turn" in context; Differences/Styles on screens board
+- [x] Gaps (done in the 2026-12-13 queue): board verdict/note per variant reaching Claude; "since last turn" in context; Differences/Styles on screens board
 
 ## Queue (2026-12-13, in order)
 - [x] Gap 1: board verdicts (keep / revise / drop + note) as deltas; board choose / status / needs-review logged too
@@ -94,11 +94,11 @@ Hints, alignment, missing pieces on list board and detail page.
 
 ## Open decisions
 - [x] Two ⓘ icons on a board: frame-caption Details removed (caption click opens the sheet); top-bar Info stays
-- [ ] Phone: top-bar Info / `I` still shows the selected variant (phone sheet is selection-first); align with desktop or keep
+- [ ] Phone: top-bar Info / `I` still shows the selected variant (phone sheet is selection-first); owner: align with desktop
 - [x] Elements list tile: when the preview prints raw params, the meta line drops them
 - [x] Element sheet: a sample that only prints raw params is hidden (the inputs list them)
 
-## Planned features (each needs a design talk first)
+## Planned features (each needs a design talk first; owner: after P8 and the open decisions)
 - [ ] Constraint spec per screen: target viewport, device, context
 - [ ] Approval with conditions ("desktop only, mobile TBD")
 - [ ] Review note thread per design
@@ -108,7 +108,7 @@ Hints, alignment, missing pieces on list board and detail page.
 
 ## Housekeeping
 - [x] Stray old server on port 7842 stopped
-- [ ] `CLAUDE.md` is gitignored, so the hints convention and test count live on this machine only; decide whether to track it
+- [x] `CLAUDE.md` tracked in git (owner, 2026-12-13)
 
 ## Done (this round)
 - [x] Components and Elements: one board each, no detail page; live component frames; elements edited in place
