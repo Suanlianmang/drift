@@ -3,12 +3,14 @@
 // params editable in place. Typing paints the typed values into every frame on the board at once (a
 // <style> after elements.css, same selector, so it wins) with no network cost; committing (change)
 // sends one PATCH. The server's "elements" event then reloads elements.css everywhere, and refresh()
-// drops the drafts the server now holds.
+// drops the drafts the server now holds. A page that uses more than COLLAPSE_OVER elements shows each
+// element's group collapsed (its name toggles it), so a whole screen's list stays scannable.
 
 import { h } from "/ui/js/dom.js";
 import { sheetSection } from "/ui/js/board/inspector-parts.js";
 
 const STYLE_ID = "drift-style-drafts";
+const COLLAPSE_OVER = 5;
 
 const cssString = (value) => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\n\r]/g, "");
 
@@ -17,6 +19,7 @@ export function createVariantStyles({ api, frames, onError }) {
   let elements = new Map(); // key -> element {id, key, params}
   const drafts = new Map(); // key -> {param: typed value}
   const loaded = new WeakSet(); // frames whose page has loaded (their keys can be read)
+  const opened = new Set(); // element keys the user expanded (kept across sheet rebuilds)
 
   function draftCss() {
     return [...drafts].map(([key, params]) => {
@@ -83,12 +86,27 @@ export function createVariantStyles({ api, frames, onError }) {
     ]);
   }
 
-  function block(el) {
+  function block(el, collapsible) {
     const names = Object.keys(el.params);
-    return h("div", { class: "style-element" }, [
-      h("a", { class: "style-key", href: `#/elements?key=${encodeURIComponent(el.key)}` }, el.key),
-      ...(names.length ? names.map((n) => paramRow(el, n)) : [h("div", { class: "card-meta" }, "No params yet.")]),
-    ]);
+    const rows = names.length ? names.map((n) => paramRow(el, n)) : [h("div", { class: "card-meta" }, "No params yet.")];
+    if (!collapsible) {
+      return h("div", { class: "style-element" }, [
+        h("a", { class: "style-key", href: `#/elements?key=${encodeURIComponent(el.key)}` }, el.key),
+        ...rows,
+      ]);
+    }
+    const group = h("div", { class: "style-element collapsible" }, []);
+    const toggle = h("button", {
+      class: "style-key style-toggle", type: "button", "aria-expanded": String(opened.has(el.key)),
+      onclick: () => {
+        if (opened.has(el.key)) opened.delete(el.key); else opened.add(el.key);
+        group.classList.toggle("open", opened.has(el.key));
+        toggle.setAttribute("aria-expanded", String(opened.has(el.key)));
+      },
+    }, el.key);
+    group.classList.toggle("open", opened.has(el.key));
+    group.append(toggle, ...rows);
+    return group;
   }
 
   function section(frame) {
@@ -96,7 +114,7 @@ export function createVariantStyles({ api, frames, onError }) {
     if (keys === null) return sheetSection("Styles", h("div", { class: "card-meta" }, "Loading\u2026"));
     const used = keys.map((k) => elements.get(k)).filter(Boolean);
     if (!used.length) return sheetSection("Styles", h("div", { class: "card-meta" }, "This variant uses no elements."));
-    return sheetSection(`Styles \u00b7 ${used.length}`, ...used.map(block));
+    return sheetSection(`Styles \u00b7 ${used.length}`, ...used.map((el) => block(el, used.length > COLLAPSE_OVER)));
   }
 
   // Reload the element list; drop each draft value the server now holds, then repaint.
