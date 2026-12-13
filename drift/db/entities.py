@@ -7,9 +7,9 @@ over `entity_type` rather than tripling the same functions three times.
 """
 
 import sqlite3
-from collections.abc import Sequence
 
 from drift import clock
+from drift.db import conditions as conditions_db
 from drift.db import flows, get_db, row_to_dict, screen_types
 
 ENTITY_TYPES = ("screen", "component", "flow")
@@ -23,9 +23,9 @@ FK_COLUMN = {
 }
 
 _VALID_STATUSES = {"exploring", "approved", "finalised"}
-_VALID_FIELDS = {
+EDITABLE_FIELDS = {
     "name", "description", "selected_file", "rationale",
-    "status", "hypothesis", "focus", "needs_review",
+    "status", "hypothesis", "focus", "needs_review", "context",
 }
 
 
@@ -139,6 +139,7 @@ def _fetch_component_used_in(conn: sqlite3.Connection, component_id: int) -> lis
 
 def _attach_extras(conn: sqlite3.Connection, entity_type: str, entity: dict) -> dict:
     """Attach type-specific derived fields (variants, components/used_in, a flow's steps)."""
+    entity["conditions"] = conditions_db.list_in(conn, entity_type, entity["id"])
     if entity_type == "flow":
         entity.update(flows.graph_in(conn, entity["id"]))
         return entity
@@ -267,34 +268,41 @@ def create_entity(entity_type: str, name: str, description: str | None = None, d
 
 
 def update_entity(entity_type: str, entity_id: int, db_path=None, log_board: bool = False,
-                  conditions: Sequence[str] = (), **fields) -> dict | None:
+                  conditions: list[str] | None = None, **fields) -> dict | None:
     """Update allowed fields on an entity. Returns updated entity or None.
 
     log_board: the board is the caller; a status or needs-review change is logged as a delta in
     the same transaction as the update (and not at all when the value does not change).
-    conditions: handoff notes written with the approval, in the same transaction. ValueError unless
-    this call moves status into approved or finalised, or when any condition is blank.
+    conditions: texts recorded as open approval conditions, only together with status approved.
+    Finalising is refused while any condition of the entity is open.
     """
     _assert_entity_type(entity_type)
     _assert_positive_id(entity_id, "entity_id")
-    assert fields, "At least one field required for update"
-    assert not isinstance(conditions, str), "conditions must be a sequence of strings"
 
     # This whitelist is the only thing standing between an arbitrary JSON
     # body key (api.py's _update_entity passes **data straight through) and
     # the column list interpolated into the UPDATE below — assert is wrong
     # here because `python -O` strips it, turning the whitelist into a no-op
     # and this into a SQL-injection-via-arbitrary-column-name.
-    unknown = set(fields) - _VALID_FIELDS
+    unknown = set(fields) - EDITABLE_FIELDS
     if entity_type == "flow":
-        unknown |= set(fields) & {"selected_file", "hypothesis", "focus"}
+        unknown |= set(fields) & {"selected_file", "hypothesis", "focus", "context"}
+    elif entity_type == "component":
+        unknown |= set(fields) & {"context"}
     if unknown:
         raise ValueError(f"Unknown {entity_type} fields: {unknown}")
     if "status" in fields and fields["status"] not in _VALID_STATUSES:
         raise ValueError(f"Invalid status: {fields['status']!r}")
-
-    if any(not isinstance(c, str) or not c.strip() for c in conditions):
-        raise ValueError("a condition must not be empty.")
+    if conditions is not None:
+        conditions = conditions_db.check_texts(conditions)
+        if fields.get("status") != "approved":
+            raise ValueError("Conditions can only be added together with status approved.")
+    if not fields:
+        raise ValueError("At least one field required for update.")
+    if "context" in fields:
+        # Same one-line rule as condition text; whitespace-only means unset.
+        context = fields["context"]
+        fields["context"] = " ".join(context.split()) or None if isinstance(context, str) else context
 
     table = TABLE[entity_type]
     assignments = ", ".join(f"{col} = ?" for col in fields)
@@ -309,29 +317,24 @@ def update_entity(entity_type: str, entity_id: int, db_path=None, log_board: boo
         if current["status"] == "finalised" and set(fields) - {"status"}:
             raise ValueError(locked_message(entity_type, entity_id))
         status = fields.get("status")
-        if conditions and not (status in ("approved", "finalised") and status != current["status"]):
-            raise ValueError("Conditions go with a move to approved or finalised: set --status to a new value.")
         if status in ("approved", "finalised") and status != current["status"]:
             rationale = fields["rationale"] if "rationale" in fields else current["rationale"]
             if not (rationale or "").strip():
                 raise ValueError(f"{entity_type.capitalize()} {entity_id} has no rationale. "
                                  f"Record why this design won before marking it {status}.")
+        if status == "finalised" and current["status"] != "finalised":
+            blocker = conditions_db.finalise_blocker(conn, entity_type, entity_id)
+            if blocker:
+                raise ValueError(blocker)
         conn.execute(f"UPDATE {table} SET {assignments}, updated_at = ? WHERE id = ?", values)
+        if conditions is not None:
+            conditions_db.add_in(conn, entity_type, entity_id, conditions)
         if log_board:
             _log_board_changes(conn, entity_type, entity_id, current, fields)
-        _write_conditions(conn, entity_type, entity_id, conditions, "user" if log_board else "claude")
         conn.commit()
     finally:
         conn.close()
     return get_entity(entity_type, entity_id, db_path)
-
-
-def _write_conditions(conn, entity_type: str, entity_id: int, conditions: Sequence[str], author: str) -> None:
-    """One handoff note per approval condition, on the update's own connection."""
-    from drift.db import notes  # notes imports this module
-
-    for condition in conditions:
-        notes.add_note(entity_type, entity_id, condition, "handoff", author, conn=conn)
 
 
 def _log_board_changes(conn, entity_type: str, entity_id: int, before, fields: dict) -> None:
@@ -357,12 +360,15 @@ def delete_entity(entity_type: str, entity_id: int, db_path=None) -> bool:
     table = TABLE[entity_type]
 
     conn = get_db(db_path)
-    cursor = conn.execute(f"DELETE FROM {table} WHERE id = ?", (entity_id,))
-    deleted = cursor.rowcount > 0
-    if deleted:
-        conn.execute("DELETE FROM notes WHERE entity_type = ? AND entity_id = ?", (entity_type, entity_id))
-    conn.commit()
-    conn.close()
+    try:
+        cursor = conn.execute(f"DELETE FROM {table} WHERE id = ?", (entity_id,))
+        deleted = cursor.rowcount > 0
+        conditions_db.delete_in(conn, entity_type, entity_id)
+        if deleted:
+            conn.execute("DELETE FROM notes WHERE entity_type = ? AND entity_id = ?", (entity_type, entity_id))
+        conn.commit()
+    finally:
+        conn.close()
     return deleted
 
 

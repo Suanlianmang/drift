@@ -6,7 +6,7 @@ Setup is the real CLI (`python -m drift.cli`); board actions go through the real
 HTTP API of a real `drift serve` child; results are read back through the API
 and `drift context`.
 
-Fixture (built by setUp): screen #1 "S" with two variants: #1 (a.html, label v1,
+Fixture (built once per class by setUpClass, copied per test): screen #1 "S" with two variants: #1 (a.html, label v1,
 selected by `screens add`) and #2 (b.html, label v2, NOT selected).
 
 What is pinned down:
@@ -23,6 +23,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -46,20 +47,44 @@ def _free_port():
 
 
 class BoardVerdictsBase(unittest.TestCase):
+    template = None
+
+    @classmethod
+    def setUpClass(cls):
+        # Build the seeded project once per class; each test copies it. Fixture is
+        # created with the real CLI, so it is identical to a per-test build.
+        cls.template = Path(tempfile.mkdtemp())
+        cls.addClassCleanup(shutil.rmtree, cls.template, ignore_errors=True)
+        cls._drift_in(cls.template, "init")
+        cls._drift_in(cls.template, "screen-type", "add", "phone", "375x667")
+        for name in ("a.html", "b.html"):
+            (cls.template / ".drift" / "design" / name).write_text("<!DOCTYPE html><p>x</p>")
+        cls._drift_in(cls.template, "screens", "add", "--name", "S", "--file", "a.html", "--screen-type", "phone")
+        cls._drift_in(cls.template, "add-variant", "--type", "screen", "--id", "1", "--file", "b.html",
+                      "--label", "v2", "--screen-type", "phone")
+        # Fold the WAL into the main DB file so the copy is a single clean file.
+        db = sqlite3.connect(cls.template / ".drift" / "design.db")
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        db.close()
+
     def setUp(self):
         self.project = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.project, ignore_errors=True)
         self.server = None
         self.addCleanup(self._kill_server)
 
-        self.drift("init")
-        self.drift("screen-type", "add", "phone", "375x667")
-        for name in ("a.html", "b.html"):
-            (self.project / ".drift" / "design" / name).write_text("<!DOCTYPE html><p>x</p>")
-        self.drift("screens", "add", "--name", "S", "--file", "a.html", "--screen-type", "phone")
-        self.drift("add-variant", "--type", "screen", "--id", "1", "--file", "b.html",
-                   "--label", "v2", "--screen-type", "phone")
+        shutil.rmtree(self.project)
+        shutil.copytree(self.template, self.project)
         self.base = self._start_server()
+
+    @classmethod
+    def _drift_in(cls, project, *args):
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(REPO) + (":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        res = subprocess.run([sys.executable, "-m", "drift.cli", *args], cwd=project,
+                             capture_output=True, text=True, timeout=CMD_TIMEOUT, env=env)
+        assert res.returncode == 0, f"drift {args} failed:\n{res.stdout}\n{res.stderr}"
+        return res.stdout
 
     # ---- helpers -------------------------------------------------------
 
@@ -80,17 +105,22 @@ class BoardVerdictsBase(unittest.TestCase):
         return res.stdout
 
     def _start_server(self):
+        port = _free_port()
         self.server = subprocess.Popen(
-            [sys.executable, "-m", "drift.cli", "serve", "--port", str(_free_port())],
+            [sys.executable, "-m", "drift.cli", "serve", "--port", str(port)],
             cwd=self.project, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self._env())
+        base = f"http://127.0.0.1:{port}"
         deadline = time.monotonic() + SERVER_TIMEOUT
         while time.monotonic() < deadline:
             self.assertIsNone(self.server.poll(), "server exited before it was running")
-            info = json.loads(self.drift("--json", "serve", "--status", ok=(0, 1)))
-            if info.get("state") == "running":
-                return f"http://127.0.0.1:{info['port']}"
-            time.sleep(0.2)
-        self.fail("server never reported state running")
+            try:
+                with urllib.request.urlopen(base + "/", timeout=2) as r:
+                    if r.status == 200:
+                        return base
+            except (urllib.error.URLError, OSError):
+                pass
+            time.sleep(0.05)
+        self.fail("server never answered")
 
     def api(self, method, path, body=None):
         data = None if body is None else json.dumps(body).encode()

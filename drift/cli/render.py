@@ -101,9 +101,22 @@ def _format_flow_graph(result: dict) -> list[str]:
     return [result["text"], *_flow_graph_lines(result["item"])]
 
 
+def _open_rows(item: dict) -> list[dict]:
+    return [c for c in item.get("conditions") or [] if c["status"] == "open"]
+
+
+def _open_conditions(item: dict) -> str | None:
+    """"#7 desktop only; #8 mobile TBD" over the open conditions of an entity; None when none are open."""
+    open_rows = _open_rows(item)
+    return "; ".join(f"#{c['id']} {c['text']}" for c in open_rows) or None
+
+
 def _format_entity_summary(item: dict, entity_type: str) -> list[str]:
     lines = []
     lines.append(f"  #{item['id']} [{entity_type}] {item['name']} ({item['status']})")
+    open_text = _open_conditions(item)
+    if open_text:
+        lines.append(f"      Open conditions: {open_text}")
     if entity_type == "component":
         used_in = item.get("used_in", [])
         if len(used_in) >= 2:
@@ -131,6 +144,11 @@ def _render_screen_line(screen: dict, indent: int, full: bool) -> list[str]:
     lines = [f"{prefix}#{screen['id']}  [{screen['status']}]  {screen['name']}{file_str}{var_str}"]
     if screen.get("hypothesis"):
         lines.append(f"{sub}Hypothesis: {screen['hypothesis']}")
+    if screen.get("context"):
+        lines.append(f"{sub}Context: {screen['context']}")
+    open_text = _open_conditions(screen)
+    if open_text:
+        lines.append(f"{sub}Open conditions: {open_text}")
     if screen.get("needs_review"):
         lines.append(f"{sub}needs-review")
     if full:
@@ -309,7 +327,14 @@ def _format_context(result: dict) -> list[str]:
         lines.append(f"HYPOTHESIS: {item['hypothesis']}")
     if item.get("focus"):
         lines.append(f"FOCUS:      {item['focus']}")
-    if item.get("hypothesis") or item.get("focus"):
+    if item.get("context"):
+        lines.append(f"CONTEXT:    {item['context']}")
+    if item.get("hypothesis") or item.get("focus") or item.get("context"):
+        lines.append("")
+    open_rows = _open_rows(item)
+    if open_rows:
+        lines.append("OPEN CONDITIONS (the approval does not cover these yet):")
+        lines += [f"  #{c['id']}  {c['text']}" for c in open_rows]
         lines.append("")
 
     if result.get("rules_text"):
@@ -396,6 +421,14 @@ def _format_element_detail(result: dict) -> list[str]:
     return lines
 
 
+def _format_entity_set(result: dict) -> list[str]:
+    out = [result["text"]]
+    open_text = _open_conditions(result["item"]) if result["status_changed"] else None
+    if open_text:
+        out.append(f"  Open conditions: {open_text}")
+    return out
+
+
 def _format_lines(result: dict) -> list[str]:
     return result["lines"]
 
@@ -435,4 +468,5 @@ _FORMATTERS = {
     "context_global": _format_context_global,
     "element_detail": _format_element_detail,
     "lines": _format_lines,
+    "entity_set": _format_entity_set,
 }

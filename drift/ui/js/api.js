@@ -31,7 +31,7 @@ export const api = {
   // source for a detail page's variant list.
   getEntity: (entityType, id) => request("GET", `/api/${entityType}s/${id}`),
   entityDeltas: (entityType, id) => request("GET", `/api/${entityType}s/${id}/deltas`),
-  // fields may carry conditions: ["..."] with a move to approved/finalised; each becomes a handoff note.
+  // fields may carry conditions: ["..."] only together with status approved; each is an open approval condition.
   updateEntity: (type, id, fields) => request("PUT", `/api/${type}s/${id}`, fields),
   deleteEntity: (type, id) => request("DELETE", `/api/${type}s/${id}`),
   // Flow graph writes; each returns the flow as getEntity does (arrows read from the files).

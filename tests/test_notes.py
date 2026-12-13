@@ -1,18 +1,17 @@
 """
-tests/test_notes.py — design notes: review notes from the board, handoff notes from approval
-conditions, and how both reach Claude through `drift context`.
+tests/test_notes.py — design notes: review and handoff notes (free-form, separate from approval
+conditions), and how they reach Claude through `drift context`.
 
 Every test runs in a fresh scratch project (never ~/.drift or a real .drift/). Setup is the
 real CLI (`python -m drift.cli`); board actions go through the real HTTP API of a real
 `drift serve` child; results are read back through the API and `drift context`.
 
-Fixture (built by setUp): screen #1 "S" with variants #1 (a.html, v1) and #2 (b.html, v2);
+Fixture (built once per class by setUpClass, copied per test): screen #1 "S" with variants #1 (a.html, v1) and #2 (b.html, v2);
 screen #2 "T" with variant #3 (c.html, v1); flow #1 "F".
 
 What is pinned down:
   - A board note shows under OPEN NOTES and once in SINCE LAST CONTEXT; a note Claude resolves
     leaves OPEN NOTES silently, a note the user resolves is reported back to Claude.
-  - `--condition` on an approval writes handoff notes in the same call, or writes nothing.
   - Notes are allowed on a finalised entity; a bad variant tag is refused and writes nothing.
   - Body length bounds and unknown note ids.
 
@@ -24,6 +23,7 @@ import json
 import os
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -46,22 +46,46 @@ def _free_port():
 
 
 class NotesBase(unittest.TestCase):
+    template = None
+
+    @classmethod
+    def setUpClass(cls):
+        # Build the seeded project once per class; each test copies it. Fixture is
+        # created with the real CLI, so it is identical to a per-test build.
+        cls.template = Path(tempfile.mkdtemp())
+        cls.addClassCleanup(shutil.rmtree, cls.template, ignore_errors=True)
+        cls._drift_in(cls.template, "init")
+        cls._drift_in(cls.template, "screen-type", "add", "phone", "375x667")
+        for name in ("a.html", "b.html", "c.html"):
+            (cls.template / ".drift" / "design" / name).write_text("<!DOCTYPE html><p>x</p>")
+        cls._drift_in(cls.template, "screens", "add", "--name", "S", "--file", "a.html", "--screen-type", "phone")
+        cls._drift_in(cls.template, "add-variant", "--type", "screen", "--id", "1", "--file", "b.html",
+                      "--label", "v2", "--screen-type", "phone")
+        cls._drift_in(cls.template, "screens", "add", "--name", "T", "--file", "c.html", "--screen-type", "phone")
+        cls._drift_in(cls.template, "flows", "add", "--name", "F")
+        # Fold the WAL into the main DB file so the copy is a single clean file.
+        db = sqlite3.connect(cls.template / ".drift" / "design.db")
+        db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        db.close()
+
     def setUp(self):
         self.project = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.project, ignore_errors=True)
         self.server = None
         self.addCleanup(self._kill_server)
 
-        self.drift("init")
-        self.drift("screen-type", "add", "phone", "375x667")
-        for name in ("a.html", "b.html", "c.html"):
-            (self.project / ".drift" / "design" / name).write_text("<!DOCTYPE html><p>x</p>")
-        self.drift("screens", "add", "--name", "S", "--file", "a.html", "--screen-type", "phone")
-        self.drift("add-variant", "--type", "screen", "--id", "1", "--file", "b.html",
-                   "--label", "v2", "--screen-type", "phone")
-        self.drift("screens", "add", "--name", "T", "--file", "c.html", "--screen-type", "phone")
-        self.drift("flows", "add", "--name", "F")
+        shutil.rmtree(self.project)
+        shutil.copytree(self.template, self.project)
         self.base = self._start_server()
+
+    @classmethod
+    def _drift_in(cls, project, *args):
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(REPO) + (":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        res = subprocess.run([sys.executable, "-m", "drift.cli", *args], cwd=project,
+                             capture_output=True, text=True, timeout=CMD_TIMEOUT, env=env)
+        assert res.returncode == 0, f"drift {args} failed:\n{res.stdout}\n{res.stderr}"
+        return res.stdout
 
     # ---- helpers -------------------------------------------------------
 
@@ -82,17 +106,22 @@ class NotesBase(unittest.TestCase):
         return res.stdout
 
     def _start_server(self):
+        port = _free_port()
         self.server = subprocess.Popen(
-            [sys.executable, "-m", "drift.cli", "serve", "--port", str(_free_port())],
+            [sys.executable, "-m", "drift.cli", "serve", "--port", str(port)],
             cwd=self.project, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self._env())
+        base = f"http://127.0.0.1:{port}"
         deadline = time.monotonic() + SERVER_TIMEOUT
         while time.monotonic() < deadline:
             self.assertIsNone(self.server.poll(), "server exited before it was running")
-            info = json.loads(self.drift("--json", "serve", "--status", ok=(0, 1)))
-            if info.get("state") == "running":
-                return f"http://127.0.0.1:{info['port']}"
-            time.sleep(0.2)
-        self.fail("server never reported state running")
+            try:
+                with urllib.request.urlopen(base + "/", timeout=2) as r:
+                    if r.status == 200:
+                        return base
+            except (urllib.error.URLError, OSError):
+                pass
+            time.sleep(0.05)
+        self.fail("server never answered")
 
     def api(self, method, path, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -173,39 +202,6 @@ class NoteRoundTrip(NotesBase):
         by_id = {n["id"]: n for n in self.notes()}
         self.assertEqual(by_id[claude_resolved["id"]]["resolved_by"], "claude")
         self.assertIsNone(by_id[first["id"]]["resolved_at"])
-
-
-class ApprovalConditions(NotesBase):
-    def test_conditions_become_handoff_notes_and_are_refused_without_an_approval(self):
-        # Scenario: `--condition` rides on an approval and writes handoff notes in the same call.
-        # Bug classes caught: conditions silently dropped, wrong author, partial write when the
-        # call is rejected (status moved but no notes, or notes written but status unchanged).
-        self.drift("screens", "set", "--id", "1", "--status", "approved", "--rationale", "clearest",
-                   "--condition", "desktop only", "--condition", "mobile TBD")
-        notes = self.notes()
-        self.assertEqual([(n["kind"], n["author"], n["body"]) for n in notes],
-                         [("handoff", "claude", "desktop only"), ("handoff", "claude", "mobile TBD")])
-        text = self.context_text()
-        self.assertIn("HANDOFF:", text)
-        self.assertIn("desktop only", text)
-        self.assertIn("mobile TBD", text)
-
-        # Board path: same rule, author is the user. Reopen then approve again with a condition.
-        self.assertEqual(self.api("PUT", "/api/screens/1", {"status": "exploring"})[0], 200)
-        status, _ = self.api("PUT", "/api/screens/1", {"status": "approved", "conditions": ["check dark mode"]})
-        self.assertEqual(status, 200)
-        self.assertEqual([(n["author"], n["body"]) for n in self.notes()][-1], ("user", "check dark mode"))
-
-        # Refused: condition without a status move (screen #2 is exploring), and a blank condition
-        # with a valid approval. Both exit 1, nothing written, status unchanged.
-        self.drift("screens", "set", "--id", "2", "--condition", "orphan", ok=(1,))
-        self.drift("screens", "set", "--id", "2", "--status", "approved", "--rationale", "r",
-                   "--condition", "   ", ok=(1,))
-        self.assertEqual(self.notes("screens", 2), [])
-        self.assertEqual(self.api("GET", "/api/screens/2")[1]["status"], "exploring")
-        status, _ = self.api("PUT", "/api/screens/2", {"conditions": ["orphan"]})
-        self.assertEqual(status, 400)
-        self.assertEqual(self.notes("screens", 2), [])
 
 
 class NoteTargets(NotesBase):

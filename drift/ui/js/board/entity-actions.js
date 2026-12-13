@@ -6,13 +6,16 @@ import { h } from "/ui/js/dom.js";
 
 const STATUSES = ["exploring", "approved", "finalised"];
 
-// The approval form: why this design won, and optional conditions (one per line; each becomes a
-// handoff note). Resolves {rationale, conditions}, or null when cancelled. The rationale is
-// prefilled from the entity; Approve stays disabled while it is empty (drift.md requires one).
+// The approval form: why this design won, and, when approving, optional approval conditions (one
+// per line: what the approval does not cover yet; open ones block finalising). Resolves
+// {rationale, conditions}, or null when cancelled. The rationale is prefilled from the entity;
+// Approve stays disabled while it is empty (drift.md requires one). The server accepts
+// conditions only together with status approved, so finalising shows no conditions field.
 function askApproval(win, { type, status, rationale }) {
   return new Promise((resolve) => {
     const why = h("textarea", { class: "approval-input", rows: 2, "aria-label": "Rationale", placeholder: `Why did this ${type} win?` });
     why.value = rationale || "";
+    const withConditions = status === "approved";
     const conditions = h("textarea", {
       class: "approval-input", rows: 3, "aria-label": "Conditions", placeholder: "Conditions, one per line (optional)\ne.g. desktop only, mobile TBD",
     });
@@ -21,7 +24,7 @@ function askApproval(win, { type, status, rationale }) {
     const card = h("div", { class: "approval-card", role: "dialog", "aria-label": `Mark ${type} ${status}` }, [
       h("div", { class: "approval-title" }, `Mark ${status}`),
       h("label", { class: "approval-label" }, ["Rationale", why]),
-      h("label", { class: "approval-label" }, ["Conditions", conditions]),
+      ...(withConditions ? [h("label", { class: "approval-label" }, ["Conditions", conditions])] : []),
       h("div", { class: "approval-actions" }, [cancel, confirm]),
     ]);
     const scrim = h("div", { class: "approval-scrim" }, card);
@@ -30,7 +33,7 @@ function askApproval(win, { type, status, rationale }) {
     const close = (value) => { scrim.remove(); resolve(value); };
     const submit = () => {
       if (confirm.disabled) return;
-      close({ rationale: why.value.trim(), conditions: conditions.value.split("\n").map((l) => l.trim()).filter(Boolean) });
+      close({ rationale: why.value.trim(), conditions: withConditions ? conditions.value.split("\n").map((l) => l.trim()).filter(Boolean) : [] });
     };
     why.addEventListener("input", sync);
     cancel.addEventListener("click", () => close(null));
@@ -61,7 +64,7 @@ export function entityActions(type, entity, { api, win = window, navigate, onBoa
     }
   };
 
-  // Approving needs a rationale (drift.md); the approval form asks for it, plus handoff conditions.
+  // Approving needs a rationale (drift.md); the approval form asks for it, plus approval conditions.
   async function setStatus(status) {
     const fields = { status };
     if (status !== "exploring") {

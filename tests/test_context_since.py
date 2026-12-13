@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -54,19 +55,22 @@ class ContextSince(unittest.TestCase):
 
     def start_server(self):
         env = dict(os.environ, PYTHONPATH=str(REPO))
+        port = _free_port()
         self.server = subprocess.Popen(
-            [sys.executable, "-m", "drift.cli", "serve", "--port", str(_free_port())],
+            [sys.executable, "-m", "drift.cli", "serve", "--port", str(port)],
             cwd=self.project, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+        base = f"http://127.0.0.1:{port}"
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             self.assertIsNone(self.server.poll(), "server exited before it was running")
-            res = subprocess.run([sys.executable, "-m", "drift.cli", "--json", "serve", "--status"],
-                                 cwd=self.project, capture_output=True, text=True, timeout=60, env=env)
-            info = json.loads(res.stdout or "{}")
-            if info.get("state") == "running":
-                return f"http://127.0.0.1:{info['port']}"
-            time.sleep(0.2)
-        self.fail("server never reported state running")
+            try:
+                with urllib.request.urlopen(base + "/", timeout=2) as r:
+                    if r.status == 200:
+                        return base
+            except (urllib.error.URLError, OSError):
+                pass
+            time.sleep(0.05)
+        self.fail("server never answered")
 
     def test_block_lists_changes_then_goes_quiet(self):
         self.drift("init")

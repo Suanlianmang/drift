@@ -14,6 +14,7 @@ import typer
 
 from drift.cli.common import command, error, group, lines, message, place_design_file, variant_id_option
 from drift import flows as flow_view
+from drift.db import conditions as conditions_db
 from drift.db import entities as entities_db
 from drift.db import flows as flows_db
 from drift.db import screen_types as screen_types_db
@@ -101,8 +102,11 @@ def entity_app(entity_type: str) -> typer.Typer:
             run_scan()
         return lines(out, item)
 
-    @command(app, "set", help=f"Update a {entity_type}: any of --status/--rationale/--description/--name"
-                              + ("" if entity_type == "flow" else "/--hypothesis/--focus"))
+    set_help = (f"Update a {entity_type}: any of --status/--rationale/--description/--name"
+                + {"screen": "/--hypothesis/--focus/--context", "component": "/--hypothesis/--focus", "flow": ""}[entity_type]
+                + "; --condition with --status approved")
+
+    @command(app, "set", help=set_help)
     def set_fields(
         id: int = _ID,
         status: Status | None = typer.Option(None, "--status"),
@@ -111,20 +115,45 @@ def entity_app(entity_type: str) -> typer.Typer:
         name: str | None = typer.Option(None, "--name"),
         hypothesis: str | None = typer.Option(None, "--hypothesis", hidden=entity_type == "flow"),
         focus: str | None = typer.Option(None, "--focus", hidden=entity_type == "flow"),
-        condition: list[str] | None = typer.Option(
-            None, "--condition", help="Handoff condition with an approval; repeatable"),
+        context: str | None = typer.Option(None, "--context", hidden=entity_type != "screen"),
+        condition: list[str] = typer.Option([], "--condition", help="Repeatable; only with --status approved"),
     ) -> dict:
+        if condition and status != "approved":
+            return error("--condition needs --status approved.")
+        if context is not None and entity_type != "screen":
+            return error("--context is for screens only.")
         given = {"status": status, "rationale": rationale, "description": description, "name": name,
-                 "hypothesis": hypothesis, "focus": focus}
+                 "hypothesis": hypothesis, "focus": focus, "context": context}
         fields = {key: value for key, value in given.items() if value is not None}
-        if not fields and condition:
-            return error("--condition goes with --status approved or finalised.")
         if not fields:
             return error("give at least one of --status, --rationale, --description, --name"
-                         + ("" if entity_type == "flow" else ", --hypothesis, --focus") + ".")
+                         + {"screen": ", --hypothesis, --focus, --context", "component": ", --hypothesis, --focus",
+                            "flow": ""}[entity_type] + ".")
         if entity_type == "flow" and ("hypothesis" in fields or "focus" in fields):
             return error("flows have no hypothesis or focus.")
-        return update(id, "updated: " + ", ".join(fields), conditions=condition or (), **fields)
+        item = entities_db.update_entity(entity_type, id, conditions=condition or None, **fields)
+        if item is None:
+            return _not_found(entity_type, id)
+        text = f"{title} #{item['id']} updated: " + ", ".join(fields)
+        return {"kind": "entity_set", "text": text, "status_changed": "status" in fields, "item": item, "data": item}
+
+    @command(app, "resolve-condition", help="Close an approval condition: resolved, or --waive")
+    def resolve_condition(
+        condition_id: int = typer.Option(..., "--condition-id", min=1),
+        waive: bool = typer.Option(False, "--waive"),
+        note: str | None = typer.Option(None, "--note"),
+    ) -> dict:
+        found = conditions_db.get_condition(condition_id)
+        if found is None:
+            return error(f"Condition {condition_id} not found.")
+        if found["entity_type"] != entity_type:
+            return error(f"condition {condition_id} is on a {found['entity_type']}; "
+                         f"use `drift {found['entity_type']}s resolve-condition`.")
+        closed = conditions_db.close_condition(condition_id, "waived" if waive else "resolved", note)
+        text = f"Condition #{closed['id']} {closed['status']}: {closed['text']}"
+        if closed["note"]:
+            text += f' — "{closed["note"]}"'
+        return message(text, closed)
 
     @command(app, "needs-review", help="Mark for human review")
     def needs_review(id: int = _ID) -> dict:

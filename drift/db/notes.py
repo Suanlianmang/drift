@@ -1,4 +1,4 @@
-"""db/notes.py — design notes: review notes from the board and handoff notes from approval conditions."""
+"""db/notes.py — design notes: free-form review and handoff notes (approval conditions live in db/conditions.py)."""
 
 from drift import clock
 from drift.db import get_db, row_to_dict

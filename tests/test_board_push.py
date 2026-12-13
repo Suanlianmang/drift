@@ -37,7 +37,8 @@ def _across(p, q, a):
 
 
 class BoardPush(unittest.TestCase):
-    def setUp(self):
+    @classmethod
+    def setUpClass(cls):
         ui, harness = UI, HARNESS_DIR
 
         class H(http.server.SimpleHTTPRequestHandler):
@@ -50,26 +51,29 @@ class BoardPush(unittest.TestCase):
             def log_message(self, *a):
                 pass
 
-        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
-        self.addCleanup(self._stop)
+        cls.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.playwright = sync_playwright().start()
+        cls.browser = cls.playwright.chromium.launch()
 
-    def _stop(self):
-        self.srv.shutdown()
-        self.srv.server_close()
+    @classmethod
+    def tearDownClass(cls):
+        cls.browser.close()
+        cls.playwright.stop()
+        cls.srv.shutdown()
+        cls.srv.server_close()
 
     def _page(self, page):
         url = f"http://127.0.0.1:{self.srv.server_address[1]}/{page}"
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch()
-            try:
-                tab = browser.new_page(viewport={"width": 1280, "height": 800})
-                tab.goto(url)
-                # the harness replaces #result's "pending" when done; a push hang times out here
-                tab.wait_for_function("document.getElementById('result').textContent !== 'pending'", timeout=30000)
-                data = json.loads(tab.text_content("#result"))
-            finally:
-                browser.close()
+        context = self.browser.new_context(viewport={"width": 1280, "height": 800})
+        try:
+            tab = context.new_page()
+            tab.goto(url)
+            # the harness replaces #result's "pending" when done; a push hang times out here
+            tab.wait_for_function("document.getElementById('result').textContent !== 'pending'", timeout=30000)
+            data = json.loads(tab.text_content("#result"))
+        finally:
+            context.close()
         self.assertNotIn("error", data, data.get("error"))
         return data
 
