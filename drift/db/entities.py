@@ -364,6 +364,8 @@ def delete_entity(entity_type: str, entity_id: int, db_path=None) -> bool:
         cursor = conn.execute(f"DELETE FROM {table} WHERE id = ?", (entity_id,))
         deleted = cursor.rowcount > 0
         conditions_db.delete_in(conn, entity_type, entity_id)
+        if deleted:
+            conn.execute("DELETE FROM notes WHERE entity_type = ? AND entity_id = ?", (entity_type, entity_id))
         conn.commit()
     finally:
         conn.close()

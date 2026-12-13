@@ -34,6 +34,8 @@ Add `.drift/` to your `.gitignore` — it contains local state, not source.
 
 **Status** moves in one direction: `exploring` → `approved` → `finalised`.
 
+**Notes** are short review or handoff comments on a screen, component or flow (optionally tagged to one variant). The user writes them in the board's Info sheet, Claude with `drift note add` / `drift note resolve`; handoff notes are free-form notes for whoever builds the design, separate from approval conditions (what an approval does not cover; they block finalising). `drift context` lists open notes and handoff notes, and reports new or resolved ones since the last read.
+
 **Element identities** are the propagation mechanism. Mark an element `data-drift="role/variant"` in markup; the server generates `/drift/elements.css` with one rule block per identity and auto-injects it into every served design file. Change a param once, every screen using that identity updates. A per-instance inline-style override still works (it wins on CSS specificity) but `drift lint` flags it as a divergence and suggests forking a new identity instead of silently drifting.
 
 **`system.md`** is a markdown file inside `.drift/` that Claude reads as context. It holds the project's global rules.

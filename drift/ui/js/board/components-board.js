@@ -15,7 +15,7 @@ import { statusMark } from "/ui/js/board/tiles.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
-import { aboutSection, conditionsSection, deltaLog, entityHead, structureSection } from "/ui/js/board/inspector-parts.js";
+import { aboutSection, conditionsSection, deltaLog, entityHead, noteHandlers, notesSection, structureSection } from "/ui/js/board/inspector-parts.js";
 import { createLane } from "/ui/js/board/lane.js";
 import { LANE_GAP, stackLanes, variantCaption } from "/ui/js/board/lanes.js";
 import { LANE_PAD } from "/ui/js/board/arrange.js";
@@ -64,9 +64,16 @@ export async function loadComponentLogs(api, list) {
   return new Map(pairs);
 }
 
+// Every component's notes, as a Map of component id -> notes.
+async function loadComponentNotes(api, list) {
+  const pairs = await Promise.all(list.map(async (c) => [c.id, await api.listNotes("component", c.id)]));
+  return new Map(pairs);
+}
+
 export function createComponentsBoard(container, { components, logs, focus = null, api, keymap, rerender, navigate, win = window }) {
   let list = components;
   let log = logs;
+  let notes = new Map(); // component id -> notes
   let lanes = []; // one per component, in list order
   const rows = new Map(); // component id -> { lane, label }
   const frames = new Map(); // item id -> variant frame
@@ -100,6 +107,8 @@ export function createComponentsBoard(container, { components, logs, focus = nul
   const componentOf = (id) => list.find((c) => c.id === id) || null;
   const captionOf = (c, v) => variantCaption({ ordinal: c.variants.indexOf(v) + 1, label: v.label, file: v.file });
   const logOf = (c) => log.get(c.id) || [];
+  const notesOf = (c) => notes.get(c.id) || [];
+  const noteWrites = (c) => noteHandlers(api, "component", c.id, win);
 
   function restack() {
     if (!lanes.length) return;
@@ -369,7 +378,10 @@ export function createComponentsBoard(container, { components, logs, focus = nul
       onSelect: () => chooseVariant(api, variant, { win, rerender }),
       locked: component.status === "finalised",
       onVerdict: (outcome, note) => saveVerdict(api, variant, outcome, note, { win, rerender }),
-      sections: [styles.section(frames.get(id)), diff, states.el, widths.el, deltaLog(logOf(component))],
+      sections: [styles.section(frames.get(id)), diff, states.el, widths.el,
+        notesSection(notesOf(component).filter((n) => n.variant_id === variant.id), logOf(component).filter((d) => d.variant_id === variant.id),
+          { variantId: variant.id, ...noteWrites(component) }),
+        deltaLog(logOf(component))],
     });
   }
 
@@ -384,7 +396,7 @@ export function createComponentsBoard(container, { components, logs, focus = nul
         onPick: (v) => pickVariant(c, `variant:${v.id}`),
       })
       : null;
-    return { ...entityHead(c, { onMore }), sections: [aboutSection(c), conditionsSection(c), variantRows, structureSection(c), deltaLog(logOf(c))] };
+    return { ...entityHead(c, { onMore }), sections: [aboutSection(c), conditionsSection(c), variantRows, structureSection(c), notesSection(notesOf(c), logOf(c), noteWrites(c)), deltaLog(logOf(c))] };
   }
 
   function inspector(selId) {
@@ -518,9 +530,10 @@ export function createComponentsBoard(container, { components, logs, focus = nul
 
   async function data() {
     const nextList = await api.listComponents();
-    const nextLog = await loadComponentLogs(api, nextList);
+    const [nextLog, nextNotes] = await Promise.all([loadComponentLogs(api, nextList), loadComponentNotes(api, nextList)]);
     list = nextList;
     log = nextLog;
+    notes = nextNotes;
     keepingParamFocus(container, sync);
   }
 
@@ -529,6 +542,8 @@ export function createComponentsBoard(container, { components, logs, focus = nul
     refreshSheet();
   }
   elements().catch((err) => win.alert(`Failed to load elements: ${err.message}`));
+  loadComponentNotes(api, list).then((loaded) => { notes = loaded; refreshSheet(); })
+    .catch((err) => win.alert(`Failed to load notes: ${err.message}`));
 
   function design(files) {
     for (const f of frames.values()) if (files.includes(f.file)) f.reload();

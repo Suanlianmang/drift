@@ -3,7 +3,7 @@ db/context_reads.py — when `drift context` last ran, and what changed since.
 
 A stamp is kept per entity, plus one for the whole project (entity_type 'project', id 0).
 All times are UTC "YYYY-MM-DD HH:MM:SS" text. Each stamp keeps id watermarks (highest delta,
-variant and param-history ids at that moment); "since" is every row with a higher id, exact even
+variant, param-history and note ids at that moment); "since" is every row with a higher id, exact even
 within one second. read_at is only for age text and file mtimes.
 """
 
@@ -38,17 +38,18 @@ def stamp(entity_type: str, entity_id: int, db_path=None) -> dict:
     conn = get_db(db_path)
     marks = {}
     for column, table in (("last_delta_id", "deltas"), ("last_variant_id", "variants"),
-                          ("last_element_history_id", "element_param_history")):
+                          ("last_element_history_id", "element_param_history"),
+                          ("last_note_id", "notes")):
         marks[column] = conn.execute(f"SELECT COALESCE(MAX(id), 0) FROM {table}").fetchone()[0]
     new = {"read_at": clock.now(), **marks}
     conn.execute(
         "INSERT INTO context_reads (entity_type, entity_id, read_at, last_delta_id, last_variant_id, "
-        "last_element_history_id) VALUES (?, ?, ?, ?, ?, ?) "
+        "last_element_history_id, last_note_id) VALUES (?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(entity_type, entity_id) DO UPDATE SET read_at = excluded.read_at, "
         "last_delta_id = excluded.last_delta_id, last_variant_id = excluded.last_variant_id, "
-        "last_element_history_id = excluded.last_element_history_id",
+        "last_element_history_id = excluded.last_element_history_id, last_note_id = excluded.last_note_id",
         (entity_type, entity_id, new["read_at"], marks["last_delta_id"], marks["last_variant_id"],
-         marks["last_element_history_id"]))
+         marks["last_element_history_id"], marks["last_note_id"]))
     conn.commit()
     conn.close()
     return new
