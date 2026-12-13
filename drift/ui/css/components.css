@@ -992,7 +992,7 @@ a.sheet-chip:hover {
   font-weight: var(--weight-semibold);
 }
 
-/* A step's caption spans its frame and the gutter after it (--fg), less a gap before the next caption;
+/* A step's caption spans its frame and the room up to the next step on its row (--fg, flow.js), less a gap before the next caption;
    the name ellipsizes, then gives way to the number. */
 .board-step .board-caption {
   width: calc((var(--fw, 1440) + var(--fg, 0)) * var(--s, 1) * 1px - 16px);
@@ -1030,7 +1030,7 @@ a.sheet-chip:hover {
 }
 
 /* A tag squeezed to a sliver is noise: drop it and let the name have the room. */
-@container (max-width: 150px) {
+@container (max-width: 110px) {
   .board-step .step-again {
     display: none;
   }
@@ -1121,8 +1121,7 @@ path.conn-hit {
   border-color: currentColor;
 }
 
-/* Too zoomed out for labels, or no free spot for one (flow.js): it hides unless its arrow is hovered. */
-.board.flow-labels-off .flow-edge-label:not(.is-hot),
+/* No free spot for the label (flow.js): it hides unless its arrow is hovered. */
 .flow-edge-label.is-clipped:not(.is-hot) {
   opacity: 0;
   pointer-events: none;

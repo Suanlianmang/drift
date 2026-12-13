@@ -4,6 +4,9 @@
 // /screen/<id> link in a step's file for that type (the server reads them) is an arrow to that screen's
 // step, labelled with the link text. A link to a screen outside the flow hangs under its step as a
 // chip ("off flow"; the sheet can add it as a step). Play (P) opens the flow in a new tab (ui/play.html).
+// Layout is freeform per lane (flowPlace): each lane spaces its steps by its own frame size, the gaps
+// are just wide enough for the arrow, its label and the step's caption at the fit scale, and the steps
+// with no arrow close the top row after a wider gap, tagged "no links".
 
 import { h } from "/ui/js/dom.js";
 import { statusMark } from "/ui/js/board/tiles.js";
@@ -11,15 +14,17 @@ import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
 import { aboutSection, deltaLog, entityHead, sheetSection } from "/ui/js/board/inspector-parts.js";
-import { flowGrid, flowRoutes } from "/ui/js/board/layout.js";
+import { flowGrid, flowPlace, flowRoutes } from "/ui/js/board/layout.js";
 import { LANE_GAP } from "/ui/js/board/lanes.js";
 import { openMenu } from "/ui/js/board/menu.js";
 import { dotsIcon, externalIcon } from "/ui/js/icons.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-// Spacing in world px, all from the column gutter (half the widest type, at least 360), so a flow
-// keeps its proportions whatever its screen types.
-const colGap = (w) => Math.max(360, Math.round(w * 0.5));
+// Fit-scale rounds in layout(): text is screen-sized, so the gaps depend on the scale the layout
+// itself decides; iterate until it settles.
+const FIT_START = 0.15;
+const FIT_ROUNDS = 4;
+const FIT_SETTLED = 0.03;
 
 const HELP = [
   ["/", "Find"],
@@ -52,8 +57,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   let current = entity;
   let log = deltas;
   let screens = []; // every screen, for the add-step menu
-  let lanes = []; // [{lane, top, rects: Map stepId -> rect, band, floor}]
-  let gap = 360; // the column gutter (world px), set by layout()
+  let lanes = []; // [{lane, top, rects: Map stepId -> rect, band, floor, unit}]
   let unlinked = new Set(); // step ids with no arrow in any lane (while others have)
   let backSet = new Set(); // "from>to" for arrows that close a loop (in any lane)
   const bands = []; // lane band elements (with labels)
@@ -248,49 +252,86 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     return f;
   }
 
+  // The caption and label widths in screen px, measured in a hidden copy of their markup: per lane,
+  // {captionPx: Map stepId -> width, labelPx: Map edgeId -> width}.
+  function measureText(laneList) {
+    const box = h("div", {});
+    box.style.cssText = "position:absolute;visibility:hidden;left:-99999px;top:0";
+    const jobs = [];
+    for (const lane of laneList) {
+      const job = { lane, caps: new Map(), labels: new Map() };
+      steps().forEach((st, i) => {
+        const name = h("span", { class: "cap-name" }, caption(st, i + 1, lane));
+        const cap = h("div", { class: "board-caption" }, [name]);
+        cap.style.cssText = "container-type:normal;width:auto;max-width:none;transform:none";
+        box.appendChild(h("div", { class: "board-step" }, [cap]));
+        job.caps.set(st.id, name);
+      });
+      for (const e of edges().filter((x) => x.type_id === lane.type_id && x.label)) {
+        const el = h("span", { class: "flow-edge-label" }, e.label);
+        box.appendChild(el);
+        job.labels.set(e.id, el);
+      }
+      jobs.push(job);
+    }
+    canvas.board.appendChild(box);
+    const out = jobs.map((j) => ({
+      captionPx: new Map([...j.caps].map(([id, el]) => [id, el.getBoundingClientRect().width])),
+      labelPx: new Map([...j.labels].map(([id, el]) => [id, el.offsetWidth])),
+    }));
+    box.remove();
+    return out;
+  }
+
+  // Places every lane at scale s (see flowPlace).
+  function placeAt(grid, laneList, measured, s) {
+    return flowPlace(grid, laneList.map((lane, i) => ({
+      id: lane.type_id,
+      width: lane.width,
+      height: lane.height,
+      captionPx: measured[i].captionPx,
+      edges: edges().filter((e) => e.type_id === lane.type_id)
+        .map((e) => ({ from: e.from_step, to: e.to_step, labelPx: measured[i].labelPx.get(e.id) || 0 })),
+    })), { s, laneGap: LANE_GAP });
+  }
+
   function layout() {
-    // One grid for every lane, from the arrows of all of them, so a step sits in the same place in each.
+    // One grid (order and rows) for every lane, from the arrows of all of them; each lane then spaces it.
     const joins = new Map(edges().map((e) => [`${e.from_step}>${e.to_step}`, { from: e.from_step, to: e.to_step }]));
     const grid = flowGrid(steps().map((s) => ({ id: s.id })), [...joins.values()]);
     unlinked = grid.linkedCount ? grid.unlinked : new Set(); // all-unlinked flows would tag every step
     backSet = new Set(grid.back.map(([a, b]) => `${a}>${b}`));
     const items = [];
     lanes = [];
-    // One column pitch for every lane (the widest type's), so a step sits in the same column in each lane.
-    const widest = Math.max(0, ...(current.lanes || []).map((l) => l.width));
-    gap = colGap(widest);
-    const pitch = widest + gap;
-    const rowGap = Math.round(gap * 0.8); // room for the next row's caption, a label and stubs
-    const padX = Math.round(gap * 0.4);
-    const padY = Math.round(gap * 0.4);
-    const cols = steps().length ? Math.max(...[...grid.cells.values()].map((c) => c.col)) + 1 : 1;
-    const backs = grid.back.length;
-    let top = 0;
     // No steps: no lane bands either, just the empty note on the plain board.
-    (steps().length ? current.lanes || [] : []).forEach((lane) => {
-      const rects = new Map();
-      let maxY = top + lane.height;
-      steps().forEach((s, i) => {
-        const { col, row } = grid.cells.get(s.id);
-        const x0 = col * pitch;
-        // A clear gap above the unlinked row, only when something is linked.
-        const apart = grid.linkedCount && grid.unlinked.has(s.id) ? rowGap : 0;
-        const y0 = top + row * (lane.height + rowGap) + apart;
-        const r = { x0, y0, x1: x0 + lane.width, y1: y0 + lane.height };
-        rects.set(s.id, r);
-        maxY = Math.max(maxY, r.y1);
-        const f = frameFor(s, lane, i + 1);
-        f.el.style.setProperty("--fg", gap); // the caption may use the gutter after the frame too
-        f.rect = () => r;
-        items.push(f);
+    const laneList = steps().length ? current.lanes || [] : [];
+    if (laneList.length) {
+      const measured = measureText(laneList);
+      const union = (placed) => ({
+        x0: Math.min(...placed.map((p) => p.band.x0)), y0: Math.min(...placed.map((p) => p.band.y0)),
+        x1: Math.max(...placed.map((p) => p.band.x1)), y1: Math.max(...placed.map((p) => p.band.y1)),
       });
-      const floor = maxY + gap * 0.3;
-      const bottom = (backs ? floor + (backs - 1) * gap * 0.08 : maxY) + padY;
-      // Every band as wide as the widest lane's columns, so the lanes line up.
-      const band = { x0: -padX, y0: top - padY, x1: (cols - 1) * pitch + widest + padX, y1: bottom };
-      lanes.push({ lane, top, rects, band, floor });
-      top = band.y1 + LANE_GAP + padY;
-    });
+      let scale = canvas.fitScale(union(placeAt(grid, laneList, measured, FIT_START)));
+      let placed = placeAt(grid, laneList, measured, scale);
+      for (let round = 0; round < FIT_ROUNDS; round++) {
+        const next = canvas.fitScale(union(placed));
+        const settled = Math.abs(next - scale) / scale < FIT_SETTLED;
+        scale = next;
+        if (settled) break;
+        placed = placeAt(grid, laneList, measured, scale);
+      }
+      placed.forEach((p, li) => {
+        const lane = laneList[li];
+        steps().forEach((st, i) => {
+          const f = frameFor(st, lane, i + 1);
+          const r = p.rects.get(st.id);
+          f.el.style.setProperty("--fg", p.room.get(st.id)); // the caption may use the room up to the next step
+          f.rect = () => r;
+          items.push(f);
+        });
+        lanes.push({ lane, top: p.top, rects: p.rects, band: p.band, floor: p.floor, unit: p.unit });
+      });
+    }
     while (bands.length < lanes.length) {
       const label = h("div", { class: "board-lane-label" }, [h("b", { class: "board-lane-name" }), h("span", { class: "board-lane-size" })]);
       bands.push(h("div", { class: "board-lane flow-band" }, [label]));
@@ -324,10 +365,10 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     svg.appendChild(heads());
     const labels = [];
     labelSlots = [];
-    for (const { lane, rects, floor } of lanes) {
+    for (const { lane, rects, floor, unit } of lanes) {
       const own = edges().filter((e) => e.type_id === lane.type_id);
       const list = own.map((e) => ({ id: e.id, from: e.from_step, to: e.to_step, back: backSet.has(`${e.from_step}>${e.to_step}`) }));
-      const routes = flowRoutes(rects, list, { gap, floor });
+      const routes = flowRoutes(rects, list, { gap: unit, floor });
       for (const e of own) {
         const route = routes.get(e.id);
         if (!route) continue;
@@ -379,8 +420,8 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     return spots;
   }
 
-  // Labels never overlap within a lane: each takes the first spot that is clear of those placed before it;
-  // with none, the label hides and shows only while its arrow is hovered. Sizes are screen-sized, so this
+  // Labels never overlap within a lane, nor a frame of it (with its caption above, 36 screen px): each
+  // takes the first spot that is clear of those placed before it; with none, the label hides and shows only while its arrow is hovered. Sizes are screen-sized, so this
   // runs again on every zoom.
   function placeLabels() {
     const s = parseFloat(canvas.world.style.getPropertyValue("--s")) || 1;
@@ -390,7 +431,10 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       const hgt = el.offsetHeight / s;
       const boxes = placed.get(lane) || [];
       placed.set(lane, boxes);
-      const clear = (p) => boxes.every((b) => Math.abs(p.x - b.x) >= (w + b.w) / 2 + 2 / s && Math.abs(p.y - b.y) >= (hgt + b.h) / 2 + 2 / s);
+      const frameRects = (lanes.find((l) => l.lane.type_id === lane)?.rects || new Map()).values();
+      const caps = [...frameRects].map((r) => ({ x0: r.x0, x1: r.x1, y0: r.y0 - 36 / s, y1: r.y1 }));
+      const offFrames = (p) => caps.every((r) => p.x + w / 2 <= r.x0 || p.x - w / 2 >= r.x1 || p.y + hgt / 2 <= r.y0 || p.y - hgt / 2 >= r.y1);
+      const clear = (p) => offFrames(p) && boxes.every((b) => Math.abs(p.x - b.x) >= (w + b.w) / 2 + 2 / s || Math.abs(p.y - b.y) >= (hgt + b.h) / 2 + 2 / s);
       const spot = spots.find(clear);
       el.classList.toggle("is-clipped", !spot);
       const at = spot || spots[0];
@@ -429,17 +473,10 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
 
   layout();
 
-  // Arrow labels need room: when the gutter is too narrow on screen they hide (a hovered arrow still
-  // shows its label). The canvas writes --s on the world on every zoom.
-  const LABEL_ROOM_PX = 70;
-  const roomForLabels = () => {
-    const s = parseFloat(canvas.world.style.getPropertyValue("--s")) || 1;
-    canvas.board.classList.toggle("flow-labels-off", gap * s < LABEL_ROOM_PX);
-    placeLabels();
-  };
-  const watchZoom = new MutationObserver(roomForLabels);
+  // Labels are screen-sized, so they are placed again on every zoom (the canvas writes --s on the world).
+  const watchZoom = new MutationObserver(placeLabels);
   watchZoom.observe(canvas.world, { attributes: true, attributeFilter: ["style"] });
-  roomForLabels();
+  placeLabels();
 
   async function data() {
     const [next, nextLog] = await Promise.all([api.getEntity("flow", entity.id), api.entityDeltas("flow", entity.id)]);

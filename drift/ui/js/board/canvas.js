@@ -665,5 +665,6 @@ export function createCanvas(container, {
     selectedId: () => selId,
     items: () => items,
     scale: () => view.s,
+    fitScale: (rect) => fitView(rect, fitViewport(), fitPad()).s,
   };
 }
