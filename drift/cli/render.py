@@ -68,32 +68,28 @@ def _format_variant_line(variant: dict, selected_file: str | None, indent: str =
 
 
 def _flow_graph_lines(item: dict, indent: str = "  ") -> list[str]:
-    """A flow's steps (in order, with ids), its arrows (with wiring per screen type when checked)
-    and the stray links in its files."""
+    """A flow's steps (in order, with ids), its arrows per screen type (the /screen/<id> links in
+    the step files, with the link text as label) and the links to screens outside the flow."""
     steps = {s["id"]: s for s in item.get("steps", [])}
     if not steps:
         return [f"{indent}Steps: (none) — add with `drift flows add-step --id {item['id']} --screen N`"]
-    lanes = {str(t["type_id"]): t["name"] for t in item.get("lanes", [])}
+    lanes = {t["type_id"]: t["name"] for t in item.get("lanes", [])}
     out = [f"{indent}Steps:"]
     for n, s in enumerate(item["steps"], start=1):
         out.append(f"{indent}  {n:>2}. step #{s['id']}  {s['name']} (screen #{s['screen_id']})")
-    out.append(f"{indent}Arrows:" if item.get("edges") else f"{indent}Arrows: (none)")
-    for e in item.get("edges", []):
-        a, b = steps[e["from_step"]], steps[e["to_step"]]
-        label = f'  "{e["label"]}"' if e.get("label") else ""
-        wiring = ""
-        if "wired" in e:
-            marks = {True: "wired", False: "NOT WIRED", None: "no file"}
-            wiring = "   " + ", ".join(f"{lanes.get(t, t)}: {marks[w]}" for t, w in e["wired"].items())
-        out.append(f"{indent}  #{a['id']} {a['name']} → #{b['id']} {b['name']}{label}{wiring}")
-    strays = item.get("strays", [])
-    if strays:
-        out.append(f"{indent}Links with no arrow:")
-        for x in strays:
+    out.append(f"{indent}Arrows (links in the files):" if item.get("edges") else f"{indent}Arrows: (none)")
+    for type_id, name in lanes.items():
+        for e in (e for e in item.get("edges", []) if e["type_id"] == type_id):
+            a, b = steps[e["from_step"]], steps[e["to_step"]]
+            label = f'  "{e["label"]}"' if e.get("label") else ""
+            out.append(f"{indent}  [{name}] #{a['id']} {a['name']} → #{b['id']} {b['name']}{label}")
+    off_flow = item.get("off_flow", [])
+    if off_flow:
+        out.append(f"{indent}Links off the flow:")
+        for x in off_flow:
             a = steps[x["step_id"]]
-            where = "in flow, no arrow" if x["in_flow"] else "off flow"
-            out.append(f"{indent}  #{a['id']} {a['name']} ({lanes.get(str(x['type_id']), x['type_id'])}) → "
-                       f"screen #{x['screen_id']} {x['name'] or '(missing)'}  {where}")
+            out.append(f"{indent}  [{lanes.get(x['type_id'], x['type_id'])}] #{a['id']} {a['name']} → "
+                       f"screen #{x['screen_id']} {x['name'] or '(missing)'}")
     return out
 
 

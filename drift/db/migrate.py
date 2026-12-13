@@ -617,6 +617,11 @@ def _v12_drop_nesting_and_usage_variant(conn: StepConn) -> None:
     conn.execute("PRAGMA legacy_alter_table = OFF")
 
 
+def _v13_drop_flow_edges(conn: StepConn) -> None:
+    """Flow arrows are no longer stored: they are the /screen/<id> links in the design files."""
+    conn.execute("DROP TABLE flow_edges")
+
+
 MIGRATIONS: tuple[Step, ...] = (
     Step(1, "baseline", _v1_baseline),
     Step(2, "board_positions", _v2_board_positions),
@@ -630,6 +635,7 @@ MIGRATIONS: tuple[Step, ...] = (
     Step(10, "trim_cli_fields", _v10_trim_cli_fields),
     Step(11, "component_usage_without_origin", _v11_component_usage_without_origin),
     Step(12, "drop_nesting_and_usage_variant", _v12_drop_nesting_and_usage_variant),
+    Step(13, "drop_flow_edges", _v13_drop_flow_edges),
 )
 
 

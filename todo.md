@@ -66,7 +66,7 @@
 
 ## Queue (2026-12-13, in order)
 - [x] Gap 1: board verdicts (keep / revise / drop + note) as deltas; board choose / status / needs-review logged too
-- [ ] Flow arrows from real links: arrows = `/screen/` links scanned per step file, per screen type; label = link text (else aria-label; several → first + count). Drop `flow_edges`, drag-to-draw, arrow sheet, "not wired", Play's unwired bar. Screen twice → link goes to nearest later step of that screen, else earliest
+- [x] Flow arrows from real links: arrows = `/screen/` links scanned per step file, per screen type; label = link text (else aria-label; several → first + count). Drop `flow_edges`, drag-to-draw, arrow sheet, "not wired", Play's unwired bar. Screen twice → link goes to nearest later step of that screen, else earliest
 - [ ] Gap 2: "since last turn" in context. Marker per entity: `context_reads(entity_type, entity_id, read_at)`, stamped by each `drift context --type T --id N` (project-wide `drift context` → `entity_type='project'`). SINCE LAST CONTEXT block at the top: board deltas newer than the stamp, variants added/removed, design files modified since (mtime → "edited outside drift"), `set` edits to elements the entity uses. Nothing new → one line; first read → block skipped. Project-wide context gets the block too (board actions across all entities). `--json`: `since` key
 - [ ] Gap 3: Differences and Styles on the Screens board
 

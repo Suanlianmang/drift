@@ -181,8 +181,7 @@ def _flow_result(flow_id: int, extra: dict | None = None) -> JSONResponse:
 async def add_flow_step(request: Request) -> JSONResponse:
     flow_id, data = request.path_params["id"], await _body(request)
     try:
-        made = flows_db.add_step(flow_id, _int_field(data, "screen_id"), after=_int_field(data, "after", False),
-                                 label=data.get("label"), link=data.get("link", True) is not False)
+        made = flows_db.add_step(flow_id, _int_field(data, "screen_id"), after=_int_field(data, "after", False))
     except _BAD_INPUT as exc:
         return _error(str(exc))
     return _flow_result(flow_id, {"step_id": made["step_id"]})
@@ -198,27 +197,6 @@ async def edit_flow_step(request: Request) -> JSONResponse:
             if not isinstance(position, int) or isinstance(position, bool):
                 raise ValueError("position must be an integer")
             flows_db.move_step(step_id, position, in_flow=flow_id)
-    except _BAD_INPUT as exc:
-        return _error(str(exc))
-    return _flow_result(flow_id)
-
-
-async def add_flow_edge(request: Request) -> JSONResponse:
-    flow_id, data = request.path_params["id"], await _body(request)
-    try:
-        flows_db.add_edge(_int_field(data, "from_step"), _int_field(data, "to_step"), data.get("label"), in_flow=flow_id)
-    except _BAD_INPUT as exc:
-        return _error(str(exc))
-    return _flow_result(flow_id)
-
-
-async def edit_flow_edge(request: Request) -> JSONResponse:
-    flow_id, edge_id = request.path_params["id"], request.path_params["edge"]
-    try:
-        if request.method == "DELETE":
-            flows_db.remove_edge(edge_id, in_flow=flow_id)
-        else:
-            flows_db.set_edge_label(edge_id, (await _body(request)).get("label"), in_flow=flow_id)
     except _BAD_INPUT as exc:
         return _error(str(exc))
     return _flow_result(flow_id)
@@ -354,8 +332,6 @@ ROUTES = [
     Route("/api/variants/{id:int}/verdict", add_verdict, methods=["POST"]),
     Route("/api/flows/{id:int}/steps", add_flow_step, methods=["POST"]),
     Route("/api/flows/{id:int}/steps/{step:int}", edit_flow_step, methods=["PUT", "DELETE"]),
-    Route("/api/flows/{id:int}/edges", add_flow_edge, methods=["POST"]),
-    Route("/api/flows/{id:int}/edges/{edge:int}", edit_flow_edge, methods=["PUT", "DELETE"]),
     Route("/api/{kind}/order", set_list_order, methods=["PUT"]),
     Route("/api/{kind}", list_entities, methods=["GET"]),
     Route("/api/{kind}/{id:int}", get_entity, methods=["GET"]),

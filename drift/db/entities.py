@@ -137,7 +137,7 @@ def _fetch_component_used_in(conn: sqlite3.Connection, component_id: int) -> lis
 
 
 def _attach_extras(conn: sqlite3.Connection, entity_type: str, entity: dict) -> dict:
-    """Attach type-specific derived fields (variants, components/used_in, a flow's steps/edges)."""
+    """Attach type-specific derived fields (variants, components/used_in, a flow's steps)."""
     if entity_type == "flow":
         entity.update(flows.graph_in(conn, entity["id"]))
         return entity

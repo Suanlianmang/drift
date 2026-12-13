@@ -1,8 +1,8 @@
 // play.js — ui/play.html?flow=N[&type=NAME][&step=ID]: walk a flow in its real pages. The page
 // fills the stage at its screen type's size (scaled down only when the window is smaller) and its
 // links work: a click on /screen/<id> moves along the arrow to that screen, or to that screen's
-// step elsewhere in the flow, or off the flow (the bar says so). The bar offers the arrows out of
-// the current step that the page does not wire yet, the screen type, Back and Restart.
+// step elsewhere in the flow, or off the flow (the bar says so). The bar has the screen type,
+// Back and Restart.
 
 import { api } from "/ui/js/api.js";
 import { h, mount } from "/ui/js/dom.js";
@@ -49,10 +49,15 @@ function go(next, { push = true } = {}) {
 // A link to screen `screenId` was followed from the current place.
 function follow(screenId) {
   if (at?.step) {
-    const edge = flow.edges.find((e) => e.from_step === at.step && stepById(e.to_step).screen_id === screenId);
+    const t = lane().type_id;
+    const edge = flow.edges.find((e) => e.type_id === t && e.from_step === at.step && stepById(e.to_step).screen_id === screenId);
     if (edge) return go({ step: edge.to_step });
   }
-  const step = flow.steps.find((s) => s.screen_id === screenId);
+  // No arrow for it (the other screen type's file, or an off-flow page): the server's rule, the nearest
+  // later step of that screen after this one, else its earliest.
+  const from = at?.step ? flow.steps.findIndex((s) => s.id === at.step) : -1;
+  const same = flow.steps.filter((s) => s.screen_id === screenId);
+  const step = same.find((s) => flow.steps.indexOf(s) > from) || same[0];
   go(step ? { step: step.id } : { screen: screenId });
 }
 
@@ -122,16 +127,11 @@ function renderBar() {
   const where = step
     ? h("span", { class: "play-where" }, [h("span", { class: "play-dim" }, `Step ${n + 1} of ${flow.steps.length}`), step.name])
     : h("span", { class: "play-where play-off" }, [h("span", {}, "Off flow"), flow.screenNames.get(at.screen) || `screen #${at.screen}`]);
-  const t = String(lane().type_id);
-  const unwired = step ? flow.edges.filter((e) => e.from_step === step.id && e.wired[t] !== true) : [];
-  const next = unwired.map((e) => h("button", { type: "button", class: "play-next", onclick: () => go({ step: e.to_step }) }, [
-    `${e.label ? `${e.label} → ` : "→ "}${stepById(e.to_step).name}`, h("span", { class: "play-dim" }, "not wired"),
-  ]));
   const seg = flow.lanes.length > 1 ? h("span", { class: "play-seg" }, flow.lanes.map((l) => h("button", {
     type: "button", class: l.name === lane().name ? "on" : "", onclick: () => { typeName = l.name; setUrl(); render(); },
   }, l.name))) : null;
   bar.replaceChildren(
-    h("b", {}, flow.name), where, h("span", { class: "play-grow" }), ...next, seg,
+    h("b", {}, flow.name), where, h("span", { class: "play-grow" }), seg,
     h("button", { type: "button", class: "play-btn", disabled: !trail.length, "data-tip": "Back", "data-key": "←", onclick: back }, "Back"),
     h("button", { type: "button", class: "play-btn", "data-tip": "Restart", "data-key": "R", onclick: restart }, "Restart"),
   );

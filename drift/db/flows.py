@@ -1,6 +1,7 @@
 """
-db/flows.py — a flow's graph: steps (screens placed in the flow, a screen may
-appear more than once) and arrows between steps, each with an optional label.
+db/flows.py — a flow's steps: screens placed in the flow, a screen may appear
+more than once. The arrows between steps are not stored: flows.py derives them
+from the links in the design files.
 
 Steps are ordered by `position` (0..n-1, kept compact): it numbers them and
 orders the rows of the board layout. Every write returns the flow's new graph.
@@ -19,17 +20,6 @@ def _assert_positive_id(value: int, label: str) -> None:
     assert value > 0, f"{label} must be positive: {value}"
 
 
-def _clean_label(label: str | None) -> str | None:
-    if label is None:
-        return None
-    if not isinstance(label, str):
-        raise ValueError("label must be a string")
-    label = label.strip()
-    if len(label) > 60:
-        raise ValueError("label must be at most 60 characters")
-    return label or None
-
-
 def _screen_files(conn: sqlite3.Connection, screen_id: int, selected: str | None, type_ids: list[int]) -> ScreenFiles:
     """Per screen type: the file a flow shows for this screen. The chosen variant when it is of that
     type, else that type's first variant, else None."""
@@ -42,7 +32,7 @@ def _screen_files(conn: sqlite3.Connection, screen_id: int, selected: str | None
 
 
 def graph_in(conn: sqlite3.Connection, flow_id: int) -> dict:
-    """{"steps": [...], "edges": [...]} for a flow. A step carries its screen's name, status and,
+    """{"steps": [...]} for a flow. A step carries its screen's name, status and,
     per screen type id, the file shown (`files`) and whether the screen is N/A for it (`na`)."""
     type_ids = [r["id"] for r in conn.execute("SELECT id FROM screen_types ORDER BY width, height, id")]
     steps = []
@@ -55,9 +45,7 @@ def graph_in(conn: sqlite3.Connection, flow_id: int) -> dict:
         step["files"] = {str(k): v for k, v in _screen_files(conn, r["screen_id"], r["selected_file"], type_ids).items()}
         step["na"] = sorted(screen_types.na_type_ids_in(conn, r["screen_id"]))
         steps.append(step)
-    edges = [row_to_dict(r) for r in conn.execute(
-        "SELECT id, from_step, to_step, label FROM flow_edges WHERE flow_id = ? ORDER BY id", (flow_id,))]
-    return {"steps": steps, "edges": edges}
+    return {"steps": steps}
 
 
 def _compact(conn: sqlite3.Connection, flow_id: int) -> None:
@@ -73,7 +61,7 @@ def _step_flow(conn: sqlite3.Connection, step_id: int) -> int:
 
 
 def _run(db_path, fn, in_flow: int | None = None) -> dict:
-    """Run a graph write. With in_flow, refuse (and roll back) when the step/arrow belongs to another flow."""
+    """Run a graph write. With in_flow, refuse (and roll back) when the step belongs to another flow."""
     conn = get_db(db_path)
     try:
         flow_id = fn(conn)
@@ -89,14 +77,11 @@ def _run(db_path, fn, in_flow: int | None = None) -> dict:
         conn.close()
 
 
-def add_step(flow_id: int, screen_id: int, after: int | None = None, label: str | None = None,
-             link: bool = True, db_path=None) -> dict:
-    """Place a screen in the flow as a new step. With `after` (a step id) the step goes right after it
-    in order and an arrow after → new is drawn; without, it goes last and, when link is set, an arrow
-    comes from the step that was last. Returns {"step_id", **graph}."""
+def add_step(flow_id: int, screen_id: int, after: int | None = None, db_path=None) -> dict:
+    """Place a screen in the flow as a new step: right after step `after` in order, or last without it.
+    Returns {"step_id", **graph}."""
     _assert_positive_id(flow_id, "flow_id")
     _assert_positive_id(screen_id, "screen_id")
-    label = _clean_label(label)
     made = {}
 
     def fn(conn):
@@ -109,18 +94,12 @@ def add_step(flow_id: int, screen_id: int, after: int | None = None, label: str 
                 raise ValueError(f"Step {after} is not in flow {flow_id}")
             pos = conn.execute("SELECT position FROM flow_steps WHERE id = ?", (after,)).fetchone()["position"] + 1
             conn.execute("UPDATE flow_steps SET position = position + 1 WHERE flow_id = ? AND position >= ?", (flow_id, pos))
-            source = after
         else:
-            last = conn.execute("SELECT id, position FROM flow_steps WHERE flow_id = ? ORDER BY position DESC, id DESC LIMIT 1",
+            last = conn.execute("SELECT position FROM flow_steps WHERE flow_id = ? ORDER BY position DESC, id DESC LIMIT 1",
                                 (flow_id,)).fetchone()
             pos = 0 if last is None else last["position"] + 1
-            source = last["id"] if (last is not None and link) else None
-        step = conn.execute("INSERT INTO flow_steps (flow_id, screen_id, position) VALUES (?, ?, ?)",
-                            (flow_id, screen_id, pos)).lastrowid
-        if source is not None:
-            conn.execute("INSERT INTO flow_edges (flow_id, from_step, to_step, label) VALUES (?, ?, ?, ?)",
-                         (flow_id, source, step, label))
-        made["step_id"] = step
+        made["step_id"] = conn.execute("INSERT INTO flow_steps (flow_id, screen_id, position) VALUES (?, ?, ?)",
+                                       (flow_id, screen_id, pos)).lastrowid
         _compact(conn, flow_id)
         return flow_id
 
@@ -129,7 +108,7 @@ def add_step(flow_id: int, screen_id: int, after: int | None = None, label: str 
 
 
 def remove_step(step_id: int, db_path=None, in_flow: int | None = None) -> dict:
-    """Take a step out of its flow (its arrows go with it)."""
+    """Take a step out of its flow."""
     _assert_positive_id(step_id, "step_id")
 
     def fn(conn):
@@ -156,64 +135,3 @@ def move_step(step_id: int, position: int, db_path=None, in_flow: int | None = N
         return flow_id
 
     return _run(db_path, fn, in_flow)
-
-
-def add_edge(from_step: int, to_step: int, label: str | None = None, db_path=None, in_flow: int | None = None) -> dict:
-    """Draw an arrow between two steps of the same flow; an existing arrow just takes the label."""
-    _assert_positive_id(from_step, "from_step")
-    _assert_positive_id(to_step, "to_step")
-    if from_step == to_step:
-        raise ValueError("An arrow needs two different steps")
-    label = _clean_label(label)
-
-    def fn(conn):
-        flow_id = _step_flow(conn, from_step)
-        if _step_flow(conn, to_step) != flow_id:
-            raise ValueError("Both steps must be in the same flow")
-        conn.execute(
-            "INSERT INTO flow_edges (flow_id, from_step, to_step, label) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT (from_step, to_step) DO UPDATE SET label = excluded.label",
-            (flow_id, from_step, to_step, label),
-        )
-        return flow_id
-
-    return _run(db_path, fn, in_flow)
-
-
-def _edge_flow(conn: sqlite3.Connection, edge_id: int) -> int:
-    row = conn.execute("SELECT flow_id FROM flow_edges WHERE id = ?", (edge_id,)).fetchone()
-    if row is None:
-        raise ValueError(f"Arrow {edge_id} not found")
-    return row["flow_id"]
-
-
-def set_edge_label(edge_id: int, label: str | None, db_path=None, in_flow: int | None = None) -> dict:
-    _assert_positive_id(edge_id, "edge_id")
-    label = _clean_label(label)
-
-    def fn(conn):
-        flow_id = _edge_flow(conn, edge_id)
-        conn.execute("UPDATE flow_edges SET label = ? WHERE id = ?", (label, edge_id))
-        return flow_id
-
-    return _run(db_path, fn, in_flow)
-
-
-def remove_edge(edge_id: int, db_path=None, in_flow: int | None = None) -> dict:
-    _assert_positive_id(edge_id, "edge_id")
-
-    def fn(conn):
-        flow_id = _edge_flow(conn, edge_id)
-        conn.execute("DELETE FROM flow_edges WHERE id = ?", (edge_id,))
-        return flow_id
-
-    return _run(db_path, fn, in_flow)
-
-
-def find_edge(from_step: int, to_step: int, db_path=None) -> int | None:
-    conn = get_db(db_path)
-    try:
-        row = conn.execute("SELECT id FROM flow_edges WHERE from_step = ? AND to_step = ?", (from_step, to_step)).fetchone()
-        return None if row is None else row["id"]
-    finally:
-        conn.close()

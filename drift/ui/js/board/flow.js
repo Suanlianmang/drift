@@ -1,10 +1,9 @@
-// board/flow.js — a flow's board: the flow graph drawn once per screen type, one lane each
+// board/flow.js — a flow's board: the flow's steps drawn once per screen type, one lane each
 // (smallest type first, as the screens board). A step is a screen at that type's size; a screen
-// placed twice is two steps, the later one marked "again". Arrows join steps: solid when the
-// from-step's file for that type links /screen/<to>, dashed amber when it does not ("not wired").
-// A link in a file that no arrow covers hangs under its step as a dotted stub ("off flow" or
-// "no arrow"). Drag from a step's handle (right edge) onto another step to draw an arrow.
-// Click an arrow for its sheet. Play (P) opens the flow in a new tab (ui/play.html).
+// placed twice is two steps, the later one marked "again". The arrows are the real links: every
+// /screen/<id> link in a step's file for that type (the server reads them) is an arrow to that screen's
+// step, labelled with the link text. A link to a screen outside the flow hangs under its step as a
+// chip ("off flow"; the sheet can add it as a step). Play (P) opens the flow in a new tab (ui/play.html).
 
 import { h } from "/ui/js/dom.js";
 import { statusMark } from "/ui/js/board/tiles.js";
@@ -36,8 +35,7 @@ const HELP = [
   ["Esc", "Leave focus, close help, close sheet, deselect, then fit"],
   ["?", "Show / hide this help"],
   "sep",
-  ["Click", "Select a step or an arrow"],
-  ["Drag a step's handle", "Draw an arrow to another step"],
+  ["Click", "Select a step"],
   ["Dbl-click, double-tap", "Focus a step"],
   ["Drag background", "Pan the canvas"],
   ["Scroll", "Pan"],
@@ -50,19 +48,17 @@ function svgEl(tag, attrs = {}) {
   return el;
 }
 
-const wiredText = { true: "wired", false: "not wired", null: "no file" };
-
 export function createFlowBoard(container, { entity, deltas, api, keymap, navigate, rerender, win = window }) {
   let current = entity;
   let log = deltas;
   let screens = []; // every screen, for the add-step menu
-  let selEdge = null; // the selected arrow's id (the canvas selects frames only)
   let lanes = []; // [{lane, top, rects: Map stepId -> rect, band, floor}]
   let gap = 360; // the column gutter (world px), set by layout()
-  let backSet = new Set(); // "from>to" for arrows that close a loop
+  let backSet = new Set(); // "from>to" for arrows that close a loop (in any lane)
   const bands = []; // lane band elements (with labels)
+  let labelSlots = []; // [{el, lane, spots: [{x, y}]}]: each arrow label and where it may sit
   let overlaySvg = null; // the arrows' svg; null until the first layout
-  let hovered = null; // {step} | {edge} | null: what the pointer is on
+  let hovered = null; // {step} | {edge: id} | null: what the pointer is on
   const frames = new Map(); // item id "type:step" -> frame
   const frameKey = new Map(); // item id -> "file|na" it was built for
   const stepOf = (itemId) => Number(itemId.split(":")[1]);
@@ -95,6 +91,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   // ---- data helpers -----------------------------------------------------------------
   const steps = () => current.steps || [];
   const edges = () => current.edges || [];
+  const offFlowOf = (stepId, typeId) => (current.off_flow || []).filter((x) => x.step_id === stepId && x.type_id === typeId);
   const stepById = (id) => steps().find((s) => s.id === id);
   const stepNo = (id) => steps().findIndex((s) => s.id === id) + 1;
   const laneOf = (typeId) => (current.lanes || []).find((l) => l.type_id === typeId);
@@ -126,8 +123,6 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   }
 
   // ---- sheets -----------------------------------------------------------------------
-  const tag = (wired) => h("span", { class: `flow-tag ${wired === true ? "is-wired" : wired === false ? "is-unwired" : ""}` }, wiredText[wired]);
-
   // The sheet's ⋯ button: destructive actions live only here.
   function moreBtn(items) {
     const more = h("button", {
@@ -135,36 +130,6 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       onclick: () => openMenu({ anchor: more, keymap, win, items: items() }),
     }, dotsIcon());
     return more;
-  }
-
-  function edgeSheet(edge) {
-    const a = stepById(edge.from_step);
-    const b = stepById(edge.to_step);
-    const label = h("input", {
-      class: "flow-label-input", value: edge.label || "", placeholder: "Label (e.g. paid)", maxLength: 60,
-      onchange: (e) => write("label arrow", () => api.setFlowEdgeLabel(current.id, edge.id, e.target.value)),
-      onkeydown: (e) => { if (e.key === "Enter") e.target.blur(); },
-    });
-    const files = (current.lanes || []).map((lane) => {
-      const file = a.files[String(lane.type_id)];
-      const wired = edge.wired[String(lane.type_id)];
-      return h("div", { class: "sheet-row is-static" }, [
-        h("span", {}, `${lane.name} · ${file || "no file"}`),
-        wired === true ? h("span", { class: "flow-tag is-wired" }, `links /screen/${b.screen_id}`) : tag(wired),
-      ]);
-    });
-    return {
-      title: `${a.name} → ${b.name}`,
-      subtitle: `Arrow · step ${stepNo(a.id)} to step ${stepNo(b.id)}`,
-      chips: [],
-      sections: [
-        sheetSection("In the files", ...files),
-        sheetSection("Label", label),
-      ],
-      tools: [moreBtn(() => [
-        { label: "Remove arrow", key: "remove", danger: true, action: () => { selEdge = null; return write("remove arrow", () => api.removeFlowEdge(current.id, edge.id)); } },
-      ])],
-    };
   }
 
   function stepMore(step, n) {
@@ -180,28 +145,15 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     const step = stepById(stepOf(itemId));
     const typeId = typeOf(itemId);
     const lane = laneOf(typeId);
-    const outs = edges().filter((e) => e.from_step === step.id);
-    const arrowRows = outs.map((e) => {
-      const b = stepById(e.to_step);
-      return h("div", { class: "sheet-row is-static flow-row" }, [
-        h("button", { type: "button", class: "flow-link", onclick: () => selectEdge(e.id) }, `→ ${b.name}${e.label ? ` “${e.label}”` : ""}`),
-        tag(e.wired[String(typeId)]),
-      ]);
-    });
-    const strays = (current.strays || []).filter((x) => x.step_id === step.id && x.type_id === typeId);
-    const strayRows = strays.map((x) => {
-      const target = steps().find((s) => s.screen_id === x.screen_id && s.id !== step.id);
-      const action = x.in_flow && target
-        ? h("button", { class: "btn", onclick: () => write("draw arrow", () => api.addFlowEdge(current.id, { from_step: step.id, to_step: target.id })) }, "Draw arrow")
-        : x.name
-          ? h("button", { class: "btn", onclick: () => write("add step", () => api.addFlowStep(current.id, { screen_id: x.screen_id, after: step.id })) }, "Add as step")
-          : null;
-      return h("div", { class: "sheet-row is-static flow-row" }, [
-        h("span", {}, `→ ${x.name || `screen #${x.screen_id} (missing)`}`),
-        h("span", { class: "flow-tag" }, x.in_flow ? "no arrow" : "off flow"),
-        action,
-      ]);
-    });
+    const outs = edges().filter((e) => e.from_step === step.id && e.type_id === typeId);
+    const arrowRows = outs.map((e) => h("div", { class: "sheet-row is-static" }, [
+      h("span", {}, `→ ${stepById(e.to_step).name}${e.label ? ` “${e.label}”` : ""}`),
+    ]));
+    const offFlow = offFlowOf(step.id, typeId);
+    const offRows = offFlow.map((x) => h("div", { class: "sheet-row is-static" }, [
+      h("span", {}, `→ ${x.name || `screen #${x.screen_id} (missing)`}`),
+      x.name ? h("button", { class: "btn", onclick: () => write("add step", () => api.addFlowStep(current.id, { screen_id: x.screen_id, after: step.id })) }, "Add as step") : null,
+    ]));
     const file = step.files[String(typeId)];
     const n = stepNo(step.id);
     return {
@@ -213,8 +165,8 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
         stepMore(step, n),
       ].filter(Boolean),
       sections: [
-        sheetSection(`Arrows out · ${outs.length}`, ...(outs.length ? arrowRows : [h("div", { class: "card-meta" }, "None. Drag the step's handle onto another step.")])),
-        strays.length ? sheetSection("Links with no arrow", ...strayRows) : null,
+        sheetSection(`Arrows out · ${outs.length}`, ...(outs.length ? arrowRows : [h("div", { class: "card-meta" }, "None. Arrows are the /screen/<id> links in this step's file.")])),
+        offFlow.length ? sheetSection("Links off the flow", ...offRows) : null,
         sheetSection("Step", h("div", { class: "card-actions" }, [
           h("button", { class: "btn", onclick: () => play(step.id, typeId) }, "Play from here"),
         ])),
@@ -236,23 +188,8 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   }
 
   function inspector(selId) {
-    if (selId && frames.has(selId)) {
-      selEdge = null;
-      markEdges();
-      return stepSheet(selId);
-    }
-    const edge = selEdge && edges().find((e) => e.id === selEdge);
     markEdges();
-    if (edge) return edgeSheet(edge);
-    return boardSheet();
-  }
-
-  function selectEdge(id) {
-    canvas.select(null);
-    selEdge = id;
-    markEdges();
-    canvas.showSheet();
-    canvas.refreshInspector();
+    return selId && frames.has(selId) ? stepSheet(selId) : boardSheet();
   }
 
   // ---- canvas -----------------------------------------------------------------------
@@ -267,29 +204,20 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   });
   const unbind = keymap.bind({ p: () => play() }, "board");
 
-  let dragLine = null; // the arrow being drawn: {from: itemId, path}
-
-  // Number, name, "again", and a chip for links in this type's file that no arrow covers (the sheet
-  // lists them). The name gives way first when the frame is small on screen (CSS container query).
+  // Number, name, "again", and a chip for links in this type's file to screens outside the flow (the
+  // sheet lists them). The name gives way first when the frame is small on screen (CSS container query).
   function caption(step, n, lane) {
-    const loose = (current.strays || []).filter((x) => x.step_id === step.id && x.type_id === lane.type_id).length;
+    const loose = offFlowOf(step.id, lane.type_id).length;
     const id = `${lane.type_id}:${step.id}`;
     return [
       h("span", { class: "step-num" }, String(n)),
       h("b", { class: "step-name" }, step.name),
       again(step) ? h("span", { class: "step-again" }, "again") : null,
       loose ? h("button", {
-        type: "button", class: "step-loose", "data-canvas-ignore": "", "data-tip": loose === 1 ? "A link with no arrow" : "Links with no arrow",
+        type: "button", class: "step-loose", "data-canvas-ignore": "", "data-tip": loose === 1 ? "A link off the flow" : "Links off the flow",
         onclick: (e) => { e.stopPropagation(); canvas.select(id); canvas.showSheet(); },
       }, `+${loose}`) : null,
     ].filter(Boolean);
-  }
-
-  function handle(itemId) {
-    return h("span", {
-      class: "flow-handle", "data-canvas-ignore": "", "data-tip": "Drag onto a step to draw an arrow", "aria-label": "Draw an arrow",
-      onpointerdown: (e) => startArrow(e, itemId),
-    });
   }
 
   function frameFor(step, lane, n) {
@@ -306,12 +234,11 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       id, file, caption: caption(step, n, lane), width: lane.width, height: lane.height, fixed: true, empty: !file, na,
       sizeNote: "", tools: { onOpen: () => win.open(`/design/${file}`, "_blank", "noopener") },
     });
-    f.inert = false; // a missing step is still a step: select it, draw arrows from it
+    f.inert = false; // a missing step is still a step: select it
     f.note = !file; // but its note shrinks like a stub's when small on screen
     f.el.classList.add("board-step");
     f.el.dataset.item = id;
     f.el.style.setProperty("--fw", lane.width);
-    f.el.appendChild(handle(id));
     f.el.addEventListener("pointerenter", () => hot({ step: stepOf(id) }));
     f.el.addEventListener("pointerleave", () => hot(null));
     frames.set(id, f);
@@ -320,7 +247,9 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   }
 
   function layout() {
-    const grid = flowGrid(steps().map((s) => ({ id: s.id })), edges().map((e) => ({ from: e.from_step, to: e.to_step })));
+    // One grid for every lane, from the arrows of all of them, so a step sits in the same place in each.
+    const joins = new Map(edges().map((e) => [`${e.from_step}>${e.to_step}`, { from: e.from_step, to: e.to_step }]));
+    const grid = flowGrid(steps().map((s) => ({ id: s.id })), [...joins.values()]);
     backSet = new Set(grid.back.map(([a, b]) => `${a}>${b}`));
     const items = [];
     lanes = [];
@@ -381,7 +310,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       return m;
     };
     const defs = svgEl("defs");
-    defs.append(marker("flow-head-wired"), marker("flow-head-unwired"));
+    defs.append(marker("flow-head"));
     return defs;
   }
 
@@ -389,38 +318,84 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     const svg = svgEl("svg", { class: "board-conn flow-conn", "data-canvas-ignore": "" });
     svg.appendChild(heads());
     const labels = [];
+    labelSlots = [];
     for (const { lane, rects, floor } of lanes) {
-      const t = String(lane.type_id);
-      const list = edges().map((e) => ({ id: e.id, from: e.from_step, to: e.to_step, back: backSet.has(`${e.from_step}>${e.to_step}`) }));
+      const own = edges().filter((e) => e.type_id === lane.type_id);
+      const list = own.map((e) => ({ id: e.id, from: e.from_step, to: e.to_step, back: backSet.has(`${e.from_step}>${e.to_step}`) }));
       const routes = flowRoutes(rects, list, { gap, floor });
-      for (const e of edges()) {
+      for (const e of own) {
         const route = routes.get(e.id);
         if (!route) continue;
         const { d, mid } = route;
-        const cls = e.wired[t] === true ? "is-wired" : "is-unwired";
-        const g = svgEl("g", { class: `flow-edge ${cls}`, "data-edge": e.id, "data-from": e.from_step, "data-to": e.to_step });
-        g.append(svgEl("path", { class: "conn-hit", d }), svgEl("path", { class: `conn ${cls}`, d, "marker-end": `url(#flow-head-${cls.slice(3)})` }));
-        g.addEventListener("click", (ev) => { ev.stopPropagation(); selectEdge(e.id); });
+        const g = svgEl("g", { class: "flow-edge", "data-edge": e.id, "data-from": e.from_step, "data-to": e.to_step });
+        g.append(svgEl("path", { class: "conn-hit", d }), svgEl("path", { class: "conn", d, "marker-end": "url(#flow-head)" }));
         g.addEventListener("pointerenter", () => hot({ edge: e.id }));
         g.addEventListener("pointerleave", () => hot(null));
         svg.appendChild(g);
         if (e.label) {
-          labels.push(h("button", {
-            type: "button", class: `flow-edge-label ${cls}`, "data-canvas-ignore": "", "data-edge": e.id, "data-from": e.from_step, "data-to": e.to_step,
+          const el = h("span", {
+            class: "flow-edge-label", "data-canvas-ignore": "", "data-edge": e.id, "data-from": e.from_step, "data-to": e.to_step,
             style: { left: `${mid.x}px`, top: `${mid.y}px` },
-            onclick: (ev) => { ev.stopPropagation(); selectEdge(e.id); },
             onpointerenter: () => hot({ edge: e.id }),
             onpointerleave: () => hot(null),
-          }, e.label));
+          }, e.label);
+          labels.push(el);
+          labelSlots.push({ el, lane: lane.type_id, spots: labelSpots(d, mid) });
         }
       }
     }
     overlaySvg = svg;
     canvas.overlay([...bands, svg, ...labels]);
+    placeLabels();
     markEdges();
   }
 
-  // Emphasis: a hovered step or arrow, else the selection, lights its arrows and fades the rest.
+  // Where a label may sit: the router's spot first, then points along the arrow's own runs (read back
+  // from its path: M / L / Q end points), longest runs first.
+  function labelSpots(d, mid) {
+    const nums = d.match(/-?\d+(?:\.\d+)?/g).map(Number);
+    const pts = [];
+    for (let i = 0; i + 1 < nums.length; i += 2) pts.push({ x: nums[i], y: nums[i + 1] });
+    // "Q cx cy x y" holds a control point before each corner's end point: keep the end points only.
+    const verts = [];
+    let at = 0;
+    for (const cmd of d.match(/[MLQ][^MLQ]*/g)) {
+      const n = cmd[0] === "Q" ? 2 : 1;
+      verts.push(pts[at + n - 1]);
+      at += n;
+    }
+    const runs = [];
+    for (let i = 1; i < verts.length; i++) runs.push([verts[i - 1], verts[i]]);
+    runs.sort((a, b) => Math.hypot(b[1].x - b[0].x, b[1].y - b[0].y) - Math.hypot(a[1].x - a[0].x, a[1].y - a[0].y));
+    const spots = [mid];
+    for (const t of [0.5, 0.3, 0.7, 0.15, 0.85]) {
+      for (const [a, b] of runs) spots.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+    }
+    return spots;
+  }
+
+  // Labels never overlap within a lane: each takes the first spot that is clear of those placed before it;
+  // with none, the label hides and shows only while its arrow is hovered. Sizes are screen-sized, so this
+  // runs again on every zoom.
+  function placeLabels() {
+    const s = parseFloat(canvas.world.style.getPropertyValue("--s")) || 1;
+    const placed = new Map(); // lane type id -> [box]
+    for (const { el, lane, spots } of labelSlots) {
+      const w = el.offsetWidth / s;
+      const hgt = el.offsetHeight / s;
+      const boxes = placed.get(lane) || [];
+      placed.set(lane, boxes);
+      const clear = (p) => boxes.every((b) => Math.abs(p.x - b.x) >= (w + b.w) / 2 + 2 / s && Math.abs(p.y - b.y) >= (hgt + b.h) / 2 + 2 / s);
+      const spot = spots.find(clear);
+      el.classList.toggle("is-clipped", !spot);
+      const at = spot || spots[0];
+      el.style.left = `${at.x}px`;
+      el.style.top = `${at.y}px`;
+      if (spot) boxes.push({ x: at.x, y: at.y, w, h: hgt });
+    }
+  }
+
+  // Emphasis: a hovered step or arrow, else the selected step, lights its arrows and fades the rest.
   function hot(what) {
     hovered = what;
     markEdges();
@@ -429,74 +404,33 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   function markEdges() {
     if (!overlaySvg) return;
     const sel = canvas.selectedId();
-    const focus = hovered || (selEdge ? { edge: selEdge } : sel ? { step: stepOf(sel) } : null);
-    const nodes = canvas.world.querySelectorAll("[data-edge]");
+    const focus = hovered || (sel ? { step: stepOf(sel) } : null);
     canvas.board.classList.toggle("flow-has-focus", !!focus);
-    for (const el of nodes) {
-      const id = Number(el.dataset.edge);
-      el.classList.toggle("is-sel", !!el.dataset.edge && id === selEdge);
+    for (const el of canvas.world.querySelectorAll("[data-edge]")) {
       const lit = !focus ? false
-        : focus.edge ? id === focus.edge
+        : focus.edge ? el.dataset.edge === focus.edge
         : Number(el.dataset.from) === focus.step || Number(el.dataset.to) === focus.step;
       el.classList.toggle("is-hot", lit);
     }
-  }
-
-  // ---- drawing an arrow -------------------------------------------------------------
-  function startArrow(e, fromId) {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const lane = lanes.find((l) => l.lane.type_id === typeOf(fromId));
-    const a = lane?.rects.get(stepOf(fromId));
-    if (!a) return;
-    const path = svgEl("path", { class: "conn is-drawing", "marker-end": "url(#flow-head-wired)" });
-    overlaySvg.appendChild(path);
-    canvas.board.classList.add("is-dragging");
-    dragLine = { fromId, path, a };
-    const move = (ev) => {
-      const p = canvas.toWorld(ev.clientX, ev.clientY);
-      const y = (a.y0 + a.y1) / 2;
-      path.setAttribute("d", `M ${a.x1} ${y} L ${p.x} ${p.y}`);
-      for (const f of frames.values()) f.el.classList.toggle("is-target", f.el.contains(targetAt(ev)) && f.id !== fromId);
-    };
-    const up = (ev) => {
-      win.removeEventListener("pointermove", move);
-      win.removeEventListener("pointerup", up);
-      canvas.board.classList.remove("is-dragging");
-      path.remove();
-      for (const f of frames.values()) f.el.classList.remove("is-target");
-      dragLine = null;
-      const hit = targetAt(ev)?.closest?.(".board-step");
-      const toId = hit?.dataset.item;
-      if (!toId || toId === fromId || stepOf(toId) === stepOf(fromId)) return;
-      write("draw arrow", () => api.addFlowEdge(current.id, { from_step: stepOf(fromId), to_step: stepOf(toId) }));
-    };
-    win.addEventListener("pointermove", move);
-    win.addEventListener("pointerup", up);
-  }
-
-  function targetAt(ev) {
-    return win.document.elementFromPoint(ev.clientX, ev.clientY);
   }
 
   // ---- live data --------------------------------------------------------------------
   function apply(next) {
     if (!next || !next.steps) return;
     current = next;
-    if (selEdge && !edges().some((e) => e.id === selEdge)) selEdge = null;
     layout();
     canvas.refreshInspector();
   }
 
   layout();
 
-  // Arrow labels need room: when the gutter is too narrow on screen they hide (a hovered or selected
-  // arrow still shows its label). The canvas writes --s on the world on every zoom.
+  // Arrow labels need room: when the gutter is too narrow on screen they hide (a hovered arrow still
+  // shows its label). The canvas writes --s on the world on every zoom.
   const LABEL_ROOM_PX = 70;
   const roomForLabels = () => {
     const s = parseFloat(canvas.world.style.getPropertyValue("--s")) || 1;
     canvas.board.classList.toggle("flow-labels-off", gap * s < LABEL_ROOM_PX);
+    placeLabels();
   };
   const watchZoom = new MutationObserver(roomForLabels);
   watchZoom.observe(canvas.world, { attributes: true, attributeFilter: ["style"] });
@@ -509,7 +443,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     apply(next);
   }
 
-  // A design file changed: its frames reload, and its links may have changed (wiring, stubs).
+  // A design file changed: its frames reload, and its links (the arrows) may have changed.
   async function design(files) {
     for (const f of frames.values()) if (files.includes(f.file)) f.reload();
     apply(await api.getEntity("flow", entity.id));

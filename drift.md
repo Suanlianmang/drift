@@ -198,14 +198,12 @@ drift screens set-variant-rationale --variant-id N --rationale "..."
 #  commands (add/set/delete/needs-review) but have no variants: see Flows below)
 drift record-outcome --delta N --outcome accepted|rejected|revised
 
-# Flows: steps (screens, a screen may appear more than once) joined by arrows
+# Flows: steps (screens, a screen may appear more than once); the arrows are the /screen/<id> links in the step files
 drift flows add --name "Checkout"
-drift flows add-step --id N --screen N [--after STEP] [--label "..."] [--no-arrow]   # no --after: last, arrow from the old last step
-drift flows arrow --from STEP --to STEP [--label "..."]     # re-run to change the label
-drift flows rm-arrow --from STEP --to STEP
+drift flows add-step --id N --screen N [--after STEP]        # no --after: last
 drift flows move-step --step STEP --to K                     # K = place in the order, 1 = first
 drift flows rm-step --step STEP
-drift context --type flow --id N                             # steps with ids, arrows with wiring per screen type, links with no arrow
+drift context --type flow --id N                             # steps with ids, the arrows per screen type (from the links, labelled with the link text), links off the flow
 
 # Element identities (data-drift="role/variant")
 drift scan [--force]
@@ -279,7 +277,7 @@ Nav order: **Elements → Components → Screens → Flows** — systems before 
 - **Elements** page: one board, tiles grouped by kind; the pill filters them (all, drifted, proposed, unused). Click an element for its sheet: edit, add or remove values (typing repaints the tile and the previews), approve one value or all for this element, its role or globally, undo an approval, fork or delete it (⋯), see where it is used (each screen or component by name, with live previews of the files) and its value history. With nothing selected (`I`), the sheet shows the role and global defaults every element inherits and a form for a new element.
 - **Components** page: one board, a lane per component with its variants as live frames (hover, press, type inside them). Click a caption for the variant's sheet, a lane or its name for the component's. Drag a caption to move that variant (the others are pushed aside; positions are saved); drag a lane to reorder components. Tidy (`T`) lines each lane up in one row, `⇧T` returns to creation order. The variant sheet's Styles section lists the elements that variant uses, with their params editable in place: typing repaints every frame, leaving the field saves. Values written straight into the file are not listed. Below it: Differences from the chosen variant (each changed style, element by element), States (rest, hover, focus, pressed, disabled side by side, flagged "no style" when the file has none for a state) and Widths (the page at 320, 600 and 960 px). `B` cycles the frame background: the page as designed, light, dark, checkerboard. The Structure section's screens and components link to their boards.
 - **Verdict** (Screens and Components boards): a variant's sheet has Keep / Revise / Drop buttons; a click opens a one-line optional note (Enter or Save saves, Esc cancels). The latest verdict shows as a small mark on the frame caption and on the variant's row, and the Decision log lists it. Choosing a variant, changing status and toggling needs-review are logged there too; all of it reaches `drift context` (see Feedback).
-- **Flows** page: one board per flow, a lane per screen type (smallest first); each step shows its screen's chosen variant when it is of that type, else that type's first, else a "missing" box. A screen placed twice is two steps, the later marked "again". Arrows are solid when the from-step's file links `/screen/<to>` for that type, dashed amber when not ("not wired"); links in a file that no arrow covers hang under the step ("off flow" / "no arrow"). Drag a step's handle (right edge) onto another step to draw an arrow; click an arrow for its sheet (wiring per file, label, remove). A step's sheet (click its caption) lists its arrows and stray links (Draw arrow / Add as step), Play from here, Open screen; ⋯ moves or removes the step. `+ Step` adds a screen after the selected step (or last). `P` / Play opens the flow in a new tab: the real pages at the type's size, their `/screen/` links move along the arrows, a link to a screen outside the flow says "off flow", and the bar offers the arrows the page does not wire yet, the screen type, Back and Restart.
+- **Flows** page: one board per flow, a lane per screen type (smallest first); each step shows its screen's chosen variant when it is of that type, else that type's first, else a "missing" box. A screen placed twice is two steps, the later marked "again". The arrows are the page links (see Inter-screen navigation): in each lane, every `/screen/<id>` link in a step's file for that type is an arrow to that screen's step, labelled with the link text; a phone file can link differently from the desktop one, so lanes can differ. A link to a screen outside the flow hangs under the step ("off flow"). A step's sheet (click its caption) lists its arrows and off-flow links (Add as step), Play from here, Open screen; ⋯ moves or removes the step. `+ Step` adds a screen after the selected step (or last). `P` / Play opens the flow in a new tab: the real pages at the type's size, their `/screen/` links move along the arrows, a link to a screen outside the flow says "off flow", and the bar has the screen type, Back and Restart.
 - Design file edits live-reload the page.
 
 ---
@@ -311,7 +309,7 @@ Link screens by ID with `/screen/<id>`. The server resolves it to the currently 
 
 `/screen/<id>?type=mobile` serves that screen type's variant instead (the chosen one when it is of that type, else the type's first). Requires the server running. 404 if no screen matches the ID or the screen has no variants (of that type).
 
-Flows check these links: an arrow is "wired" for a screen type when the from-step's file for that type contains `/screen/<to-screen id>` (component includes counted). Wire every arrow before finalising a flow; `drift context --type flow --id N` lists the ones that are not.
+Flows draw their arrows from these links. For each step and screen type, every `/screen/<id>` link in that step's file for that type (component includes counted) is an arrow, when `<id>` is a screen in the flow. When the screen is in the flow more than once, the link goes to its nearest later step after the from-step, else to its earliest step; a link to the step's own screen is never an arrow, even when that screen is in the flow twice. The arrow's label is the link text of the `<a>` (else its `aria-label`); several links to one screen in a file give the first label plus a count (`Checkout ×2`); a link outside an `<a>` (onclick, form action) has no label. Links to screens outside the flow are listed as off flow. To change a flow's arrows, change the links in the files; `drift context --type flow --id N` shows the result.
 
 ---
 

@@ -83,8 +83,8 @@ CREATE INDEX IF NOT EXISTS idx_variants_screen ON variants(screen_id);
 CREATE INDEX IF NOT EXISTS idx_variants_component ON variants(component_id);
 CREATE INDEX IF NOT EXISTS idx_variants_screen_type ON variants(screen_type_id);
 
--- A flow is a graph: steps (a screen may appear in several) joined by arrows.
--- position orders the steps (numbering, layout rows); arrows carry an optional label.
+-- A flow is a list of steps (a screen may appear in several). position orders them (numbering, layout rows).
+-- Arrows are not stored: they are the /screen/<id> links in the steps' design files.
 CREATE TABLE IF NOT EXISTS flow_steps (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     flow_id    INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
@@ -93,17 +93,6 @@ CREATE TABLE IF NOT EXISTS flow_steps (
     created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_flow_steps_flow ON flow_steps(flow_id);
-
-CREATE TABLE IF NOT EXISTS flow_edges (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    flow_id    INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
-    from_step  INTEGER NOT NULL REFERENCES flow_steps(id) ON DELETE CASCADE,
-    to_step    INTEGER NOT NULL REFERENCES flow_steps(id) ON DELETE CASCADE,
-    label      TEXT,
-    UNIQUE (from_step, to_step),
-    CHECK (from_step <> to_step)
-);
-CREATE INDEX IF NOT EXISTS idx_flow_edges_flow ON flow_edges(flow_id);
 
 -- component_usage: which screen file includes which component; written by scans only.
 CREATE TABLE IF NOT EXISTS component_usage (

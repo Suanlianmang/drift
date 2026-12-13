@@ -665,10 +665,5 @@ export function createCanvas(container, {
     selectedId: () => selId,
     items: () => items,
     scale: () => view.s,
-    // The world point under a client (viewport) point.
-    toWorld: (clientX, clientY) => {
-      const rect = board.getBoundingClientRect();
-      return { x: (clientX - rect.left - view.x) / view.s, y: (clientY - rect.top - view.y) / view.s };
-    },
   };
 }
