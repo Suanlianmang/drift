@@ -183,7 +183,6 @@ drift context --type screen|component|flow --id N            # per-entity: state
 drift screens add --name "..." [--description "..."] [--file "file.html" [--screen-type NAME]]
 drift screens set --id N [--status exploring|approved|finalised] [--rationale "..."] [--description "..."] [--name "..."] [--hypothesis "..."] [--focus "..."]   # any combination, at least one; flows have no --hypothesis/--focus
 drift screens delete --id N
-drift screens set-parent --id N --parent N              # screens only
 drift screens select-variant --variant-id N
 drift screens select-variant --id N --file "filename.html" [--rationale "..."]
 drift screens remove-variant --variant-id N

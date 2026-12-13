@@ -386,7 +386,7 @@ export function createComponentsBoard(container, { components, logs, focus = nul
         onPick: (v) => pickVariant(c, `variant:${v.id}`),
       })
       : null;
-    return { ...entityHead(c, { onMore }), sections: [aboutSection(c), variantRows, structureSection(c, new Map()), deltaLog(logOf(c))] };
+    return { ...entityHead(c, { onMore }), sections: [aboutSection(c), variantRows, structureSection(c), deltaLog(logOf(c))] };
   }
 
   function inspector(selId) {

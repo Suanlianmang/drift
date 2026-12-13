@@ -16,11 +16,9 @@ export function entityDetailView(entityType, label) {
       return;
     }
 
-    // Screens list their parent and children by id; the sheet's Structure section needs the names.
-    const [entity, deltas, screens] = await Promise.all([
+    const [entity, deltas] = await Promise.all([
       api.getEntity(entityType, id),
       api.entityDeltas(entityType, id),
-      entityType === "screen" ? api.listScreens() : [],
     ]);
     if (!entity) {
       container.appendChild(h("div", { class: "empty-state" }, `${label} #${id} not found.`));
@@ -28,7 +26,6 @@ export function entityDetailView(entityType, label) {
     }
 
     const create = entityType === "flow" ? createFlowBoard : createBoard;
-    const screenNames = new Map(screens.map((s) => [s.id, s.name]));
-    return create(container, { entityType, entity, deltas, screenNames, api, keymap, rerender, navigate });
+    return create(container, { entityType, entity, deltas, api, keymap, rerender, navigate });
   };
 }

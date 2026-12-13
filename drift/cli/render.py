@@ -103,8 +103,7 @@ def _format_flow_graph(result: dict) -> list[str]:
 
 def _format_entity_summary(item: dict, entity_type: str) -> list[str]:
     lines = []
-    parent_note = f" (child of #{item['parent_id']})" if item.get("parent_id") else ""
-    lines.append(f"  #{item['id']} [{entity_type}] {item['name']} ({item['status']}){parent_note}")
+    lines.append(f"  #{item['id']} [{entity_type}] {item['name']} ({item['status']})")
     if entity_type == "component":
         used_in = item.get("used_in", [])
         if len(used_in) >= 2:
@@ -161,41 +160,17 @@ def _full_lines(item: dict, sub: str, variants: bool = True) -> list[str]:
     return lines
 
 
-def _render_screen_tree(roots: list[dict], by_parent: dict, full: bool, total_screens: int) -> list[str]:
-    """Depth-first render via an explicit stack, not recursion — bounded by
-    total_screens so a parent-id cycle in the data (shouldn't happen once
-    db/entities.py's set_screen_parent rejects them, but old/corrupted data
-    might still have one) degrades to "stop early", never a stack overflow
-    or a silent empty subtree."""
-    lines: list[str] = []
-    stack = [(screen, 1) for screen in reversed(roots)]
-    steps = 0
-    max_steps = total_screens + 1
-    while stack and steps < max_steps:
-        screen, indent = stack.pop()
-        lines += _render_screen_line(screen, indent, full)
-        children = by_parent.get(screen["id"], [])
-        stack.extend((child, indent + 1) for child in reversed(children))
-        steps += 1
-    assert steps <= max_steps, "screen tree render exceeded entity count — cycle in parent_id data?"
-    return lines
-
-
 def _format_tree(result: dict) -> list[str]:
     lines = ["=== PROJECT TREE ==="]
     full = result["full"]
 
     screens = result["screens"]
-    by_parent: dict = {}
-    for s in screens:
-        if s.get("parent_id"):
-            by_parent.setdefault(s["parent_id"], []).append(s)
-    roots = [s for s in screens if not s.get("parent_id")]
 
     lines.append("")
     lines.append(f"SCREENS ({len(screens)})")
     if screens:
-        lines += _render_screen_tree(roots, by_parent, full, len(screens))
+        for screen in screens:
+            lines += _render_screen_line(screen, 1, full)
     else:
         lines.append("  (none)")
 
@@ -247,10 +222,6 @@ def _format_context(result: dict) -> list[str]:
 
     review = "yes" if item.get("needs_review") else "no"
     lines.append(f"Status: {item['status']}  |  Needs review: {review}")
-    if item.get("parent_id"):
-        lines.append(f"Parent: #{item['parent_id']}")
-    if item.get("children"):
-        lines.append(f"Children: {', '.join(f'#{c}' for c in item['children'])}")
     for field, label in (("description", "Description"), ("rationale", "Rationale")):
         if item.get(field):
             lines.append(f"{label}: {item[field]}")

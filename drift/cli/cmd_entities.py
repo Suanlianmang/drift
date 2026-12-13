@@ -3,7 +3,7 @@ cli/cmd_entities.py — screens / components / flows subcommands.
 
 entity_app() builds the same command surface for each entity type
 (add/set/needs-review/delete/...), plus a couple of type-specific commands
-(set-parent and set-variant-type on screens; steps and arrows on flows,
+(set-variant-type, set-na and clear-na on screens; steps and arrows on flows,
 which have no variants).
 """
 
@@ -212,14 +212,6 @@ def entity_app(entity_type: str) -> typer.Typer:
                 return _not_found(entity_type, id)
             result = screen_types_db.clear_na(id, screen_type)
             return message(f"Screen #{id} is no longer N/A for {screen_type}.", result)
-
-        @command(app, "set-parent", help="Set or clear screen parent")
-        def set_parent(id: int = _ID, parent: int | None = typer.Option(None, "--parent")) -> dict:
-            item = entities_db.set_screen_parent(id, parent)
-            if item is None:
-                return _not_found(entity_type, id)
-            text = f"Screen #{item['id']} parent cleared." if parent is None else f"Screen #{item['id']} parent → #{parent}"
-            return message(text, item)
 
     elif entity_type == "flow":
         def graph_result(text: str, flow_id: int) -> dict:

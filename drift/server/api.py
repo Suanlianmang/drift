@@ -107,17 +107,6 @@ async def delete_entity(request: Request) -> JSONResponse:
     return JSONResponse({"deleted": True}) if deleted else _error("not found", 404)
 
 
-async def set_screen_parent(request: Request) -> JSONResponse:
-    parent_id = (await _body(request)).get("parent_id")
-    if parent_id is not None and (not isinstance(parent_id, int) or parent_id <= 0):
-        return _error("parent_id must be a positive integer or null")
-    try:
-        result = entities_db.set_screen_parent(request.path_params["id"], parent_id)
-    except _BAD_INPUT as exc:
-        return _error(str(exc))
-    return JSONResponse(result) if result else _error("not found", 404)
-
-
 async def select_variant(request: Request) -> JSONResponse:
     entity = variants_db.select_variant(request.path_params["id"])
     return JSONResponse(entity) if entity else _error("variant not found", 404)
@@ -340,7 +329,6 @@ ROUTES = [
     Route("/api/elements/prefs", list_prefs, methods=["GET"]),
     Route("/api/elements/prefs", delete_pref, methods=["DELETE"]),
     Route("/api/variants/{id:int}/select", select_variant, methods=["PUT"]),
-    Route("/api/screens/{id:int}/parent", set_screen_parent, methods=["PUT"]),
     Route("/api/flows/{id:int}/steps", add_flow_step, methods=["POST"]),
     Route("/api/flows/{id:int}/steps/{step:int}", edit_flow_step, methods=["PUT", "DELETE"]),
     Route("/api/flows/{id:int}/edges", add_flow_edge, methods=["POST"]),

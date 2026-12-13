@@ -47,7 +47,7 @@ function laneSpecs(ent) {
   return ent.lanes.map((l) => ({ key: l.type_id, name: l.name, width: l.width, height: l.height, ids: l.variant_ids, na: Boolean(l.na) }));
 }
 
-export function createBoard(container, { entityType, entity, deltas, screenNames = new Map(), api, keymap, rerender, navigate, win = window }) {
+export function createBoard(container, { entityType, entity, deltas, api, keymap, rerender, navigate, win = window }) {
   let current = entity;
   let log = deltas;
   let lanes = [];
@@ -208,7 +208,7 @@ export function createBoard(container, { entityType, entity, deltas, screenNames
   function inspector(selId) {
     const v = variants.get(selId);
     if (v) return sheetForVariant(v);
-    return { ...entityHead(current, { onMore }), sections: [aboutSection(current), sheetVariants(), structureSection(current, screenNames), deltaLog(log)] };
+    return { ...entityHead(current, { onMore }), sections: [aboutSection(current), sheetVariants(), structureSection(current), deltaLog(log)] };
   }
 
   const tidyBtn = h("button", { class: "zoom-btn", "data-tip": "Tidy", "data-key": "T", "data-tip-place": "above", "aria-label": "Tidy", onclick: tidyNow }, "Tidy");

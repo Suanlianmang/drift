@@ -567,6 +567,56 @@ def _v11_component_usage_without_origin(conn: StepConn) -> None:
     _set_seq(conn, "component_usage", seq)
 
 
+def _v12_drop_nesting_and_usage_variant(conn: StepConn) -> None:
+    """Screens no longer nest (drop screens.parent_id) and component_usage loses variant_id (always NULL).
+
+    Both columns carry a foreign key, which DROP COLUMN refuses, so each table is rebuilt: new table,
+    copy, drop old, rename. Legacy alter mode keeps the other tables' references pointing at the name.
+    """
+    conn.execute("PRAGMA legacy_alter_table = ON")
+    usage_seq = _seq(conn, "component_usage")
+    conn.execute("""
+        CREATE TABLE component_usage_new (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            component_id INTEGER NOT NULL REFERENCES components(id) ON DELETE CASCADE,
+            screen_id    INTEGER NOT NULL REFERENCES screens(id) ON DELETE CASCADE,
+            file         TEXT NOT NULL,
+            UNIQUE(component_id, screen_id, file)
+        )
+    """)
+    conn.execute("INSERT OR IGNORE INTO component_usage_new (id, component_id, screen_id, file) "
+                 "SELECT id, component_id, screen_id, file FROM component_usage")
+    conn.execute("DROP TABLE component_usage")
+    conn.execute("ALTER TABLE component_usage_new RENAME TO component_usage")
+    _set_seq(conn, "component_usage", usage_seq)
+
+    screens_seq = _seq(conn, "screens")
+    columns = ("id, name, description, selected_file, rationale, hypothesis, focus, needs_review, "
+               "status, created_at, updated_at, sort_order")
+    conn.execute("""
+        CREATE TABLE screens_new (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            name          TEXT NOT NULL,
+            description   TEXT,
+            selected_file TEXT,
+            rationale     TEXT,
+            hypothesis    TEXT,
+            focus         TEXT,
+            needs_review  INTEGER NOT NULL DEFAULT 0,
+            status        TEXT NOT NULL DEFAULT 'exploring'
+                          CHECK(status IN ('exploring','approved','finalised')),
+            created_at    TEXT DEFAULT (datetime('now')),
+            updated_at    TEXT DEFAULT (datetime('now')),
+            sort_order    INTEGER
+        )
+    """)
+    conn.execute(f"INSERT INTO screens_new ({columns}) SELECT {columns} FROM screens")
+    conn.execute("DROP TABLE screens")
+    conn.execute("ALTER TABLE screens_new RENAME TO screens")
+    _set_seq(conn, "screens", screens_seq)
+    conn.execute("PRAGMA legacy_alter_table = OFF")
+
+
 MIGRATIONS: tuple[Step, ...] = (
     Step(1, "baseline", _v1_baseline),
     Step(2, "board_positions", _v2_board_positions),
@@ -579,6 +629,7 @@ MIGRATIONS: tuple[Step, ...] = (
     Step(9, "drop_dead_columns", _v9_drop_dead_columns),
     Step(10, "trim_cli_fields", _v10_trim_cli_fields),
     Step(11, "component_usage_without_origin", _v11_component_usage_without_origin),
+    Step(12, "drop_nesting_and_usage_variant", _v12_drop_nesting_and_usage_variant),
 )
 
 
