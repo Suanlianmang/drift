@@ -84,8 +84,8 @@ The flow board places steps on one fixed grid shared by every lane (`flowGrid` i
 - Caption-width WIP stash dropped (superseded)
 
 ## Flow board follow-ups (2026-12-13)
-- [ ] F (Fit) still fits the whole board, so a tall flow zooms out to ~5%; the board now opens at the lanes' width fit (top) instead
-- [ ] Desktop "Back to search" (Checkout → Search) back arrow loops under the whole lane
+- [x] F (Fit) fits the lanes' width (the view the board opens at), not the whole board
+- [x] Desktop "Back to search" (Checkout → Search): a back arrow leaves the from-step's left edge, climbs the gutter on the target's side, enters the target's right edge; under-the-lane route only when that path is blocked
 
 ## Now
 - [x] Help card: keys and mouse sections, aligned columns (#41)
