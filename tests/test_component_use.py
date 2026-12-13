@@ -366,6 +366,29 @@ class IncludeGuards(unittest.TestCase):
         self.assertFalse([f for f in found if "secret" in f], found)
 
 
+class WrapperVariantUnit(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.design = self.tmp / "design"
+        self.design.mkdir()
+
+    def test_wrapper_variant_that_includes_the_swapped_file_renders_each_once(self):
+        # Goal: variant wrap.html itself includes compose.html (the file being swapped away). The swap
+        # must apply to the host's include only; the include INSIDE the substituted variant resolves
+        # to the real compose.html. Buggy: the swap re-applies inside wrap.html, so wrap.html includes
+        # itself until the depth cap (WRAP many times, COMPOSE_V1 never, or raw links left over).
+        from drift.server.inline import resolve_components
+        (self.design / "compose.html").write_text("<div>COMPOSE_V1</div>")
+        (self.design / "wrap.html").write_text(f"<section>WRAP{_include('compose.html')}</section>")
+        host = f"<!DOCTYPE html><body>{_include('compose.html')}</body>"
+
+        rendered = resolve_components(host, self.design, {"compose.html": "wrap.html"})
+        self.assertEqual(rendered.count("WRAP"), 1, rendered)
+        self.assertEqual(rendered.count("COMPOSE_V1"), 1, rendered)
+        self.assertNotIn('rel="drift-component"', rendered)
+
+
 class DuoExpandUses(DuoBase):
     serve = False
 
@@ -390,10 +413,11 @@ class DuoExpandUses(DuoBase):
 
 
 class DuoScreenshotName(DuoBase):
-    def test_screenshot_with_two_uses_names_file_in_use_order(self):
-        # Goal: the PNG name encodes every --use stem, in the order given on the command line:
-        # variant_<id>+<stemX>+<stemY>.png. Run both orders so sorting the stems (or dropping one)
-        # would be caught, and so the two orders prove to be distinct files, not an overwrite.
+    def test_screenshot_with_two_uses_names_file_order_independently(self):
+        # Goal: the PNG name encodes every --use token, SORTED, so the same set of swaps always maps to
+        # one file: variant_<id>+<tokenA>+<tokenB>.png whichever order the flags came in. A name that
+        # follows command-line order would write two files for one render; dropping a token or a
+        # missing sort fails the second order.
         plain = json.loads(self.drift_ok("--json", "screenshot", "--type", "screen", "--id", "1"))
         vid = Path(plain["path"]).stem.split("_")[1]
 
@@ -402,8 +426,7 @@ class DuoScreenshotName(DuoBase):
                 out = json.loads(self.drift_ok(
                     "--json", "screenshot", "--type", "screen", "--id", "1",
                     "--use", f"{first}.html", "--use", f"{second}.html"))
-                self.assertEqual(out["use"], [f"{first}.html", f"{second}.html"])
-                self.assertEqual(Path(out["path"]).name, f"variant_{vid}+{first}+{second}.png")
+                self.assertEqual(Path(out["path"]).name, f"variant_{vid}+compose-v2+other-v2.png")
                 self.assertTrue(Path(out["path"]).is_file())
 
 
@@ -415,18 +438,99 @@ class AmbiguousVariantFile(DuoBase):
 
     def test_file_registered_under_two_components_is_rejected(self):
         # Goal: a file that belongs to two components cannot say which component it swaps, so it is
-        # "not a component variant" for --use purposes, both in expand_uses (ValueError) and over HTTP
+        # "is a variant of more than one component" for --use purposes, both in expand_uses (ValueError) and over HTTP
         # (400 with the same message). Picking one component silently would swap the wrong thing.
         from drift.swap import expand_uses
         self.point_paths_at_project()
 
         with self.assertRaises(ValueError) as ctx:
             expand_uses(["compose.html"], "duo.html", self.design_dir)
-        self.assertIn("not a component variant", str(ctx.exception))
+        self.assertIn("is a variant of more than one component", str(ctx.exception))
 
         status, body = self.get("/design/duo.html?use=compose.html")
         self.assertEqual(status, 400, body)
-        self.assertIn("not a component variant", json.loads(body)["error"])
+        self.assertIn("is a variant of more than one component", json.loads(body)["error"])
+
+
+# ---------------------------------------------------------------------------
+# Screen with two screen types where only the NON-selected variant includes the component.
+#   a.html  screen #1 "Multi", phone variant, selected, no include
+#   b.html  same screen, tablet variant, includes compose.html
+#   wrap.html  component Compose variant 3: WRAP + include of compose.html
+# ---------------------------------------------------------------------------
+
+class UnselectedHost(UseBase):
+    @classmethod
+    def setUpClass(cls):
+        cls.project = Path(tempfile.mkdtemp())
+        cls.server = None
+        cls.base = None
+        try:
+            cls.drift_ok("init")
+            cls.drift_ok("screen-type", "add", "phone", "375x667")
+            cls.drift_ok("screen-type", "add", "tablet", "768x1024")
+            design = cls.project / ".drift" / "design"
+            files = {
+                "compose.html": "<!DOCTYPE html><div>COMPOSE_V1</div>",
+                "compose-v2.html": "<!DOCTYPE html><div>COMPOSE_V2</div>",
+                "wrap.html": f"<section>WRAP{_include('compose.html')}</section>",
+                "a.html": "<!DOCTYPE html><html><body><h1>A</h1></body></html>",
+                "b.html": f"<!DOCTYPE html><html><body><h1>B</h1>{_include('compose.html')}</body></html>",
+            }
+            for name, text in files.items():
+                (design / name).write_text(text)
+            cls.drift_ok("screens", "add", "--name", "Multi", "--file", "a.html", "--screen-type", "phone")
+            cls.drift_ok("add-variant", "--type", "screen", "--id", "1", "--file", "b.html",
+                         "--screen-type", "tablet")
+            cls.drift_ok("components", "add", "--name", "Compose", "--file", "compose.html", "--force")
+            cls.drift_ok("add-variant", "--type", "component", "--id", "1", "--file", "compose-v2.html")
+            cls.drift_ok("add-variant", "--type", "component", "--id", "1", "--file", "wrap.html")
+            cls.drift_ok("scan", "--force")
+            cls._start_server()
+        except BaseException:
+            cls.tearDownClass()
+            raise
+
+    def test_wrapper_variant_over_http_renders_each_once(self):
+        # Goal: HTTP side of the wrapper-variant bug (see WrapperVariantUnit): ?use=wrap.html on a host
+        # that includes compose.html shows WRAP once, COMPOSE_V1 once, and no raw include link.
+        status, body = self.get("/design/b.html?use=wrap.html")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body.count("WRAP"), 1, body)
+        self.assertEqual(body.count("COMPOSE_V1"), 1, body)
+        self.assertNotIn('rel="drift-component"', body)
+
+    def test_blank_use_is_400_over_http_and_clean_cli_error(self):
+        # Goal: `?use=` / `--use ""` is just another non-variant file: HTTP 400 {"error"} naming
+        # "is not a component variant" (not a 500), and the CLI exits 1 with no traceback and no PNG.
+        status, body = self.get("/design/b.html?use=")
+        self.assertEqual(status, 400, body)
+        data = json.loads(body)
+        self.assertEqual(set(data), {"error"})
+        self.assertIn("is not a component variant", data["error"])
+
+        res = self.run_drift("screenshot", "--type", "screen", "--id", "1", "--use", "")
+        out = res.stdout + res.stderr
+        self.assertEqual(res.returncode, 1, out)
+        self.assertNotIn("Traceback", out)
+        shots = self.project / ".drift" / "screenshots"
+        self.assertEqual(list(shots.glob("*.png")) if shots.exists() else [], [])
+
+    def test_used_in_files_lists_unselected_host_file_and_it_accepts_use(self):
+        # Goal: Compose's used_in row for screen Multi must name the file that actually includes it.
+        # Selected file a.html does not; b.html (non-selected variant) does, so files == ["b.html"].
+        # A Try-in link built from the selected file would point at a.html and 400 on ?use. Then
+        # /design/<files[0]>?use=compose-v2.html must render 200 with COMPOSE_V2.
+        status, body = self.get("/api/components/1")
+        self.assertEqual(status, 200, body)
+        rows = json.loads(body)["used_in"]
+        self.assertEqual([r["id"] for r in rows], [1])
+        self.assertEqual(rows[0]["files"], ["b.html"])
+
+        status, page = self.get(f"/design/{rows[0]['files'][0]}?use=compose-v2.html")
+        self.assertEqual(status, 200, page)
+        self.assertIn("COMPOSE_V2", page)
+        self.assertNotIn("COMPOSE_V1", page)
 
 
 if __name__ == "__main__":

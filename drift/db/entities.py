@@ -126,15 +126,27 @@ def _fetch_screen_components(conn: sqlite3.Connection, screen_id: int) -> list[d
 def _fetch_component_used_in(conn: sqlite3.Connection, component_id: int) -> list[dict]:
     cursor = conn.execute(
         """
-        SELECT DISTINCT s.id, s.name
+        SELECT s.id, s.name, s.selected_file, cu.file
         FROM component_usage cu
         JOIN screens s ON s.id = cu.screen_id
         WHERE cu.component_id = ?
-        ORDER BY s.name
+        ORDER BY s.name, s.id
         """,
         (component_id,),
     )
-    return [row_to_dict(r) for r in cursor.fetchall()]
+    screens: dict[int, dict] = {}
+    for row in cursor.fetchall():
+        screen = screens.setdefault(row["id"], {"id": row["id"], "name": row["name"], "files": set()})
+        if row["file"]:
+            screen["files"].add(row["file"])
+        screen["selected_file"] = row["selected_file"]
+    result = []
+    for screen in screens.values():
+        selected_file = screen.pop("selected_file")
+        files = sorted(screen["files"] - {selected_file})
+        screen["files"] = ([selected_file] if selected_file in screen["files"] else []) + files
+        result.append(screen)
+    return result
 
 
 def _attach_extras(conn: sqlite3.Connection, entity_type: str, entity: dict) -> dict:

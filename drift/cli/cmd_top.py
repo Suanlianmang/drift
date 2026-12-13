@@ -512,6 +512,12 @@ def _use_query(use: list[str]) -> str:
     return "?" + urlencode([("use", f) for f in use]) if use else ""
 
 
+def _use_token(use_file: str) -> str:
+    """A filesystem-safe name part for a --use file; keeps the folder so a/card.html and b/card.html differ."""
+    token = use_file.removesuffix(".html").replace("\\", "__").replace("/", "__")
+    return token.strip("_") or "use"
+
+
 def _check_use(use: list[str], selected_file: str, port: int | None) -> dict | None:
     """An error result when --use cannot be honoured, else None."""
     if not use:
@@ -535,7 +541,7 @@ def _design_url(selected_file: str, port: int | None) -> str:
 def _screenshot_route(route: str, width: int | None, height: int | None, conflicts: bool) -> dict:
     """Capture a dashboard route (e.g. "elements") instead of a design file."""
     if conflicts:
-        text = "Error: --route can't be combined with --type/--id/--variant-id/--element/--js/--class."
+        text = "Error: --route can't be combined with --type/--id/--variant-id/--element/--js/--class/--use."
         return error(text)
 
     if not route or not route.strip():
@@ -622,8 +628,9 @@ def screenshot(
         return error(text)
 
     paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
+    use = list(dict.fromkeys(use))
     stem = f"variant_{variant['id']}" if variant else f"{entity_type}-{entity_id}-x"
-    out = paths.SCREENSHOTS_DIR / "".join([stem, *(f"+{Path(f).stem}" for f in use), ".png"])
+    out = paths.SCREENSHOTS_DIR / "".join([stem, *(f"+{_use_token(f)}" for f in sorted(use)), ".png"])
 
     server_info = _running_server_info()
     port = int(server_info["port"]) if server_info else None
@@ -725,6 +732,7 @@ def inspect(
         text = f"Error: Design file not found: {paths.DESIGN_DIR / selected_file}"
         return error(text)
 
+    use = list(dict.fromkeys(use))
     server_info = _running_server_info()
     port = int(server_info["port"]) if server_info else None
     use_error = _check_use(use, selected_file, port)

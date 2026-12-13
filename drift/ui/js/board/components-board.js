@@ -377,7 +377,9 @@ export function createComponentsBoard(container, { components, logs, focus = nul
     const tryIn = usedIn.length
       ? sheetSection(`Try in · ${usedIn.length}`, ...usedIn.map((screen) => h("a", {
         class: "sheet-chip", target: "_blank", rel: "noopener",
-        href: `/screen/${screen.id}?use=${encodeURIComponent(variant.file)}`,
+        href: screen.files && screen.files.length
+          ? `/design/${encodeURIComponent(screen.files[0])}?use=${encodeURIComponent(variant.file)}`
+          : `/screen/${screen.id}?use=${encodeURIComponent(variant.file)}`,
       }, screen.name)))
       : null;
     return variantSheet({

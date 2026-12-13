@@ -13,8 +13,10 @@ from drift.server.inline import included_files, resolve_within
 
 def _component_for_file(file: str) -> int:
     ids = variants_db.component_ids_for_file(file)
-    if len(ids) != 1:
+    if len(ids) == 0:
         raise ValueError(f"'{file}' is not a component variant")
+    if len(ids) > 1:
+        raise ValueError(f"'{file}' is a variant of more than one component")
     return ids[0]
 
 
@@ -29,9 +31,14 @@ def expand_uses(use_files: list[str], host_file: str, design_dir: Path) -> dict[
     if not use_files:
         return {}
 
+    for use_file in use_files:
+        if not use_file or not use_file.strip():
+            raise ValueError(f"{use_file!r} is not a component variant")
+    unique_files = list(dict.fromkeys(use_files))
+
     component_by_file: dict[str, int] = {}
     file_by_component: dict[int, str] = {}
-    for use_file in use_files:
+    for use_file in unique_files:
         component_id = _component_for_file(use_file)
         if component_id in file_by_component:
             raise ValueError(f"'{file_by_component[component_id]}' and '{use_file}' "

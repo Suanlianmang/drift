@@ -58,11 +58,14 @@ def _resolve_components_at_depth(html: str, design_dir: Path, swaps: Mapping[str
         filename = _include_href(tag)
         if filename is None:
             return tag
+        # A swapped-in file may itself include the sibling it replaced; that inner include
+        # must render the real sibling, so the swap is dropped below this level.
+        inner_swaps = {key: value for key, value in swaps.items() if key != filename}
         component_path = resolve_within(design_dir, swaps.get(filename, filename))
         if component_path is None or not component_path.is_file():
             return f"<!-- drift-component not found: {filename.replace('--', '')} -->"
         content = component_path.read_text(encoding="utf-8")
-        return _resolve_components_at_depth(content, design_dir, swaps, depth + 1)
+        return _resolve_components_at_depth(content, design_dir, inner_swaps, depth + 1)
 
     return _RE_LINK.sub(_replace, html)
 
