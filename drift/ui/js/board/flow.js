@@ -23,8 +23,10 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 // The scale layout() lays out for (the lanes' width fit): text is screen-sized, so the gaps depend on the scale the layout
 // itself decides. Fitting a layout made for a larger scale gives a smaller one, and the reverse, so the
 // scale both sides agree on is found by bisection between the zoom floor and 1.
-const FIT_LO = 0.05; // zoom.js MIN_SCALE
+const FIT_LO = 0.02; // zoom.js MIN_SCALE
 const FIT_ROUNDS = 14;
+const HOVER_MS = 650; // rest time before a hover lights its arrows
+const LEAVE_MS = 300; // time off a lit hover before it clears
 
 const HELP = [
   ["/", "Find"],
@@ -384,7 +386,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       return m;
     };
     const defs = svgEl("defs");
-    defs.append(marker("flow-head"));
+    defs.append(marker("flow-head"), marker("flow-head-dim"));
     return defs;
   }
 
@@ -398,7 +400,9 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       const list = own.map((e) => ({ id: e.id, from: e.from_step, to: e.to_step, back: backIn(lane.type_id).has(`${e.from_step}>${e.to_step}`) }));
       // The row of steps with no links sits below the arrows: leave it out so no detour dips under it.
       const linkedRects = new Map([...rects].filter(([id]) => !unlinkedIn(lane.type_id).has(id)));
-      const routes = flowRoutes(linkedRects, list, { gap: unit, floor });
+      const routes = flowRoutes(linkedRects, list, { gap: unit, floor, bundle: true });
+      // Bundled arrows into one step share their last run: one label per to-step and text.
+      const labelled = new Set();
       for (const e of own) {
         const route = routes.get(e.id);
         if (!route) continue;
@@ -408,7 +412,9 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
         g.addEventListener("pointerenter", () => hot({ edge: e.id }));
         g.addEventListener("pointerleave", () => hot(null));
         svg.appendChild(g);
-        if (e.label) {
+        const labelKey = `${e.to_step}|${e.label}`;
+        if (e.label && !labelled.has(labelKey)) {
+          labelled.add(labelKey);
           const el = h("span", {
             class: "flow-edge-label", "data-canvas-ignore": "", "data-edge": e.id, "data-from": e.from_step, "data-to": e.to_step,
             style: { left: `${mid.x}px`, top: `${mid.y}px` },
@@ -475,9 +481,15 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   }
 
   // Emphasis: a hovered step or arrow, else the selected step, lights its arrows and fades the rest.
+  // A hover lights only once the pointer has rested HOVER_MS on it, and a lit hover stays until the
+  // pointer has been off it for LEAVE_MS or rested on another: passing over the board, or from a step
+  // onto its arrows and labels, does not flicker.
+  let hoverTimer = 0;
+  const sameHover = (a, b) => (a && b ? a.step === b.step && a.edge === b.edge : a === b);
   function hot(what) {
-    hovered = what;
-    markEdges();
+    win.clearTimeout(hoverTimer);
+    if (sameHover(what, hovered)) return;
+    hoverTimer = win.setTimeout(() => { hovered = what; markEdges(); }, what ? HOVER_MS : LEAVE_MS);
   }
 
   function markEdges() {
@@ -491,6 +503,8 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
         : Number(el.dataset.from) === focus.step || Number(el.dataset.to) === focus.step;
       el.classList.toggle("is-hot", lit);
     }
+    // Lit arrows draw over the faded ones they share runs with (bundled arrows overlap).
+    for (const g of overlaySvg.querySelectorAll(".flow-edge.is-hot")) overlaySvg.appendChild(g);
   }
 
   // ---- live data --------------------------------------------------------------------
@@ -529,6 +543,6 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
 
   return {
     design, data, elements() {},
-    dispose() { watchZoom.disconnect(); unbind(); canvas.dispose(); },
+    dispose() { win.clearTimeout(hoverTimer); watchZoom.disconnect(); unbind(); canvas.dispose(); },
   };
 }

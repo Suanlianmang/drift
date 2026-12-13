@@ -222,7 +222,9 @@
 .board {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  /* clip, not hidden: a hidden box is still a scroll container, and the browser may scroll it
+     (it did on a wide flow board), carrying the zoom pill and help button off screen. */
+  overflow: clip;
   touch-action: none;
   cursor: grab;
   /* A drag across the board never selects text (zoom pill, captions, labels); the sheet keeps it. */
@@ -1071,10 +1073,16 @@ path.conn {
 
 /* Arrow heads (flow.js heads()): sized by the stroke, so they stay screen-sized at any zoom. */
 #flow-head path { fill: var(--color-accent); }
+#flow-head-dim path { fill: var(--flow-dim); }
+
+/* The faded arrow colour: the accent mixed into the lane, so fading repaints a stroke colour and
+   never makes a group layer (opacity on hundreds of groups, or a transition, flashes the whole graph). */
+.board {
+  --flow-dim: color-mix(in srgb, var(--color-accent) 22%, var(--color-lane));
+}
 
 .flow-conn path.conn {
   stroke-width: calc(2px / var(--s, 1));
-  transition: opacity 0.15s, stroke-width 0.15s;
 }
 
 /* A wide invisible stroke under each arrow takes the hover. */
@@ -1089,13 +1097,13 @@ path.conn-hit {
   stroke-width: calc(3px / var(--s, 1));
 }
 
-/* A hovered or selected step, or a hovered arrow: its arrows stay, the rest fade back. */
-.flow-edge,
-.flow-edge-label {
-  transition: opacity 0.15s;
+/* A hovered or selected step, or a hovered arrow: its arrows stay (drawn on top, flow.js), the rest
+   fade back. No transition: see --flow-dim. */
+.board.flow-has-focus .flow-edge:not(.is-hot) path.conn {
+  stroke: var(--flow-dim);
+  marker-end: url(#flow-head-dim);
 }
 
-.board.flow-has-focus .flow-edge:not(.is-hot),
 .board.flow-has-focus .flow-edge-label:not(.is-hot) {
   opacity: 0.22;
 }
