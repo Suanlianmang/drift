@@ -222,33 +222,6 @@ def unset_param(element_id: int, name: str, db_path=None) -> dict | None:
     return removed
 
 
-def replace_scanned_params(element_id: int, params: dict[str, str], db_path=None) -> None:
-    """Overwrite every source='scan' param for an element from a fresh scan pass.
-
-    Manually 'set' params are left untouched — scanning never overwrites a
-    deliberate override.
-    """
-    assert isinstance(element_id, int) and element_id > 0, f"element_id must be positive int: {element_id!r}"
-    assert isinstance(params, dict), f"params must be a dict: {params!r}"
-
-    # One connection for the whole batch's reads, not one per param.
-    conn = get_db(db_path)
-    current_sources: dict[str, str | None] = {}
-    for name in params:
-        row = conn.execute(
-            "SELECT source FROM element_params WHERE element_id = ? AND name = ?", (element_id, name)
-        ).fetchone()
-        current_sources[name] = row["source"] if row is not None else None
-    conn.close()
-
-    for name, value in params.items():
-        if current_sources[name] is not None and current_sources[name] != "scan":
-            continue
-        if param_problem(name.strip(), str(value)):
-            continue  # a value that would break elements.css stays in the file only
-        set_param(element_id, name, value, source="scan", db_path=db_path)
-
-
 def param_history(element_id: int, name: str | None = None, db_path=None) -> list[dict]:
     """Return the param write history for an element, newest first."""
     assert isinstance(element_id, int) and element_id > 0, f"element_id must be positive int: {element_id!r}"

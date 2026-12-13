@@ -9,7 +9,6 @@ CREATE TABLE IF NOT EXISTS screens (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     name          TEXT NOT NULL,
     description   TEXT,
-    usage         TEXT,
     parent_id     INTEGER REFERENCES screens(id) ON DELETE SET NULL,
     selected_file TEXT,
     rationale     TEXT,
@@ -27,7 +26,6 @@ CREATE TABLE IF NOT EXISTS components (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     name          TEXT NOT NULL,
     description   TEXT,
-    usage         TEXT,
     selected_file TEXT,
     rationale     TEXT,
     hypothesis    TEXT,
@@ -44,10 +42,7 @@ CREATE TABLE IF NOT EXISTS flows (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     name          TEXT NOT NULL,
     description   TEXT,
-    usage         TEXT,
     rationale     TEXT,
-    hypothesis    TEXT,
-    focus         TEXT,
     needs_review  INTEGER NOT NULL DEFAULT 0,
     status        TEXT NOT NULL DEFAULT 'exploring'
                   CHECK(status IN ('exploring','approved','finalised')),
@@ -79,11 +74,7 @@ CREATE TABLE IF NOT EXISTS variants (
     component_id   INTEGER REFERENCES components(id) ON DELETE CASCADE,
     file           TEXT NOT NULL,
     label          TEXT,
-    ui_description TEXT,
-    notes          TEXT,
     rationale      TEXT,
-    flag           TEXT,
-    flag_reason    TEXT,
     created_at     TEXT DEFAULT (datetime('now')),
     screen_type_id INTEGER REFERENCES screen_types(id) ON DELETE RESTRICT,
     CHECK ((screen_id IS NOT NULL) + (component_id IS NOT NULL) = 1),
@@ -115,9 +106,8 @@ CREATE TABLE IF NOT EXISTS flow_edges (
 );
 CREATE INDEX IF NOT EXISTS idx_flow_edges_flow ON flow_edges(flow_id);
 
--- component_usage: manual links (origin='manual', file NULL) and
--- scanner-derived links (origin='scanned', file/variant_id set) coexist.
--- A surrogate key lets both kinds of row exist for the same pair.
+-- component_usage: scanner-derived links (origin='scanned', file set). The
+-- 'manual' origin is no longer written; a surrogate key keeps the table shape.
 CREATE TABLE IF NOT EXISTS component_usage (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     component_id INTEGER NOT NULL REFERENCES components(id) ON DELETE CASCADE,

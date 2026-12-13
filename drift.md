@@ -18,7 +18,7 @@ source ~/.zshrc 2>/dev/null || source ~/.bashrc 2>/dev/null || true
 
 ## Step 2 — Check project is initialized
 
-Run `drift screens list`. If it errors, run `drift init`. Every command and server start upgrades an older `.drift/design.db` after a backup to `.drift/design.db.bak-v<old>`; a failed step leaves it unchanged and names the step; a DB newer than drift is refused ("Update drift").
+Run `drift tree`. If it errors, run `drift init`. Every command and server start upgrades an older `.drift/design.db` after a backup to `.drift/design.db.bak-v<old>`; a failed step leaves it unchanged and names the step; a DB newer than drift is refused ("Update drift").
 
 ## Step 2.5 — Ensure server is running
 
@@ -33,7 +33,7 @@ Do not tell the user unless the server was just started. If started, run `drift 
 
 ## Step 3 — Orient
 
-Run `drift tree`: one-shot project overview; use it before touching anything. It replaces `screens list` / `components list` / `flows list`. Variations:
+Run `drift tree`: one-shot project overview; use it before touching anything. Variations:
 
 - `drift context` — project-wide reuse briefing (preferred defaults, elements, components, recent outcomes, in that order). Add `--new-screen "<description>"` to rank existing components as reuse candidates before building something new.
 - `drift tree --full` — use when resuming after a gap: adds rationale, all variants, and last 3 changes per item.
@@ -87,7 +87,7 @@ Before touching any HTML file, run `drift context --type screen|component|flow -
 
 Not optional. Generation without grounding is drift (the failure mode this tool is named after). If you cannot state the constraints and the test, reread the full `drift context --type T --id N` output first. If the context ends with `--- GENERATE AGAINST THIS ---`, that is a hard stop — respond to it before proceeding.
 
-Also check `drift components list` and `drift elements list`. Never reimplement a component or visual pattern that already exists as approved.
+Also check the components in `drift tree` and `drift elements list`. Never reimplement a component or visual pattern that already exists as approved.
 
 **First iteration rule:** If no HTML file exists yet for this item, skip context, write the HTML first, then run context on the next pass.
 
@@ -103,29 +103,28 @@ drift log --type screen|component|flow --id N [--outcome accepted|rejected|revis
 
 It prints the delta ID — use it later with `record-outcome`. Include `--outcome` whenever the result is known; this builds pattern memory.
 
-For structured deltas (from/to values or specific change types):
+For structured deltas (what changed, from and to values), add `--target`, `--from`, `--to` (`--from`/`--to` need `--target`); the message is the reason:
 
 ```bash
-drift screens change --id N --type layout|copy|color|spacing|interaction|other --target "element name" --from "previous value" --to "new value" --reason "why this change"
+drift log --type screen|component|flow --id N --target "element name" --from "previous value" --to "new value" "why this change"
 ```
 
 If it warns "target was changed N times before", check whether this was already tried and failed.
 
 Then take a screenshot (`drift screenshot --type screen --id N`, or `--variant-id N`; see CLI Reference and Screenshot options) and read it with the `Read` tool. Never report an iteration as done without seeing the actual output.
 
-`drift log` and `drift screenshot` both end with a `lint:` line. If it isn't `lint: clean`, run `drift lint --file <f>` and fix `var-fallback` / `unregistered-param` / `no-raw-hex` / `local-root-token` issues before reporting done. If screenshot warns the server isn't running, start `drift serve` and recapture. A `file://` capture has no drift params.
+`drift log` and `drift screenshot` both end with a `lint:` line. If it isn't `lint: clean`, run `drift lint --file <f>` and fix `var-fallback` / `unregistered-param` / `no-raw-hex` / `local-root-token` / `inline-override` / `no-raw-motion` / `weights` (more than 2 font weights) / `banned-phrase` (lorem ipsum, click here, todo, fixme) issues before reporting done. If screenshot warns the server isn't running, start `drift serve` and recapture. A `file://` capture has no drift params.
 
 ---
 
 ## Feedback, hypothesis, focus, and re-orientation
 
-**User gives feedback on a result** → record the outcome immediately. Find the delta ID from `drift context --type T --id N` or the line `drift log` printed. Outcomes are the project's memory: `drift screens record-outcome --delta-id N --outcome accepted|rejected|revised`.
+**User gives feedback on a result** → record the outcome immediately. Find the delta ID from `drift context --type T --id N` or the line `drift log` printed. Outcomes are the project's memory: `drift record-outcome --delta N --outcome accepted|rejected|revised`.
 
 **Hypothesis and focus** — set them when first working on an item or when the user states a goal:
 
 ```bash
-drift screens set-hypothesis --id N --hypothesis "what we believe and want to test"
-drift screens set-focus --id N --area "which part of the design to focus on"
+drift screens set --id N --hypothesis "what we believe and want to test" --focus "which part of the design to focus on"
 ```
 
 Hypothesis = what you're trying to prove. Focus = where to concentrate. If either is missing and there are 2+ variants or changes, ask the user for them before continuing.
@@ -143,16 +142,15 @@ Hypothesis = what you're trying to prove. Focus = where to concentrate. If eithe
 ```bash
 drift screens select-variant --variant-id N          # by ID
 drift screens select-variant --id N --file "f.html"  # by filename (when ID unknown)
-drift screens set-rationale --id N --rationale "why this variant won"
-drift screens set-status --id N --status approved
+drift screens set --id N --rationale "why this variant won" --status approved
 ```
 
-Rationale is mandatory before `set-status approved` (drift refuses without one); if missing, ask the user first. `select-variant` carries the chosen variant's own rationale onto the parent when the parent has none yet — pass `--rationale` to override.
+Rationale is mandatory before `--status approved` (drift refuses without one); if missing, ask the user first. `select-variant` carries the chosen variant's own rationale onto the parent when the parent has none yet — pass `--rationale` to override.
 
-**Finalising** — locked: drift refuses new variants, selections, field edits, `log`/`change` and flow edits until the status is set back to `approved` or `exploring` (rationale must already exist):
+**Finalising** — locked: drift refuses new variants, selections, field edits, `log` and flow edits until the status is set back to `approved` or `exploring` (rationale must already exist):
 
 ```bash
-drift screens set-status --id N --status finalised
+drift screens set --id N --status finalised
 ```
 
 Before finalising, check the design's empty, overflow, error and loading states.
@@ -182,35 +180,22 @@ drift context --new-screen "<description>"                   # + ranked componen
 drift context --type screen|component|flow --id N            # per-entity: state, everything tried, open questions
 
 # Screens / Components / Flows (same surface on all three, plus a few type-specific commands)
-drift screens list
-drift screens add --name "..." [--description "..."] [--usage "..."] [--file "file.html" [--screen-type NAME]]
-drift screens show --id N
-drift screens set-status --id N --status exploring|approved|finalised
-drift screens set-rationale --id N --rationale "..."
-drift screens set-description --id N --description "..."
-drift screens rename --id N --name "..."
+drift screens add --name "..." [--description "..."] [--file "file.html" [--screen-type NAME]]
+drift screens set --id N [--status exploring|approved|finalised] [--rationale "..."] [--description "..."] [--name "..."] [--hypothesis "..."] [--focus "..."]   # any combination, at least one; flows have no --hypothesis/--focus
 drift screens delete --id N
 drift screens set-parent --id N --parent N              # screens only
-drift components link --id N --screen N                 # components only
-drift components unlink --id N --screen N                # components only
 drift screens select-variant --variant-id N
 drift screens select-variant --id N --file "filename.html" [--rationale "..."]
 drift screens remove-variant --variant-id N
-drift screens move-variant --variant-id N --to N
 drift screens set-variant-type --variant-id N --screen-type NAME     # screens only
 drift screens set-na --id N --screen-type NAME           # screens only: no variant of this type needed
 drift screens clear-na --id N --screen-type NAME         # screens only
-drift screens set-hypothesis --id N --hypothesis "..."
-drift screens set-focus --id N --area "..."
 drift screens needs-review --id N
 drift screens clear-needs-review --id N
-drift screens change --id N --type T --target "..." --from "..." --to "..." [--reason "..."]
-drift screens record-outcome --delta-id N --outcome accepted|rejected|revised
 drift screens set-variant-rationale --variant-id N --rationale "..."
-drift screens flag-variant --variant-id N [--reason "..."]
-drift screens unflag-variant --variant-id N
 # (same surface for `components`; components also take --force on `add`. `flows` share the entity
-#  commands (add/show/set-status/rename/change/...) but have no variants: see Flows below)
+#  commands (add/set/delete/needs-review) but have no variants: see Flows below)
+drift record-outcome --delta N --outcome accepted|rejected|revised
 
 # Flows: steps (screens, a screen may appear more than once) joined by arrows
 drift flows add --name "Checkout"
@@ -219,7 +204,7 @@ drift flows arrow --from STEP --to STEP [--label "..."]     # re-run to change t
 drift flows rm-arrow --from STEP --to STEP
 drift flows move-step --step STEP --to K                     # K = place in the order, 1 = first
 drift flows rm-step --step STEP
-drift flows show --id N                                      # steps with ids, arrows with wiring per screen type, links with no arrow
+drift context --type flow --id N                             # steps with ids, arrows with wiring per screen type, links with no arrow
 
 # Element identities (data-drift="role/variant")
 drift scan [--force]
@@ -232,7 +217,6 @@ drift elements approve --key role/variant [--param P] [--scope element|role|glob
 drift elements unapprove --param P --scope element|role|global [--key role/variant]
 # unapprove --scope role also accepts a bare role for --key (e.g. --key button); approve needs role/variant (it copies that element's value)
 drift elements fork --from role/variant --variant V --reason "..."
-drift elements usage --key role/variant
 drift elements resolve --file f.html [--line N] [--var x] [--unresolved]
 # --var takes the bare name ("radius") or the dashed form ("--radius")
 drift elements delete --id N
@@ -246,9 +230,10 @@ drift screen-type list
 drift screen-type edit NAME [--name NEW] [--size WxH]
 drift screen-type rm NAME
 
-# Logging (lightweight, preferred over screens change)
+# Logging
 drift log --type screen|component|flow --id N [--outcome accepted|rejected|revised] "what changed and why"
 drift log --type screen|component|flow --id N --variant-id N [--outcome ...] "what changed and why"
+drift log --type screen|component|flow --id N --target "..." [--from "..." --to "..."] "why this change"
 
 # Shared
 drift add-variant --type screen|component --id N --file "file.html" [--label "..."] [--rationale "..."] [--screen-type NAME]
@@ -260,13 +245,13 @@ drift screenshot --type screen --id N --class ".selector:classname"             
 drift screenshot --type screen --id N --js "document.querySelector(...).classList.add('expanded')"
 drift screenshot --route elements                  # capture a dashboard page (server must be running)
 drift screenshot --route "#/elements?key=button/primary"
-drift serve [--port N]             # per project; auto-picks a free port from N (default 7842) up
+drift serve [--port N]             # per project; auto-picks a free port from N (default 7842) up; runs in the foreground (blocks)
 drift serve --status               # this project's URL, or "not running" (exit 1); `drift --json serve --status` gives {state, port, pid}
 drift serve --stop
-drift serve --restart
+drift serve --restart             # stops the running server, then serves in the foreground like `drift serve`
 drift update
 
-# --json is a root option, placed before the command: drift --json screens show --id 1
+# --json is a root option, placed before the command: drift --json context --type screen --id 1
 ```
 
 ## Screenshot options
@@ -292,7 +277,7 @@ Nav order: **Elements → Components → Screens → Flows** — systems before 
 
 - **Elements** page: one board, tiles grouped by kind; the pill filters them (all, drifted, proposed, unused). Click an element for its sheet: edit, add or remove values (typing repaints the tile and the previews), approve one value or all for this element, its role or globally, undo an approval, fork or delete it (⋯), see where it is used (each screen or component by name, with live previews of the files) and its value history. With nothing selected (`I`), the sheet shows the role and global defaults every element inherits and a form for a new element.
 - **Components** page: one board, a lane per component with its variants as live frames (hover, press, type inside them). Click a caption for the variant's sheet, a lane or its name for the component's. Drag a caption to move that variant (the others are pushed aside; positions are saved); drag a lane to reorder components. Tidy (`T`) lines each lane up in one row, `⇧T` returns to creation order. The variant sheet's Styles section lists the elements that variant uses, with their params editable in place: typing repaints every frame, leaving the field saves. Values written straight into the file are not listed. Below it: Differences from the chosen variant (each changed style, element by element), States (rest, hover, focus, pressed, disabled side by side, flagged "no style" when the file has none for a state) and Widths (the page at 320, 600 and 960 px). `B` cycles the frame background: the page as designed, light, dark, checkerboard. The Structure section's screens and components link to their boards.
-- **Flows** page: one board per flow, a lane per screen type (smallest first); each step shows its screen's chosen variant when it is of that type, else that type's first, else a "missing" box. A screen placed twice is two steps, the later marked "again". Arrows are solid when the from-step's file links `/screen/<to>` for that type, dashed amber when not ("not wired"); links in a file that no arrow covers hang under the step ("off flow" / "no arrow"). Drag a step's handle (right edge) onto another step to draw an arrow; click an arrow for its sheet (wiring per file, label, remove). A step's sheet (its ⓘ) lists its arrows and stray links (Draw arrow / Add as step), Play from here, Open screen; ⋯ moves or removes the step. `+ Step` adds a screen after the selected step (or last). `P` / Play opens the flow in a new tab: the real pages at the type's size, their `/screen/` links move along the arrows, a link to a screen outside the flow says "off flow", and the bar offers the arrows the page does not wire yet, the screen type, Back and Restart.
+- **Flows** page: one board per flow, a lane per screen type (smallest first); each step shows its screen's chosen variant when it is of that type, else that type's first, else a "missing" box. A screen placed twice is two steps, the later marked "again". Arrows are solid when the from-step's file links `/screen/<to>` for that type, dashed amber when not ("not wired"); links in a file that no arrow covers hang under the step ("off flow" / "no arrow"). Drag a step's handle (right edge) onto another step to draw an arrow; click an arrow for its sheet (wiring per file, label, remove). A step's sheet (click its caption) lists its arrows and stray links (Draw arrow / Add as step), Play from here, Open screen; ⋯ moves or removes the step. `+ Step` adds a screen after the selected step (or last). `P` / Play opens the flow in a new tab: the real pages at the type's size, their `/screen/` links move along the arrows, a link to a screen outside the flow says "off flow", and the bar offers the arrows the page does not wire yet, the screen type, Back and Restart.
 - Design file edits live-reload the page.
 
 ---
@@ -301,7 +286,7 @@ Nav order: **Elements → Components → Screens → Flows** — systems before 
 
 Design happens at the screen level. Extract a component only when the same UI pattern is confirmed in 2+ approved or finalised screens; registering earlier fights the preview mechanics and yields fragments with no benefit. Component registrations are approved pattern records plus agent style reference, not speculative extractions.
 
-The CLI enforces this: `drift components add --name "..."` is blocked if <2 approved/finalised screens; `--force` bypasses the guard. `drift tree` flags components with fewer than 2 linked screens as `[speculative]`, `drift components list` shows a reuse count, and `drift context --type component --id N` prints the rule every pass.
+The CLI enforces this: `drift components add --name "..."` is blocked if <2 approved/finalised screens; `--force` bypasses the guard. `drift tree` marks components used in fewer than 2 screens `⚠ speculative — not confirmed in 2+ screens`, `drift tree` names the screens each component is used in, and `drift context --type component --id N` prints the rule every pass.
 
 ## Component reuse (server-side include)
 
@@ -311,7 +296,7 @@ Screen variants can reference shared components instead of copy-pasting HTML/CSS
 <link rel="drift-component" href="compose.html">
 ```
 
-The server inlines the referenced file at serve time (board frames, `drift screenshot`). Components can nest up to 10 levels deep. A missing file becomes an HTML comment. Use it only when reuse is confirmed (see late extraction rule). When writing new variants, check `drift components list` and reference approved components instead of reimplementing.
+The server inlines the referenced file at serve time (board frames, `drift screenshot`). Components can nest up to 10 levels deep. A missing file becomes an HTML comment. Use it only when reuse is confirmed (see late extraction rule). When writing new variants, check the components in `drift tree` and reference approved components instead of reimplementing.
 
 ## Inter-screen navigation
 
@@ -324,7 +309,7 @@ Link screens by ID with `/screen/<id>`. The server resolves it to the currently 
 
 `/screen/<id>?type=mobile` serves that screen type's variant instead (the chosen one when it is of that type, else the type's first). Requires the server running. 404 if no screen matches the ID or the screen has no variants (of that type).
 
-Flows check these links: an arrow is "wired" for a screen type when the from-step's file for that type contains `/screen/<to-screen id>` (component includes counted). Wire every arrow before finalising a flow; `drift flows show --id N` lists the ones that are not.
+Flows check these links: an arrow is "wired" for a screen type when the from-step's file for that type contains `/screen/<to-screen id>` (component includes counted). Wire every arrow before finalising a flow; `drift context --type flow --id N` lists the ones that are not.
 
 ---
 

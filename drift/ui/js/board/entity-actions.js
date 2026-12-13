@@ -54,12 +54,6 @@ export function entityActions(type, entity, { api, win = window, navigate, onBoa
     return rows;
   }
 
-  async function linkRows() {
-    const linked = new Set((entity.used_in || []).map((s) => s.id));
-    const free = (await api.listScreens()).filter((s) => !linked.has(s.id));
-    return free.map((s) => ({ label: s.name, key: `link:${s.id}`, action: attempt("link screen", () => api.linkScreen(type, id, s.id)) }));
-  }
-
   const safeRows = (fn, verb) => async () => {
     try {
       return await fn();
@@ -85,7 +79,6 @@ export function entityActions(type, entity, { api, win = window, navigate, onBoa
     { label: "Rename", key: "rename", action: attempt("rename", rename) },
     { label: "Edit description", key: "description", action: attempt("update description", describe) },
     type === "screen" ? { label: "Set parent", key: "parent", submenu: safeRows(parentRows, "list screens") } : null,
-    type === "component" ? { label: "Link a screen", key: "link", submenu: safeRows(linkRows, "list screens") } : null,
     "sep",
     { group: "Status" },
     ...STATUSES.map((s) => ({

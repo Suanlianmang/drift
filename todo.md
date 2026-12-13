@@ -34,7 +34,8 @@
 ### P5 UI overlaps
 - [x] Components caption pill overlaps next name (captions clamp to frame + gap, name ellipsizes)
 - [x] Elements group heads overlap tiles with sheet open (`.kind-head` top)
-- [ ] Elements: tile meta line touches the next row's caption below ~70% zoom (rowGap 70 world px); more row gap, or hide meta when zoomed out?
+- [x] Elements: tile meta line touched the next row's caption below ~85% zoom: rowGap 96, meta fades out below 62%
+- [x] `elements list` / `show` crashed (KeyError `status`, left over from P4 dropping `elements.status`)
 - [x] Long tile titles overflow (`.tile-cap`)
 - [x] Flow step names truncated by invisible `.cap-tools`
 - [x] Help card covers top pill at 1024x768 (capped height, scrolls)
@@ -52,10 +53,10 @@
 - [x] button/primary sample text contrast; mobile flow lane has no names; diff rows repeat role
 
 ### P7 drift.md ↔ code
-- [ ] `tree --full` promises variants + last 3 changes (only rationale today)
-- [ ] Inline `style="--x"` override: lint check promised, scan imports it instead
-- [ ] Lint list missing `no-raw-motion`, `weights`, `banned-phrase`; `serve --restart` blocks; `[speculative]` wording; reuse count
-- [ ] README says drift produces `system.md` decisions — it doesn't; `docs/notes/constraints-and-conditions.md` stale
+- [x] `tree --full`: rationale, every variant, last 3 changes, for screens, components and flows
+- [x] Inline `style="--x"` override: scan no longer imports it into the element; lint flags it (`inline-override`) and suggests a fork
+- [x] Lint list missing `no-raw-motion`, `weights`, `banned-phrase`; `serve --restart` blocks; `[speculative]` wording; reuse count
+- [x] README says drift produces `system.md` decisions — it doesn't; `docs/notes/constraints-and-conditions.md` stale (now marked stale with what changed)
 
 ### P8 Feature cuts (owner decides)
 - [ ] Merge six `set-*` into one `set`; `change` into `log`; 3× `record-outcome` into one; `show` into `context`; `resolve` into `lint`
@@ -73,10 +74,10 @@ Hints, alignment, missing pieces on list board and detail page.
 - [x] Elements — help wording
 
 ## Open decisions
-- [ ] Two ⓘ icons on a board: top-bar Info (board details, `I`) and frame-caption Details (that variant). Now distinct jobs; decide whether the frame one stays, gets its own icon, or goes
+- [x] Two ⓘ icons on a board: frame-caption Details removed (caption click opens the sheet); top-bar Info stays
 - [ ] Phone: top-bar Info / `I` still shows the selected variant (phone sheet is selection-first); align with desktop or keep
-- [ ] Elements list tile: "other" kind preview prints the params, and the meta line repeats them; drop one
-- [ ] Element sheet: params shown twice (sample block above the inputs) for "other" kind
+- [x] Elements list tile: when the preview prints raw params, the meta line drops them
+- [x] Element sheet: a sample that only prints raw params is hidden (the inputs list them)
 
 ## Planned features (each needs a design talk first)
 - [ ] Constraint spec per screen: target viewport, device, context
@@ -87,7 +88,7 @@ Hints, alignment, missing pieces on list board and detail page.
 - [ ] Playwright MCP so Claude can inspect the served UI itself
 
 ## Housekeeping
-- [ ] Stray old server on port 7842 against `/tmp/drift-dev`, not tracked by `drift serve --stop`; still on old code
+- [x] Stray old server on port 7842 stopped
 - [ ] `CLAUDE.md` is gitignored, so the hints convention and test count live on this machine only; decide whether to track it
 
 ## Done (this round)

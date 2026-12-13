@@ -3,7 +3,7 @@
 // the page's real height is known.
 
 import { h } from "/ui/js/dom.js";
-import { externalIcon, infoIcon } from "/ui/js/icons.js";
+import { externalIcon } from "/ui/js/icons.js";
 import { FRAME_W, MIN_H, START_H } from "/ui/js/board/layout.js";
 import { contentBox } from "/ui/js/board/content-box.js";
 
@@ -18,7 +18,7 @@ import { contentBox } from "/ui/js/board/content-box.js";
 // live: the page is interactive (hover, press, focus, typing work inside it) instead of a picture; the
 // frame carries class "live" and the owner selects it through its caption.
 // sizeNote: a string turns the caption into mock B's .cap (name, size, Chosen pill); "" leaves the size out.
-// tools: {onOpen, onDetails} adds two small icon buttons after the caption, shown on hover and when selected.
+// tools: {onOpen} adds an Open-in-new-tab button after the caption, shown on hover and when selected (a caption click opens the sheet).
 export function createFrame({
   id, file, caption, onMeasured, width = FRAME_W, height = START_H, empty = false, na = false, fixed = false, fit = false, live = false, sizeNote = null, tools = null,
 }) {
@@ -39,7 +39,6 @@ export function createFrame({
     // data-canvas-ignore: a press on the buttons neither drags the frame nor pans the board.
     const toolBox = tools && h("span", { class: "cap-tools", "data-canvas-ignore": "" }, [
       h("button", { type: "button", class: "cap-tool", "data-tip": "Open in new tab", "data-key": "\u21b5", "data-tip-place": "above", "aria-label": "Open in new tab", onclick: tools.onOpen }, externalIcon()),
-      h("button", { type: "button", class: "cap-tool", "data-tip": "Details", "data-tip-place": "above", "aria-label": "Details", onclick: tools.onDetails }, infoIcon()),
     ]);
     cap.replaceChildren(...(sizeNote === "" ? [name] : [name, h("span", { class: "cap-size" }, sizeNote)]), ...(toolBox ? [toolBox] : []));
     // The pill is in the caption only while chosen, so an unchosen caption reads as its name.

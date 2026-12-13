@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from drift.analysis import var_scope
-from drift.analysis.css import find_raw_hex, find_root_custom_properties, regions
-from drift.analysis.scan import attribute_values
+from drift.analysis.css import find_raw_hex, find_root_custom_properties, parse_custom_properties, regions
+from drift.analysis.scan import attribute_values, scan_html
 from drift.analysis.var_scope import ParamsByKey, ScopeReport, VarScope
 
 _RE_FONT_WEIGHT = re.compile(r'font-weight\s*:\s*([0-9]{3}|normal|bold)', re.IGNORECASE)
@@ -55,6 +55,22 @@ def check_no_raw_motion(text: str, file: str) -> list[LintIssue]:
             if float(re.sub(r'[a-z]+$', '', dur, flags=re.IGNORECASE)) == 0:
                 continue
             issues.append(LintIssue("no-raw-motion", file, f"raw duration {dur!r} in transition/animation — use var(--<name>-duration) from the motion element"))
+    return issues
+
+
+def check_inline_override(text: str, file: str) -> list[LintIssue]:
+    """Flag style="--x:..." on a data-drift element: a per-instance override of the identity's params."""
+    issues = []
+    for occ in scan_html(text).elements:
+        params = parse_custom_properties(occ.inline_style) if occ.inline_style else {}
+        if not params:
+            continue
+        decls = "; ".join(f"--{k}: {v}" for k, v in params.items())
+        issues.append(LintIssue(
+            "inline-override", file,
+            f"inline {decls!r} on {occ.key} overrides the element for this instance only — fork it instead: "
+            f"drift elements fork --from {occ.key} --variant <name> --reason \"...\"",
+        ))
     return issues
 
 
@@ -283,5 +299,6 @@ def run_all(
     issues += check_weights(text, file)
     issues += check_banned_phrase(text, file)
     issues += check_local_root_tokens(text, file)
+    issues += check_inline_override(text, file)
     issues += check_no_raw_motion(text, file)
     return issues

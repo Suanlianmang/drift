@@ -124,71 +124,40 @@ def _format_entity_summary(item: dict, entity_type: str) -> list[str]:
     return lines
 
 
-def _format_entity_list(result: dict) -> list[str]:
-    entity_type = result["entity_type"]
-    items = result["items"]
-    lines = [f"=== {entity_type.upper()}S ({len(items)}) ==="]
-    for item in items:
-        lines += _format_entity_summary(item, entity_type)
-    return lines
-
-
-def _format_entity_detail(result: dict) -> list[str]:
-    item = result["item"]
-    entity_type = result["entity_type"]
-    lines = [f"#{item['id']} [{entity_type}] {item['name']}"]
-    lines.append(f"  Status:      {item['status']}")
-    if item.get("parent_id"):
-        lines.append(f"  Parent:      #{item['parent_id']}")
-    if item.get("children"):
-        lines.append(f"  Children:    {', '.join(f'#{c}' for c in item['children'])}")
-    for field, label in (("description", "Description"), ("usage", "Usage"), ("selected_file", "Selected"),
-                          ("rationale", "Rationale"), ("hypothesis", "Hypothesis"), ("focus", "Focus")):
-        if item.get(field):
-            lines.append(f"  {label + ':':<13}{item[field]}")
-    if item.get("needs_review"):
-        lines.append("  Needs review: yes")
-    if item.get("used_in"):
-        lines.append(f"  Used in:     {', '.join(s['name'] for s in item['used_in'])}")
-    lines.append(f"  Created:     {item['created_at']}")
-    lines.append(f"  Updated:     {item['updated_at']}")
-    if entity_type == "flow":
-        lines += _flow_graph_lines(item)
-
-    variants = item.get("variants", [])
-    if variants:
-        lines.append(f"  Variants ({len(variants)}):")
-        for v in variants:
-            marker = _selected_marker(v, item.get("selected_file"))
-            label = f" [{v['label']}]" if v.get("label") else ""
-            lines.append(f"      {marker} #{v['id']} {v['file']}{label}")
-            if v.get("ui_description"):
-                lines.append(f"          {v['ui_description']}")
-            if v.get("notes"):
-                lines.append(f"          Notes: {v['notes']}")
-            if v.get("rationale"):
-                lines.append(f"          Rationale: {v['rationale']}")
-            if v.get("flag"):
-                reason = f" — {v['flag_reason']}" if v.get("flag_reason") else ""
-                lines.append(f"          Flag: {v['flag']}{reason}")
-    elif entity_type != "flow":
-        lines.append("  Variants: (none)")
-    return lines
-
-
 def _render_screen_line(screen: dict, indent: int, full: bool) -> list[str]:
     prefix, sub = "  " * indent, "  " * (indent + 1)
     variants = screen.get("variants", [])
-    n_flagged = sum(1 for v in variants if v.get("flag"))
     file_str = f"  ● {screen['selected_file']}" if screen.get("selected_file") else ""
-    var_str = f"  ({len(variants)} variant{'s' if len(variants) != 1 else ''}{f', {n_flagged} flagged' if n_flagged else ''})" if variants else ""
+    var_str = f"  ({len(variants)} variant{'s' if len(variants) != 1 else ''})" if variants else ""
     lines = [f"{prefix}#{screen['id']}  [{screen['status']}]  {screen['name']}{file_str}{var_str}"]
     if screen.get("hypothesis"):
         lines.append(f"{sub}Hypothesis: {screen['hypothesis']}")
     if screen.get("needs_review"):
         lines.append(f"{sub}needs-review")
-    if full and screen.get("rationale"):
-        lines.append(f"{sub}Rationale: {screen['rationale']}")
+    if full:
+        lines += _full_lines(screen, sub)
+    return lines
+
+
+def _change_line(d: dict) -> str:
+    date_str = (d.get("created_at") or "")[:10]
+    change = f"{d.get('from_val') or ''!r} → {d.get('to_val') or ''!r}" if (d.get("from_val") or d.get("to_val")) else ""
+    target = f"{d.get('target') or ''}: {change}" if change else (d.get("target") or "")
+    head = "  ".join(x for x in (date_str, d["type"], target) if x)
+    reason = f" — {d['reason']}" if d.get("reason") else ""
+    outcome = f" [{d['outcome_type']}]" if d.get("outcome_type") else ""
+    return f"{head}{reason}{outcome}"
+
+
+def _full_lines(item: dict, sub: str, variants: bool = True) -> list[str]:
+    """`tree --full` extras for one item: rationale, every variant, the last 3 changes."""
+    lines = [f"{sub}Rationale: {item['rationale']}"] if item.get("rationale") else []
+    if variants:
+        lines += [_format_variant_line(v, item.get("selected_file"), sub) for v in item.get("variants", [])]
+    changes = item.get("recent_changes") or []
+    if changes:
+        lines.append(f"{sub}Last changes:")
+        lines += [f"{sub}  {_change_line(d)}" for d in changes]
     return lines
 
 
@@ -235,6 +204,8 @@ def _format_tree(result: dict) -> list[str]:
     if result["components"]:
         for c in result["components"]:
             lines += [f"  {l}" for l in _format_entity_summary(c, "component")]
+            if full:  # the summary already lists the variants
+                lines += _full_lines(c, "        ", variants=False)
     else:
         lines.append("  (none)")
 
@@ -243,6 +214,8 @@ def _format_tree(result: dict) -> list[str]:
     if result["flows"]:
         for f in result["flows"]:
             lines += [f"  {l}" for l in _format_entity_summary(f, "flow")]
+            if full:
+                lines += _full_lines(f, "        ", variants=False)
     else:
         lines.append("  (none)")
     return lines
@@ -274,8 +247,20 @@ def _format_context(result: dict) -> list[str]:
 
     review = "yes" if item.get("needs_review") else "no"
     lines.append(f"Status: {item['status']}  |  Needs review: {review}")
+    if item.get("parent_id"):
+        lines.append(f"Parent: #{item['parent_id']}")
+    if item.get("children"):
+        lines.append(f"Children: {', '.join(f'#{c}' for c in item['children'])}")
+    for field, label in (("description", "Description"), ("rationale", "Rationale")):
+        if item.get(field):
+            lines.append(f"{label}: {item[field]}")
     if item.get("selected_file"):
         lines.append(f"Selected: {item['selected_file']}")
+    if item.get("used_in"):
+        lines.append(f"Used in: {', '.join(s['name'] for s in item['used_in'])}")
+    if item.get("components"):
+        lines.append(f"Components: {', '.join(c['name'] for c in item['components'])}")
+    lines.append(f"Created: {item['created_at']}  |  Updated: {item['updated_at']}")
 
     coverage = _coverage_line(item.get("lanes")) if entity_type == "screen" else None
     if coverage:
@@ -289,8 +274,9 @@ def _format_context(result: dict) -> list[str]:
         for v in variants:
             marker = _selected_marker(v, item.get("selected_file"))
             label_str = f"  [{v['label']}]" if v.get("label") else ""
-            flag_str = f"  — {v['flag']}: {v.get('flag_reason') or ''}" if v.get("flag") else ""
-            lines.append(f"  {marker} {v['file']}{label_str}{flag_str}")
+            lines.append(f"  {marker} #{v['id']} {v['file']}{label_str}")
+            if v.get("rationale"):
+                lines.append(f"        Rationale: {v['rationale']}")
     else:
         lines += ["", "VARIANTS (0):", "  (none)"]
 
@@ -328,13 +314,13 @@ def _format_elements_list(result: dict) -> list[str]:
     lines = [f"=== ELEMENTS ({len(result['items'])}) ==="]
     for el in result["items"]:
         params = ", ".join(f"{k}={v}" for k, v in el["params"].items()) or "(no params)"
-        lines.append(f"  #{el['id']} {el['key']}  [{el['status']}/{el['origin']}]  {params}")
+        lines.append(f"  #{el['id']} {el['key']}  [{el['origin']}]  {params}")
     return lines
 
 
 def _format_element_detail(result: dict) -> list[str]:
     el = result["item"]
-    lines = [f"#{el['id']} {el['key']}  [{el['status']}/{el['origin']}]"]
+    lines = [f"#{el['id']} {el['key']}  [{el['origin']}]"]
     if el.get("parent_id"):
         lines.append(f"  Forked from: #{el['parent_id']} — {el.get('fork_reason') or ''}")
     lines.append(f"  Approve count: {el['approve_count']}")
@@ -357,8 +343,6 @@ def _format_lines(result: dict) -> list[str]:
 _FORMATTERS = {
     "message": _format_message,
     "error": _format_message,
-    "entity_list": _format_entity_list,
-    "entity_detail": _format_entity_detail,
     "flow_graph": _format_flow_graph,
     "tree": _format_tree,
     "context": _format_context,

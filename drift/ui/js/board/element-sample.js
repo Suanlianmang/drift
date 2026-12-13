@@ -98,10 +98,18 @@ function nonEmpty(nodes, params) {
   return fallback.length ? fallback : [h("span", { class: "sample-row" }, "no params set")];
 }
 
+// True when the sample has no picture for these params and prints them as raw rows instead.
+export function printsParams(el, kind) {
+  if (!Object.keys(el.params).length) return false;
+  if (kind === "other" && specimen(el.params, el.role)) return false;
+  return !body(el.params, kind).length;
+}
+
 export function elementSample(el, kind) {
   const special = kind === "other" ? specimen(el.params, el.role) : null;
   const nodes = special ? [special] : nonEmpty(body(el.params, kind), el.params);
-  const root = h("div", { class: `element-sample sample-${special ? "specimen" : kind}` }, nodes);
+  const rowsOnly = !special && printsParams(el, kind);
+  const root = h("div", { class: `element-sample sample-${special ? "specimen" : kind}${rowsOnly ? " sample-rows" : ""}` }, nodes);
   for (const [name, value] of Object.entries(el.params)) root.style.setProperty(`--${name}`, value);
   return root;
 }

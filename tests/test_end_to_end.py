@@ -172,7 +172,7 @@ class EndToEnd(unittest.TestCase):
         status, body = self._request("PUT", f"{base}/api/screens/order", {"ids": [3, 2, 1]})
         self.assertEqual((status, body), (200, {"ok": True}))
         self.assertEqual(names(), ["Three", "Two", "One"])
-        self.assertEqual(json.loads(self.drift("--json", "screens", "list"))[0]["name"], "Three")
+        self.assertEqual(json.loads(self.drift("--json", "tree"))["screens"][0]["name"], "Three")
 
         # A new screen has no sort_order yet, so it appends after the ordered ones.
         self.drift("screens", "add", "--name", "Four")

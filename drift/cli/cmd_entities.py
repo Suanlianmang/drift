@@ -2,29 +2,24 @@
 cli/cmd_entities.py — screens / components / flows subcommands.
 
 entity_app() builds the same command surface for each entity type
-(list/add/show/set-status/...), plus a couple of type-specific commands
-(set-parent and set-variant-type on screens; link/unlink on components; steps and
-arrows on flows, which have no variants).
+(add/set/needs-review/delete/...), plus a couple of type-specific commands
+(set-parent and set-variant-type on screens; steps and arrows on flows,
+which have no variants).
 """
 
 import inspect
-from typing import Literal, get_args
+from typing import Literal
 
 import typer
 
 from drift.cli.common import command, error, group, lines, message, place_design_file, variant_id_option
-from drift.db import deltas as deltas_db
 from drift import flows as flow_view
 from drift.db import entities as entities_db
 from drift.db import flows as flows_db
 from drift.db import screen_types as screen_types_db
 from drift.db import variants as variants_db
-from drift.db.deltas import VALID_OUTCOME_TYPES
 
 Status = Literal["exploring", "approved", "finalised"]
-DeltaType = Literal["layout", "copy", "color", "spacing", "interaction", "other"]
-Outcome = Literal["accepted", "rejected", "revised"]
-assert set(get_args(Outcome)) == set(VALID_OUTCOME_TYPES), "Outcome must match db.deltas.VALID_OUTCOME_TYPES"
 
 _ID = typer.Option(..., "--id")
 
@@ -68,16 +63,10 @@ def entity_app(entity_type: str) -> typer.Typer:
             return _not_found(entity_type, entity_id)
         return message(f"{title} #{item['id']} {suffix.format(**item)}", item)
 
-    @command(app, "list", help=f"List all {group_name}")
-    def list_() -> dict:
-        items = entities_db.list_entities(entity_type)
-        return {"kind": "entity_list", "entity_type": entity_type, "items": items, "data": items}
-
     @command(app, "add", help=f"Create a new {entity_type}")
     def add(
         name: str = typer.Option(..., "--name"),
         description: str | None = typer.Option(None, "--description"),
-        usage: str | None = typer.Option(None, "--usage"),
         file: str | None = typer.Option(None, "--file", hidden=entity_type == "flow", help="First variant file (optional)"),
         screen_type: str | None = typer.Option(
             None, "--screen-type", hidden=entity_type != "screen",
@@ -101,7 +90,7 @@ def entity_app(entity_type: str) -> typer.Typer:
                 stored, file_lines = place_design_file(file)
             except ValueError as exc:
                 return error(str(exc))
-        item = entities_db.create_entity(entity_type, name, description, usage)
+        item = entities_db.create_entity(entity_type, name, description)
         out = [f"Created {entity_type} #{item['id']}: {item['name']}"]
         if stored:
             variant = variants_db.create_variant(entity_type, item["id"], stored, label="v1", screen_type_id=screen_type_id)
@@ -112,38 +101,26 @@ def entity_app(entity_type: str) -> typer.Typer:
             run_scan()
         return lines(out, item)
 
-    @command(app, "show", help=f"Show full {entity_type} detail")
-    def show(id: int = _ID) -> dict:
-        item = entities_db.get_entity(entity_type, id)
-        if item is None:
-            return _not_found(entity_type, id)
-        if entity_type == "flow":
-            item = flow_view.checked(item)
-        return {"kind": "entity_detail", "entity_type": entity_type, "item": item, "data": item}
-
-    @command(app, "set-status", help="Update status")
-    def set_status(id: int = _ID, status: Status = typer.Option(..., "--status")) -> dict:
-        return update(id, "status → {status}", status=status)
-
-    @command(app, "set-rationale", help="Set rationale")
-    def set_rationale(id: int = _ID, rationale: str = typer.Option(..., "--rationale")) -> dict:
-        return update(id, "rationale updated.", rationale=rationale)
-
-    @command(app, "set-description", help="Update description")
-    def set_description(id: int = _ID, description: str = typer.Option(..., "--description")) -> dict:
-        return update(id, "description updated.", description=description)
-
-    @command(app, "rename", help="Rename")
-    def rename(id: int = _ID, name: str = typer.Option(..., "--name")) -> dict:
-        return update(id, "renamed to: {name}", name=name)
-
-    @command(app, "set-hypothesis", help="Set working hypothesis")
-    def set_hypothesis(id: int = _ID, hypothesis: str = typer.Option(..., "--hypothesis")) -> dict:
-        return update(id, "hypothesis updated.", hypothesis=hypothesis)
-
-    @command(app, "set-focus", help="Set attention focus area")
-    def set_focus(id: int = _ID, area: str = typer.Option(..., "--area")) -> dict:
-        return update(id, "focus updated.", focus=area)
+    @command(app, "set", help=f"Update a {entity_type}: any of --status/--rationale/--description/--name"
+                              + ("" if entity_type == "flow" else "/--hypothesis/--focus"))
+    def set_fields(
+        id: int = _ID,
+        status: Status | None = typer.Option(None, "--status"),
+        rationale: str | None = typer.Option(None, "--rationale"),
+        description: str | None = typer.Option(None, "--description"),
+        name: str | None = typer.Option(None, "--name"),
+        hypothesis: str | None = typer.Option(None, "--hypothesis", hidden=entity_type == "flow"),
+        focus: str | None = typer.Option(None, "--focus", hidden=entity_type == "flow"),
+    ) -> dict:
+        given = {"status": status, "rationale": rationale, "description": description, "name": name,
+                 "hypothesis": hypothesis, "focus": focus}
+        fields = {key: value for key, value in given.items() if value is not None}
+        if not fields:
+            return error("give at least one of --status, --rationale, --description, --name"
+                         + ("" if entity_type == "flow" else ", --hypothesis, --focus") + ".")
+        if entity_type == "flow" and ("hypothesis" in fields or "focus" in fields):
+            return error("flows have no hypothesis or focus.")
+        return update(id, "updated: " + ", ".join(fields), **fields)
 
     @command(app, "needs-review", help="Mark for human review")
     def needs_review(id: int = _ID) -> dict:
@@ -158,14 +135,6 @@ def entity_app(entity_type: str) -> typer.Typer:
         if not entities_db.delete_entity(entity_type, id):
             return _not_found(entity_type, id)
         return message(f"{title} #{id} deleted.", {"deleted": True})
-
-    @command(app, "record-outcome", help="Record outcome on a delta")
-    def record_outcome(delta_id: int = typer.Option(..., "--delta-id"),
-                       outcome: Outcome = typer.Option(..., "--outcome")) -> dict:
-        delta = deltas_db.update_delta_outcome(delta_id, outcome)
-        if delta is None:
-            return error(f"Delta {delta_id} not found.")
-        return message(f"Delta #{delta_id} outcome recorded.", delta)
 
     if entity_type != "flow":
         @command(app, "select-variant", help="Set variant as selected")
@@ -218,42 +187,10 @@ def entity_app(entity_type: str) -> typer.Typer:
             v = variants_db.update_variant(variant_id, rationale=rationale)
             return message(f"{title} variant #{v['id']} rationale updated.", v)
 
-        @variant_command("flag-variant", "Flag a variant as needs-revision")
-        def flag_variant(variant_id: int = variant_id_option(required=True),
-                         reason: str | None = typer.Option(None, "--reason")) -> dict:
-            v = variants_db.update_variant(variant_id, flag="needs-revision", flag_reason=reason)
-            return message(f"{title} variant #{v['id']} flagged: needs-revision", v)
-
-        @variant_command("unflag-variant", "Clear flag on a variant")
-        def unflag_variant(variant_id: int = variant_id_option(required=True)) -> dict:
-            v = variants_db.update_variant(variant_id, flag=None, flag_reason=None)
-            return message(f"{title} variant #{v['id']} unflagged.", v)
-
         @variant_command("remove-variant", "Delete a variant")
         def remove_variant(variant_id: int = variant_id_option(required=True)) -> dict:
             variants_db.delete_variant(variant_id)
             return message(f"{title} variant #{variant_id} removed.", {"deleted": True})
-
-        @variant_command("move-variant", "Move a variant to a different parent")
-        def move_variant(variant_id: int = variant_id_option(required=True), to_id: int = typer.Option(..., "--to")) -> dict:
-            v = variants_db.move_variant(variant_id, to_id)
-            return message(f"{title} variant #{v['id']} moved to #{to_id}.", v)
-
-    @command(app, "change", help="Record a design change delta")
-    def change(
-        id: int = _ID,
-        type: DeltaType = typer.Option(..., "--type"),
-        target: str = typer.Option(..., "--target"),
-        from_val: str | None = typer.Option(None, "--from"),
-        to_val: str | None = typer.Option(None, "--to"),
-        reason: str | None = typer.Option(None, "--reason"),
-    ) -> dict:
-        prior = [d for d in deltas_db.list_deltas(entity_type, id) if d.get("target") == target]
-        warn = (f"Warning: target \"{target}\" was changed {len(prior)} time(s) before — check for regressions.\n"
-                if prior else "")
-        delta = deltas_db.add_delta(entity_type=entity_type, entity_id=id, type=type, target=target,
-                                    from_val=from_val, to_val=to_val, reason=reason)
-        return message(f"{warn}Recorded change on {entity_type} #{id}: {type} on \"{target}\" (delta #{delta['id']})", delta)
 
     if entity_type == "screen":
         @variant_command("set-variant-type", "Give a screen variant another screen type")
@@ -284,21 +221,7 @@ def entity_app(entity_type: str) -> typer.Typer:
             text = f"Screen #{item['id']} parent cleared." if parent is None else f"Screen #{item['id']} parent → #{parent}"
             return message(text, item)
 
-    elif entity_type == "component":
-        @command(app, "link", help="Link component to a screen")
-        def link(id: str = typer.Option(..., "--id"), screen: str = typer.Option(..., "--screen")) -> dict:
-            entity_id, screen_id = _resolve_id_or_name(entity_type, id), _resolve_id_or_name("screen", screen)
-            entities_db.link_component_screen(entity_id, screen_id)
-            return message(f"Linked component #{entity_id} to screen #{screen_id}.", {"linked": True})
-
-        @command(app, "unlink", help="Unlink component from a screen")
-        def unlink(id: str = typer.Option(..., "--id"), screen: str = typer.Option(..., "--screen")) -> dict:
-            entity_id, screen_id = _resolve_id_or_name(entity_type, id), _resolve_id_or_name("screen", screen)
-            if not entities_db.unlink_component_screen(entity_id, screen_id):
-                return error(f"Link between component #{entity_id} and screen #{screen_id} not found.")
-            return message(f"Unlinked component #{entity_id} from screen #{screen_id}.", {"deleted": True})
-
-    else:
+    elif entity_type == "flow":
         def graph_result(text: str, flow_id: int) -> dict:
             item = flow_view.checked(entities_db.get_entity("flow", flow_id))
             return {"kind": "flow_graph", "text": text, "item": item, "data": item}

@@ -1,4 +1,4 @@
-"""cli/cmd_elements.py — `drift elements ...` (P5): identity CRUD, set, approve, fork, usage."""
+"""cli/cmd_elements.py — `drift elements ...` (P5): identity CRUD, set, approve, fork, resolve."""
 
 from typing import Literal
 
@@ -81,9 +81,6 @@ def unset(key: str = typer.Option(..., "--key"), param: str = typer.Option(..., 
 
     out = [f"{key}: {param} unset (was {removed['value']})"]
     notes = []
-    if removed["source"] == "scan":
-        notes.append(f'came from an inline style="--{param}:…" in a design file '
-                     "— the next scan re-adds it; remove it there.")
     pref = prefs_db.resolve_all(element["key"], element["role"]).get(param)
     if pref is not None:
         value, scope = pref
@@ -127,16 +124,6 @@ def fork(from_key: str = typer.Option(..., "--from"), variant: str = typer.Optio
     resolved = {k: v[0] for k, v in prefs_db.resolve_all(source["key"], source["role"]).items()}
     result = elements_db.fork_element(from_key, variant, reason, resolved)
     return message(f"Forked {result['key']} from {from_key} — {reason}", result)
-
-
-@command(app, "usage", help="Where an element identity is referenced")
-def usage(key: str = typer.Option(..., "--key")) -> dict:
-    element = elements_db.get_element_by_key(key)
-    if element is None:
-        return _not_found(key)
-    rows = elements_db.list_usage(element["id"])
-    out = [f"=== USAGE: {key} ==="] + [f"  {u['host_type']} #{u['host_id']}  {u['file']}" for u in rows]
-    return lines(out if rows else out + ["  (none)"], rows)
 
 
 def _read_design_file(name: str) -> str | None:

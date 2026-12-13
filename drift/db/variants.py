@@ -9,8 +9,7 @@ plain id alone.
 from drift.db import get_db, screen_types
 from drift.db.entities import FK_COLUMN, TABLE, VARIANT_TYPES, assert_open, get_entity, variant_dict
 
-_VALID_FIELDS = {"label", "ui_description", "notes", "rationale", "flag", "flag_reason"}
-_VALID_FLAGS = {None, "needs-revision"}
+_VALID_FIELDS = {"label", "rationale"}
 
 
 def _assert_entity_type(entity_type: str) -> None:
@@ -30,7 +29,6 @@ def _fetch(conn, variant_id: int) -> dict | None:
 
 
 def create_variant(entity_type: str, entity_id: int, file: str, label: str | None = None,
-                    ui_description: str | None = None, notes: str | None = None,
                     rationale: str | None = None, db_path=None, screen_type_id: int | None = None) -> dict:
     """Insert a new variant for an entity. Returns the variant as a dict.
 
@@ -64,9 +62,9 @@ def create_variant(entity_type: str, entity_id: int, file: str, label: str | Non
         conn.close()
         raise ValueError(f"screen type {screen_type_id} not found.")
     cursor = conn.execute(
-        f"INSERT INTO variants ({fk}, file, label, ui_description, notes, rationale, screen_type_id) "
-        f"VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (entity_id, file.strip(), label, ui_description, notes, rationale, screen_type_id),
+        f"INSERT INTO variants ({fk}, file, label, rationale, screen_type_id) "
+        f"VALUES (?, ?, ?, ?, ?)",
+        (entity_id, file.strip(), label, rationale, screen_type_id),
     )
     variant_id = cursor.lastrowid
     assert variant_id is not None, "INSERT into variants returned no rowid"
@@ -147,8 +145,6 @@ def update_variant(variant_id: int, db_path=None, **fields) -> dict | None:
     unknown = set(fields) - _VALID_FIELDS
     if unknown:
         raise ValueError(f"unknown variant fields: {unknown}")
-    if "flag" in fields and fields["flag"] not in _VALID_FLAGS:
-        raise ValueError(f"invalid flag: {fields['flag']!r}")
 
     assignments = ", ".join(f"{c} = ?" for c in fields)
     values = list(fields.values()) + [variant_id]
@@ -187,36 +183,3 @@ def delete_variant(variant_id: int, db_path=None) -> bool:
         return True
     finally:
         conn.close()
-
-
-def move_variant(variant_id: int, to_entity_id: int, db_path=None) -> dict | None:
-    """Move a variant to a different parent entity of its own type. None if the variant is missing."""
-    _assert_positive_id(variant_id, "variant_id")
-    _assert_positive_id(to_entity_id, "to_entity_id")
-
-    conn = get_db(db_path)
-    variant = _fetch(conn, variant_id)
-    if variant is None:
-        conn.close()
-        return None
-    entity_type = variant["entity_type"]
-    exists = conn.execute(f"SELECT 1 FROM {TABLE[entity_type]} WHERE id = ?", (to_entity_id,)).fetchone()
-    if exists is None:
-        conn.close()
-        raise ValueError(f"{entity_type.capitalize()} {to_entity_id} not found")
-    try:
-        assert_open(conn, entity_type, variant["entity_id"])
-        assert_open(conn, entity_type, to_entity_id)
-    except ValueError:
-        conn.close()
-        raise
-
-    conn.execute(f"UPDATE variants SET {FK_COLUMN[entity_type]} = ? WHERE id = ?", (to_entity_id, variant_id))
-    _unselect(conn, variant)
-    if variant.get("screen_type_id") is not None:
-        screen_types.clear_na_in(conn, to_entity_id, variant["screen_type_id"])
-    conn.commit()
-    moved = _fetch(conn, variant_id)
-    conn.close()
-    return moved
-

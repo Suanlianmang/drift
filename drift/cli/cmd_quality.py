@@ -12,7 +12,6 @@ import typer
 from drift import paths
 from drift.analysis import lint as lint_analysis
 from drift.analysis import var_scope
-from drift.analysis.css import parse_custom_properties
 from drift.analysis.scan import scan_html
 from drift.capture import browser
 from drift.cli.common import command, error, message, root
@@ -78,10 +77,6 @@ def run_scan(force: bool = False) -> dict:
                 # occurrence rather than aborting the whole scan.
                 continue
             elements_seen.add(element["key"])
-            if occurrence.has_inline_override and occurrence.inline_style:
-                overrides = parse_custom_properties(occurrence.inline_style)
-                if overrides:
-                    elements_db.replace_scanned_params(element["id"], overrides)
             for host_type, host_id in hosts_for_file:
                 element_hosts.setdefault(element["key"], []).append((host_type, host_id, path.name))
 

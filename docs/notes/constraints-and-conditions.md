@@ -1,6 +1,10 @@
 # Design note: screen constraints + approval with conditions
 
-Status: proposal (no code yet). Covers two CLAUDE.md "Planned Features → Collaboration / Context" items:
+Status: proposal (no code yet). **Stale since the rewrite:** the file/line refs below point at the old code.
+Changed since: the DB has migrations (`drift/db/migrate.py`, `drift/db/migrations/`); there is no
+`sync-system` and drift writes no `DECISIONS`/`PENDING` blocks into `system.md`, so constraints would reach
+Claude through `drift context` / `drift tree` only; `set-status approved` now requires a rationale and
+`finalised` locks the item. Re-check §0 before building from this. Covers two CLAUDE.md "Planned Features → Collaboration / Context" items:
 
 1. **Constraint spec per screen** — target viewport, device, context attached to a screen.
 2. **Approval with conditions** — approve, but attach conditions ("desktop only, mobile TBD").

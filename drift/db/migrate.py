@@ -531,6 +531,21 @@ def _v9_drop_dead_columns(conn: StepConn) -> None:
                          f"WHERE {column} LIKE '____-__-__T%'")
 
 
+_V10_DEAD_COLUMNS = (
+    ("screens", "usage"), ("components", "usage"), ("flows", "usage"),
+    ("flows", "hypothesis"), ("flows", "focus"),
+    ("variants", "ui_description"), ("variants", "notes"), ("variants", "flag"), ("variants", "flag_reason"),
+)
+
+
+def _v10_trim_cli_fields(conn: StepConn) -> None:
+    """Fields no command writes any more (usage, flow hypothesis/focus, variant description/notes/flag)
+    and hand-made component links (usage now comes from scans only)."""
+    for table, column in _V10_DEAD_COLUMNS:
+        conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    conn.execute("DELETE FROM component_usage WHERE origin = 'manual'")
+
+
 MIGRATIONS: tuple[Step, ...] = (
     Step(1, "baseline", _v1_baseline),
     Step(2, "board_positions", _v2_board_positions),
@@ -541,6 +556,7 @@ MIGRATIONS: tuple[Step, ...] = (
     Step(7, "list_order", _v7_list_order),
     Step(8, "flow_graph", _v8_flow_graph),
     Step(9, "drop_dead_columns", _v9_drop_dead_columns),
+    Step(10, "trim_cli_fields", _v10_trim_cli_fields),
 )
 
 

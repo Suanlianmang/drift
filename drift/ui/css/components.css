@@ -794,6 +794,8 @@ a.sheet-chip:hover {
   color: var(--color-text-muted);
   transform: scale(calc(1 / var(--s)));
   transform-origin: 0 0;
+  /* Gone below ~62% zoom, where it would touch the next row's caption. */
+  opacity: clamp(0, (var(--s) - 0.62) * 100, 1);
 }
 
 .st {
@@ -1311,6 +1313,11 @@ path.conn-hit {
   margin: var(--space-4) 0;
   border-radius: 10px;
   background: #f4f4f6;
+}
+
+/* In the sheet the value inputs below already list raw params; a sample that only prints them goes. */
+.board-inspector .element-sample.sample-rows {
+  display: none;
 }
 
 .element-sample.sample-other {
