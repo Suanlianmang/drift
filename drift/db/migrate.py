@@ -637,6 +637,30 @@ def _v14_context_reads(conn: StepConn) -> None:
     """)
 
 
+# Same text as the approval_conditions block of schema.sql.
+_APPROVAL_CONDITIONS_SQL = """
+CREATE TABLE IF NOT EXISTS approval_conditions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    entity_type TEXT    NOT NULL CHECK(entity_type IN ('screen','component','flow')),
+    entity_id   INTEGER NOT NULL CHECK(entity_id > 0),
+    text        TEXT    NOT NULL CHECK(length(trim(text)) > 0),
+    status      TEXT    NOT NULL DEFAULT 'open' CHECK(status IN ('open','resolved','waived')),
+    note        TEXT,
+    created_at  TEXT    NOT NULL,
+    closed_at   TEXT,
+    CHECK ((status = 'open') = (closed_at IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_approval_conditions_entity ON approval_conditions(entity_type, entity_id);
+"""
+
+
+def _v15_screen_context_conditions(conn: StepConn) -> None:
+    """A screen's usage context (free text) and conditions attached to an approval."""
+    conn.execute("ALTER TABLE screens ADD COLUMN context TEXT")
+    for stmt in split_statements(_APPROVAL_CONDITIONS_SQL):
+        conn.execute(stmt)
+
+
 MIGRATIONS: tuple[Step, ...] = (
     Step(1, "baseline", _v1_baseline),
     Step(2, "board_positions", _v2_board_positions),
@@ -652,6 +676,7 @@ MIGRATIONS: tuple[Step, ...] = (
     Step(12, "drop_nesting_and_usage_variant", _v12_drop_nesting_and_usage_variant),
     Step(13, "drop_flow_edges", _v13_drop_flow_edges),
     Step(14, "context_reads", _v14_context_reads),
+    Step(15, "screen_context_conditions", _v15_screen_context_conditions),
 )
 
 

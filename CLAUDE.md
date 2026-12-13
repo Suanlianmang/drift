@@ -21,11 +21,11 @@ Design exploration tracker. Terminal tool installed at `~/.drift/` (uv venv + `b
 
 ## Tests
 Stdlib `unittest` — pytest NOT installed. From repo root (uv project; `uv sync` once, and `uv run playwright install chromium` once for the browser):
-- All (79 tests, ~2.5 min): `uv run python -m unittest discover -s tests -t .`
+- All (84 tests, ~2.5 min): `uv run python -m unittest discover -s tests -t .`
 - One module: `uv run python -m unittest tests.test_end_to_end -v`
 - One class / test: `uv run python -m unittest tests.test_board_push.<Class>.<test_name>`
 
-Six modules: `tests/test_context_since.py` (context SINCE LAST CONTEXT block), `tests/test_flow_links.py` (flow arrows derived from real links), `tests/test_board_verdicts.py` (board verdict / chosen / status / review deltas over the real API and CLI), `tests/test_schema.py` (fresh schema.sql == every migration from empty), `tests/test_board_push.py` (board drag/push rules in headless Chromium; harness pages in `tests/js/`) and `tests/test_end_to_end.py` (real `python -m drift.cli` subprocesses in a temp project: init → screen-type add → screens add → serve → GET design → screenshot → serve --stop).
+Seven modules: `tests/test_context_since.py` (context SINCE LAST CONTEXT block), `tests/test_flow_links.py` (flow arrows derived from real links), `tests/test_board_verdicts.py` (board verdict / chosen / status / review deltas over the real API and CLI), `tests/test_schema.py` (fresh schema.sql == every migration from empty; v14 -> v15 upgrade keeps data), `tests/test_conditions.py` (screen context + approval conditions: approve/dedup/atomic failure, finalise gate on CLI and API, resolve/waive; real CLI + server), `tests/test_board_push.py` (board drag/push rules in headless Chromium; harness pages in `tests/js/`) and `tests/test_end_to_end.py` (real `python -m drift.cli` subprocesses in a temp project: init → screen-type add → screens add → serve → GET design → screenshot → serve --stop).
 
 Isolation: tests run in a temp project dir and never touch the real `~/.drift` or a real project's `.drift/`. Servers are per project, so a test server does not collide with a dev one.
 
