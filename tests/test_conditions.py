@@ -223,5 +223,25 @@ class FinaliseGate(ConditionsBase):
         self.drift("components", "set", "--id", "1", "--status", "finalised")
 
 
+class ApiFieldWhitelist(ConditionsBase):
+    def test_put_rejects_keys_outside_the_editable_fields(self):
+        # Goal: PUT /api/<type>/:id used to spread the JSON body as **kwargs into
+        # entities_db.update_entity, so a body key could bind a function parameter: `db_path` made
+        # the server open an arbitrary SQLite file, `log_board` crashed it with a 500. Both must now
+        # be refused with 400 and leave the entity unchanged; a real field still saves.
+        self.start_server()
+        bogus = self.project / "other.db"
+        for body in ({"db_path": str(bogus)}, {"log_board": True}, {"name": "X", "db_path": str(bogus)}):
+            status, res = self.api("PUT", "/api/screens/1", body)
+            self.assertEqual(status, 400, body)
+            self.assertIn("Unknown field(s):", res["error"])
+        self.assertFalse(bogus.exists(), "server opened the db_path from the request body")
+        name = json.loads(self.drift("--json", "context", "--type", "screen", "--id", "1"))["item"]["name"]
+        self.assertEqual(name, "S")
+
+        status, res = self.api("PUT", "/api/screens/1", {"name": "S2", "force": True})
+        self.assertEqual((status, res["name"]), (200, "S2"))
+
+
 if __name__ == "__main__":
     unittest.main()
