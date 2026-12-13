@@ -83,6 +83,10 @@ The flow board places steps on one fixed grid shared by every lane (`flowGrid` i
 - [x] Verify at the owner's window size (Playwright viewport ~1210×650, Fit zoom) as well as 1440×900, on the owner's flow, before calling it done
 - Caption-width WIP stash dropped (superseded)
 
+## Flow board follow-ups (2026-12-13)
+- [ ] F (Fit) still fits the whole board, so a tall flow zooms out to ~5%; the board now opens at the lanes' width fit (top) instead
+- [ ] Desktop "Back to search" (Checkout → Search) back arrow loops under the whole lane
+
 ## Now
 - [x] Help card: keys and mouse sections, aligned columns (#41)
 
