@@ -54,6 +54,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   let screens = []; // every screen, for the add-step menu
   let lanes = []; // [{lane, top, rects: Map stepId -> rect, band, floor}]
   let gap = 360; // the column gutter (world px), set by layout()
+  let unlinked = new Set(); // step ids with no arrow in any lane (while others have)
   let backSet = new Set(); // "from>to" for arrows that close a loop (in any lane)
   const bands = []; // lane band elements (with labels)
   let labelSlots = []; // [{el, lane, spots: [{x, y}]}]: each arrow label and where it may sit
@@ -213,6 +214,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       h("span", { class: "step-num" }, String(n)),
       h("b", { class: "step-name" }, step.name),
       again(step) ? h("span", { class: "step-again" }, "again") : null,
+      unlinked.has(step.id) ? h("span", { class: "step-again" }, "no links") : null,
       loose ? h("button", {
         type: "button", class: "step-loose", "data-canvas-ignore": "", "data-tip": loose === 1 ? "A link off the flow" : "Links off the flow",
         onclick: (e) => { e.stopPropagation(); canvas.select(id); canvas.showSheet(); },
@@ -250,6 +252,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     // One grid for every lane, from the arrows of all of them, so a step sits in the same place in each.
     const joins = new Map(edges().map((e) => [`${e.from_step}>${e.to_step}`, { from: e.from_step, to: e.to_step }]));
     const grid = flowGrid(steps().map((s) => ({ id: s.id })), [...joins.values()]);
+    unlinked = grid.linkedCount ? grid.unlinked : new Set(); // all-unlinked flows would tag every step
     backSet = new Set(grid.back.map(([a, b]) => `${a}>${b}`));
     const items = [];
     lanes = [];
@@ -270,7 +273,9 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       steps().forEach((s, i) => {
         const { col, row } = grid.cells.get(s.id);
         const x0 = col * pitch;
-        const y0 = top + row * (lane.height + rowGap);
+        // A clear gap above the unlinked row, only when something is linked.
+        const apart = grid.linkedCount && grid.unlinked.has(s.id) ? rowGap : 0;
+        const y0 = top + row * (lane.height + rowGap) + apart;
         const r = { x0, y0, x1: x0 + lane.width, y1: y0 + lane.height };
         rects.set(s.id, r);
         maxY = Math.max(maxY, r.y1);

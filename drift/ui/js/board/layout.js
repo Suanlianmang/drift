@@ -47,7 +47,8 @@ export function columnsLayout(counts, { w = 240, h = 120, colGap = 40, rowGap = 
 // furthest forward predecessor. In a column, steps sit by the lowest row of their predecessors (so
 // arrows stay straight), then by reach (how many steps can be reached forward from them, most first),
 // then flow order, each below the previous: the main line takes the top row, branches stack under it.
-// Steps with no arrow at all sit in a row of their own below everything else, in flow order.
+// Steps with no arrow at all sit in a row of their own below everything else, in flow order; `unlinked`
+// is the set of their ids and `linkedCount` how many steps have an arrow.
 export function flowGrid(steps, edges) {
   need(Array.isArray(steps) && Array.isArray(edges), "steps and edges must be arrays");
   const ids = steps.map((s) => s.id);
@@ -133,7 +134,7 @@ export function flowGrid(steps, edges) {
     row.set(id, aloneRow);
   });
   const cells = new Map(ids.map((id) => [id, { col: col.get(id), row: row.get(id) }]));
-  return { cells, back: [...back].map((k) => k.split(">").map(Number)) };
+  return { cells, back: [...back].map((k) => k.split(">").map(Number)), unlinked: new Set(alone), linkedCount: linked.length };
 }
 
 // Orthogonal flow arrows with rounded corners, for one lane. rects: Map stepId -> rect (world px);
