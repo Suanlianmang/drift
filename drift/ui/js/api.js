@@ -41,6 +41,8 @@ export const api = {
   setFlowEdgeLabel: (id, edgeId, label) => request("PUT", `/api/flows/${id}/edges/${edgeId}`, { label }),
   removeFlowEdge: (id, edgeId) => request("DELETE", `/api/flows/${id}/edges/${edgeId}`),
   selectVariant: (variantId) => request("PUT", `/api/variants/${variantId}/select`),
+  // outcome: "accepted" | "revised" | "rejected" (Keep / Revise / Drop); note: optional one-liner. Logged as a verdict delta Claude reads.
+  addVerdict: (variantId, outcome, note) => request("POST", `/api/variants/${variantId}/verdict`, { outcome, note }),
 
   // positions: [{variant_id, x, y}], lane-relative world px; replaces the entity's set.
   savePositions: (entityType, id, positions) => request("PUT", `/api/${entityType}s/${id}/positions`, { positions }),

@@ -1821,3 +1821,65 @@ path.conn-hit {
     cursor: default;
   }
 }
+
+/* Verdict: Keep / Revise / Drop in the variant sheet, and the mark it leaves on a caption and a row. */
+.verdict-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.verdict-btn.active {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.verdict-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.verdict-form {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.verdict-form:empty {
+  display: none;
+}
+
+.verdict-note {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: var(--font-size-sm);
+}
+
+.cap-verdict,
+.sheet-chip.verdict {
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  border-radius: 99px;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+}
+
+.cap-verdict {
+  padding: 2px 8px;
+  margin: 0 6px;
+}
+
+.cap-verdict.accepted,
+.sheet-chip.verdict.accepted {
+  color: #1a8a4a;
+  border-color: #1a8a4a;
+}
+
+.cap-verdict.rejected,
+.sheet-chip.verdict.rejected {
+  color: #b3261e;
+  border-color: #b3261e;
+}

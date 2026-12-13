@@ -96,7 +96,7 @@ async def update_entity(request: Request) -> JSONResponse:
     if not fields:
         return _error("No fields provided")
     try:
-        result = entities_db.update_entity(entity_type, request.path_params["id"], **fields)
+        result = entities_db.update_entity(entity_type, request.path_params["id"], log_board=True, **fields)
     except _BAD_INPUT as exc:
         return _error(str(exc))
     return JSONResponse(result) if result else _error("not found", 404)
@@ -108,8 +108,30 @@ async def delete_entity(request: Request) -> JSONResponse:
 
 
 async def select_variant(request: Request) -> JSONResponse:
-    entity = variants_db.select_variant(request.path_params["id"])
+    try:
+        entity = variants_db.select_variant(request.path_params["id"], log_board=True)
+    except _BAD_INPUT as exc:
+        return _error(str(exc))
     return JSONResponse(entity) if entity else _error("variant not found", 404)
+
+
+async def add_verdict(request: Request) -> JSONResponse:
+    variant = variants_db.get_variant(request.path_params["id"])
+    if variant is None:
+        return _error("variant not found", 404)
+    data = await _body(request)
+    outcome, note = data.get("outcome"), data.get("note")
+    if not isinstance(outcome, str) or outcome not in deltas_db.VALID_OUTCOME_TYPES:
+        return _error(f"outcome must be one of {', '.join(sorted(deltas_db.VALID_OUTCOME_TYPES))}")
+    if note is not None and not isinstance(note, str):
+        return _error("note must be a string")
+    try:
+        delta = deltas_db.add_delta(variant["entity_type"], variant["entity_id"], "verdict",
+                                    target=variant.get("label") or variant["file"], reason=(note or "").strip() or None,
+                                    variant_id=variant["id"], outcome_type=outcome)
+    except _BAD_INPUT as exc:
+        return _error(str(exc))
+    return JSONResponse(delta, 201)
 
 
 async def list_deltas(request: Request) -> JSONResponse:
@@ -329,6 +351,7 @@ ROUTES = [
     Route("/api/elements/prefs", list_prefs, methods=["GET"]),
     Route("/api/elements/prefs", delete_pref, methods=["DELETE"]),
     Route("/api/variants/{id:int}/select", select_variant, methods=["PUT"]),
+    Route("/api/variants/{id:int}/verdict", add_verdict, methods=["POST"]),
     Route("/api/flows/{id:int}/steps", add_flow_step, methods=["POST"]),
     Route("/api/flows/{id:int}/steps/{step:int}", edit_flow_step, methods=["PUT", "DELETE"]),
     Route("/api/flows/{id:int}/edges", add_flow_edge, methods=["POST"]),

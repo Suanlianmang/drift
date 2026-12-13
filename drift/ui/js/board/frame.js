@@ -7,6 +7,9 @@ import { externalIcon } from "/ui/js/icons.js";
 import { FRAME_W, MIN_H, START_H } from "/ui/js/board/layout.js";
 import { contentBox } from "/ui/js/board/content-box.js";
 
+// What a variant's latest verdict outcome reads as on the board.
+export const VERDICT_WORD = { accepted: "Kept", revised: "Revised", rejected: "Dropped" };
+
 // width/height: the frame's width and starting height. Unless `fixed`, the
 // frame then grows to the page's content height. fixed: the frame stays exactly
 // width x height and taller content scrolls inside it (screen types, d-081).
@@ -36,16 +39,24 @@ export function createFrame({
   if (sizeNote !== null) {
     const name = h("span", { class: "cap-name" }, caption);
     const pill = h("span", { class: "cap-pill" }, "Chosen");
+    const mark = h("span", { class: "cap-verdict" });
     // data-canvas-ignore: a press on the buttons neither drags the frame nor pans the board.
     const toolBox = tools && h("span", { class: "cap-tools", "data-canvas-ignore": "" }, [
       h("button", { type: "button", class: "cap-tool", "data-tip": "Open in new tab", "data-key": "\u21b5", "data-tip-place": "above", "aria-label": "Open in new tab", onclick: tools.onOpen }, externalIcon()),
     ]);
     cap.replaceChildren(...(sizeNote === "" ? [name] : [name, h("span", { class: "cap-size" }, sizeNote)]), ...(toolBox ? [toolBox] : []));
     // The pill is in the caption only while chosen, so an unchosen caption reads as its name.
-    setCaption = (label, chosen) => {
+    // The verdict mark (Kept / Revise / Dropped) is there only once the board has given one.
+    setCaption = (label, chosen, verdict = null) => {
       name.textContent = label;
       if (chosen) (toolBox ? toolBox.before(pill) : cap.appendChild(pill));
       else pill.remove();
+      const word = verdict ? VERDICT_WORD[verdict.outcome_type] : null;
+      if (word) {
+        mark.textContent = word;
+        mark.className = `cap-verdict ${verdict.outcome_type}`;
+        (toolBox ? toolBox.before(mark) : cap.appendChild(mark));
+      } else mark.remove();
     };
   }
   // Not live: inert, so no click, selection, caret or keyboard focus ever reaches the page; it is a picture (open it in a tab to use it).

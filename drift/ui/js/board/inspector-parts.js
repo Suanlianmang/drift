@@ -5,6 +5,7 @@
 // and Structure sections, and the decision log.
 
 import { h } from "/ui/js/dom.js";
+import { VERDICT_WORD } from "/ui/js/board/frame.js";
 import { statusMark } from "/ui/js/board/tiles.js";
 import { dotsIcon } from "/ui/js/icons.js";
 
@@ -24,8 +25,17 @@ function shortDate(stamp) {
   return date.toLocaleDateString("en-US", withYear ? { month: "short", day: "numeric", year: "numeric" } : { month: "short", day: "numeric" });
 }
 
+// The board's own deltas read as sentences: "v2 kept: note", "Chosen v2", "Status exploring → approved".
+function boardDeltaText(delta) {
+  if (delta.type === "verdict") return `${delta.target} ${(VERDICT_WORD[delta.outcome_type] || "").toLowerCase()}${delta.reason ? `: ${delta.reason}` : ""}`;
+  if (delta.type === "chosen") return `Chosen ${delta.target}`;
+  if (delta.type === "status") return `Status ${delta.from_val} \u2192 ${delta.to_val}${delta.reason ? `: ${delta.reason}` : ""}`;
+  if (delta.type === "review") return delta.to_val === "marked" ? "Marked needs review" : "Cleared needs review";
+  return null;
+}
+
 function deltaRow(delta) {
-  const description = delta.reason
+  const description = boardDeltaText(delta) || delta.reason
     || [delta.target, delta.from_val && delta.to_val ? `${delta.from_val} → ${delta.to_val}` : null].filter(Boolean).join(": ")
     || delta.type;
   return h("div", { class: "delta-row" }, [

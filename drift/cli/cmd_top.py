@@ -224,7 +224,8 @@ def tree(full: bool = typer.Option(False, "--full")) -> dict:
     if full:
         for entity_type, items in (("screen", screens), ("component", components), ("flow", flows)):
             for item in items:
-                item["recent_changes"] = deltas_db.list_deltas(entity_type, item["id"], limit=3)
+                item["recent_changes"] = deltas_db.list_deltas(entity_type, item["id"], limit=3,
+                                                               exclude_types=("chosen", "review"))
     data = {"screens": screens, "components": components, "flows": flows}
     return {"kind": "tree", "full": full, **data, "data": data}
 

@@ -13,7 +13,7 @@ import { LANE_GAP, laneChoice, stackLanes, variantCaption } from "/ui/js/board/l
 import { LANE_PAD } from "/ui/js/board/arrange.js";
 import { FRAME_W, START_H } from "/ui/js/board/layout.js";
 import { openMenu } from "/ui/js/board/menu.js";
-import { chooseVariant, variantSheet, variantsSection } from "/ui/js/board/variant-sheet.js";
+import { chooseVariant, saveVerdict, variantSheet, variantsSection } from "/ui/js/board/variant-sheet.js";
 
 const HELP = [
   ["/", "Find"],
@@ -179,6 +179,8 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
       variant: v, caption: frameLabel(v), chosen: v.file === current.selected_file,
       where: lane ? `${lane.name} ${lane.width}\u00d7${lane.height}` : null,
       onSelect: () => selectVariant(v), onOpen: () => openVariant(v),
+      locked: current.status === "finalised",
+      onVerdict: (outcome, note) => saveVerdict(api, v, outcome, note, { win, rerender }),
       sections: [perTypeSection(), deltaLog(log)],
     });
   }
@@ -233,13 +235,13 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     variants.set(id, v);
     const old = frames.get(id);
     if (old && (fit || old.width === width) && old.fixed === fixed && (!fixed || old.height === height)) {
-      old.setCaption(frameLabel(v), isChosen(v));
+      old.setCaption(frameLabel(v), isChosen(v), v.verdict);
       return old;
     }
     // Screen-type lanes show frames at exactly the type size (d-081); the
     // components pseudo-lane (key null) keeps growing to content height.
     const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, fit, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", tools: { onOpen: () => openVariant(v) }, onMeasured: () => measured(id) });
-    f.setCaption(frameLabel(v), isChosen(v));
+    f.setCaption(frameLabel(v), isChosen(v), v.verdict);
     f.variantId = v.id;
     frames.set(id, f);
     return f;

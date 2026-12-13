@@ -85,13 +85,27 @@ def _fetch_variants(conn: sqlite3.Connection, entity_type: str, entity_id: int) 
         f"WHERE v.{fk} = ? ORDER BY v.created_at, v.id",
         (entity_id,),
     )
+    verdicts = _latest_verdicts(conn, fk, entity_id)
     out = []
     for r in cursor.fetchall():
         d = variant_dict(r)
         x, y = d.pop("pos_x"), d.pop("pos_y")
         d["pos"] = None if x is None else {"x": x, "y": y}
+        d["verdict"] = verdicts.get(d["id"])
         out.append(d)
     return out
+
+
+def _latest_verdicts(conn: sqlite3.Connection, fk: str, entity_id: int) -> dict[int, dict]:
+    """variant id -> its latest board verdict {outcome_type, reason, created_at}, for one parent's variants."""
+    rows = conn.execute(
+        f"SELECT d.variant_id, d.outcome_type, d.reason, d.created_at FROM deltas d "
+        f"JOIN variants v ON v.id = d.variant_id "
+        f"WHERE d.type = 'verdict' AND v.{fk} = ? ORDER BY d.id",
+        (entity_id,),
+    ).fetchall()
+    return {r["variant_id"]: {"outcome_type": r["outcome_type"], "reason": r["reason"], "created_at": r["created_at"]}
+            for r in rows}
 
 
 def _fetch_screen_components(conn: sqlite3.Connection, screen_id: int) -> list[dict]:
@@ -251,8 +265,12 @@ def create_entity(entity_type: str, name: str, description: str | None = None, d
     return result
 
 
-def update_entity(entity_type: str, entity_id: int, db_path=None, **fields) -> dict | None:
-    """Update allowed fields on an entity. Returns updated entity or None."""
+def update_entity(entity_type: str, entity_id: int, db_path=None, log_board: bool = False, **fields) -> dict | None:
+    """Update allowed fields on an entity. Returns updated entity or None.
+
+    log_board: the board is the caller; a status or needs-review change is logged as a delta in
+    the same transaction as the update (and not at all when the value does not change).
+    """
     _assert_entity_type(entity_type)
     _assert_positive_id(entity_id, "entity_id")
     assert fields, "At least one field required for update"
@@ -276,7 +294,7 @@ def update_entity(entity_type: str, entity_id: int, db_path=None, **fields) -> d
 
     conn = get_db(db_path)
     try:
-        current = conn.execute(f"SELECT status, rationale FROM {table} WHERE id = ?", (entity_id,)).fetchone()
+        current = conn.execute(f"SELECT status, rationale, needs_review FROM {table} WHERE id = ?", (entity_id,)).fetchone()
         if current is None:
             return None
         # A finalised item only takes a status change (to reopen it).
@@ -289,10 +307,28 @@ def update_entity(entity_type: str, entity_id: int, db_path=None, **fields) -> d
                 raise ValueError(f"{entity_type.capitalize()} {entity_id} has no rationale. "
                                  f"Record why this design won before marking it {status}.")
         conn.execute(f"UPDATE {table} SET {assignments}, updated_at = ? WHERE id = ?", values)
+        if log_board:
+            _log_board_changes(conn, entity_type, entity_id, current, fields)
         conn.commit()
     finally:
         conn.close()
     return get_entity(entity_type, entity_id, db_path)
+
+
+def _log_board_changes(conn, entity_type: str, entity_id: int, before, fields: dict) -> None:
+    """Status and needs-review deltas for one board update, on the update's own connection."""
+    from drift.db import deltas  # deltas imports this module
+
+    status = fields.get("status")
+    if status is not None and status != before["status"]:
+        # The reason is the rationale sent with the change, else (for a status other than
+        # exploring) the one already on the entity.
+        reason = fields["rationale"] if "rationale" in fields else (before["rationale"] if status != "exploring" else None)
+        deltas.add_delta(entity_type, entity_id, "status", from_val=before["status"], to_val=status,
+                         reason=(reason or "").strip() or None, allow_finalised=True, conn=conn)
+    if "needs_review" in fields and bool(fields["needs_review"]) != bool(before["needs_review"]):
+        deltas.add_delta(entity_type, entity_id, "review", to_val="marked" if fields["needs_review"] else "cleared",
+                         allow_finalised=True, conn=conn)
 
 
 def delete_entity(entity_type: str, entity_id: int, db_path=None) -> bool:

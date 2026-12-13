@@ -138,11 +138,44 @@ def _render_screen_line(screen: dict, indent: int, full: bool) -> list[str]:
     return lines
 
 
+# The board's own delta types carry their outcome in the row itself, so they never count as open questions.
+_BOARD_TYPES = ("verdict", "chosen", "status", "review")
+_VERDICT_WORD = {"accepted": "kept", "revised": "revised", "rejected": "dropped"}
+
+
+def _verdict_text(verdict: dict, joiner: str = ": ") -> str:
+    """`kept: "note"` / `revised` / `dropped` for a variant's verdict dict or a verdict delta."""
+    word = _VERDICT_WORD.get(verdict.get("outcome_type"), "?")
+    return f'{word}{joiner}"{verdict["reason"]}"' if verdict.get("reason") else word
+
+
+def _board_delta_text(d: dict) -> str:
+    """One readable line body for a board delta: `v2: kept — "note"`, `v2`, `exploring → approved`."""
+    kind, target = d["type"], d.get("target") or ""
+    if kind == "verdict":
+        return f"{target}: {_verdict_text(d, ' — ')}"
+    if kind == "chosen":
+        return target
+    if kind == "status":
+        text = f"{d.get('from_val')} → {d.get('to_val')}"
+        return f'{text} — "{d["reason"]}"' if d.get("reason") else text
+    return d.get("to_val") or ""
+
+
+def _delta_summary(d: dict) -> str:
+    """`date  type  what` for a delta; a board delta's what already includes its reason and outcome."""
+    if d["type"] in _BOARD_TYPES:
+        what = _board_delta_text(d)
+    else:
+        change = f"{d.get('from_val') or ''!r} → {d.get('to_val') or ''!r}" if (d.get("from_val") or d.get("to_val")) else ""
+        what = f"{d.get('target') or ''}: {change}" if change else (d.get("target") or "")
+    return "  ".join(x for x in ((d.get("created_at") or "")[:10], d["type"], what) if x)
+
+
 def _change_line(d: dict) -> str:
-    date_str = (d.get("created_at") or "")[:10]
-    change = f"{d.get('from_val') or ''!r} → {d.get('to_val') or ''!r}" if (d.get("from_val") or d.get("to_val")) else ""
-    target = f"{d.get('target') or ''}: {change}" if change else (d.get("target") or "")
-    head = "  ".join(x for x in (date_str, d["type"], target) if x)
+    head = _delta_summary(d)
+    if d["type"] in _BOARD_TYPES:
+        return head
     reason = f" — {d['reason']}" if d.get("reason") else ""
     outcome = f" [{d['outcome_type']}]" if d.get("outcome_type") else ""
     return f"{head}{reason}{outcome}"
@@ -245,7 +278,8 @@ def _format_context(result: dict) -> list[str]:
         for v in variants:
             marker = _selected_marker(v, item.get("selected_file"))
             label_str = f"  [{v['label']}]" if v.get("label") else ""
-            lines.append(f"  {marker} #{v['id']} {v['file']}{label_str}")
+            verdict_str = f"  — {_verdict_text(v['verdict'])}" if v.get("verdict") else ""
+            lines.append(f"  {marker} #{v['id']} {v['file']}{label_str}{verdict_str}")
             if v.get("rationale"):
                 lines.append(f"        Rationale: {v['rationale']}")
     else:
@@ -258,17 +292,16 @@ def _format_context(result: dict) -> list[str]:
     deltas = result["deltas"]
     if deltas:
         for d in reversed(deltas):
-            date_str = (d.get("created_at") or "")[:10]
-            change_str = f"{d.get('from_val') or ''!r} → {d.get('to_val') or ''!r}" if (d.get("from_val") or d.get("to_val")) else ""
-            target_str = f"{d.get('target') or ''}: {change_str}" if change_str else (d.get("target") or "")
-            lines.append(f"  #{d['id']}  {date_str}  {d['type']}  {target_str}")
+            lines.append(f"  #{d['id']}  {_delta_summary(d)}")
+            if d["type"] in _BOARD_TYPES:
+                continue
             if d.get("reason"):
                 lines.append(f"        Reason:  {d['reason']}")
             lines.append(f"        Outcome: {d.get('outcome_type') or 'not recorded'}")
     else:
         lines.append("  (none)")
 
-    open_questions = [d for d in deltas if not d.get("outcome_type")]
+    open_questions = [d for d in deltas if not d.get("outcome_type") and d["type"] not in _BOARD_TYPES]
     if open_questions:
         lines += ["", "OPEN QUESTIONS (no outcome recorded):"]
         for d in open_questions:
