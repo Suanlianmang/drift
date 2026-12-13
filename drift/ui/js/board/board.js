@@ -14,6 +14,8 @@ import { LANE_PAD } from "/ui/js/board/arrange.js";
 import { FRAME_W, START_H } from "/ui/js/board/layout.js";
 import { openMenu } from "/ui/js/board/menu.js";
 import { chooseVariant, saveVerdict, variantSheet, variantsSection } from "/ui/js/board/variant-sheet.js";
+import { createVariantStyles, keepingParamFocus } from "/ui/js/board/variant-styles.js";
+import { differences, differencesSection, loadedPage } from "/ui/js/board/variant-review.js";
 
 const HELP = [
   ["/", "Find"],
@@ -63,6 +65,10 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
   // Ids of the first sync's frames that have not reported their height yet; when
   // the last one does, the canvas fits once more (d-080). null once done.
   let unmeasured = null;
+  // The Styles section of a variant's sheet (screens: its frames; typing repaints all of them).
+  const styles = createVariantStyles({ api, frames: () => [...frames.values()], onError: (msg) => win.alert(msg) });
+  // Rebuild the sheet, keeping a Styles input that is being typed in.
+  const refreshSheet = () => keepingParamFocus(container, () => canvas.refreshInspector());
 
   function measured(id) {
     laneOf(id)?.relayout();
@@ -172,6 +178,22 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
 
   const laneOfVariant = (v) => (current.lanes || []).find((l) => l.variant_ids.includes(v.id));
 
+  // The chosen variant of the same screen type, when it is another variant than `v`; else null.
+  function chosenOfType(v) {
+    const lane = laneOfVariant(v);
+    if (!lane) return null;
+    const chosen = (current.variants || []).find((c) => c.file === current.selected_file && lane.variant_ids.includes(c.id));
+    return chosen && chosen !== v ? chosen : null;
+  }
+
+  // Differences against the chosen variant of v's own type: none if v is it, or the type has none.
+  function differencesFor(v) {
+    const chosen = chosenOfType(v);
+    if (!chosen) return null;
+    const page = (x) => loadedPage(frames.get(`variant:${x.id}`));
+    return differencesSection(frameLabel(chosen), differences(page(chosen), page(v)));
+  }
+
   // The selected variant's sheet.
   function sheetForVariant(v) {
     const lane = laneOfVariant(v);
@@ -181,7 +203,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
       onSelect: () => selectVariant(v), onOpen: () => openVariant(v),
       locked: current.status === "finalised",
       onVerdict: (outcome, note) => saveVerdict(api, v, outcome, note, { win, rerender }),
-      sections: [perTypeSection(), deltaLog(log)],
+      sections: [styles.section(frames.get(`variant:${v.id}`)), differencesFor(v), perTypeSection(), deltaLog(log)],
     });
   }
 
@@ -243,6 +265,12 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     const f = createFrame({ id, file: v.file, caption: frameLabel(v), width, height, fixed, fit, sizeNote: fixed ? `${width} \u00d7 ${height}` : "", tools: { onOpen: () => openVariant(v) }, onMeasured: () => measured(id) });
     f.setCaption(frameLabel(v), isChosen(v), v.verdict);
     f.variantId = v.id;
+    // After the page loaded: paint the style drafts into it, and rebuild the sheet that lists its
+    // elements or compares against it.
+    f.iframe.addEventListener("load", () => {
+      styles.loadedFrame(f);
+      if (variants.has(canvas.selectedId())) refreshSheet();
+    });
     frames.set(id, f);
     return f;
   }
@@ -298,14 +326,20 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     if (!next) return;
     current = next;
     log = nextLog;
-    sync(next);
+    keepingParamFocus(container, () => sync(next));
   }
+
+  async function elements() {
+    await styles.refresh();
+    refreshSheet();
+  }
+  elements().catch((err) => win.alert(`Failed to load elements: ${err.message}`));
 
   function design(files) {
     for (const f of frames.values()) if (files.includes(f.file)) f.reload();
   }
 
-  return { design, data, elements() {}, dispose() {
+  return { design, data, elements, dispose() {
     for (const l of lanes) l.finish(); // the drop is saved even if the view goes mid-glide
     for (const l of lanes) l.stop();
     unbindKeys();

@@ -22,7 +22,7 @@ import { LANE_PAD } from "/ui/js/board/arrange.js";
 import { openMenu } from "/ui/js/board/menu.js";
 import { chooseVariant, saveVerdict, variantSheet, variantsSection } from "/ui/js/board/variant-sheet.js";
 import { createVariantStyles, keepingParamFocus } from "/ui/js/board/variant-styles.js";
-import { differences, differencesSection, statesSection, widthsSection } from "/ui/js/board/variant-review.js";
+import { differences, differencesSection, loadedPage, statesSection, widthsSection } from "/ui/js/board/variant-review.js";
 
 const HELP = [
   ["/", "Find"],
@@ -353,11 +353,7 @@ export function createComponentsBoard(container, { components, logs, focus = nul
     if (entry) pickVariant(entry.component, id);
   }
 
-  // The loaded page of a variant's board frame, or null while it loads.
-  function pageOf(v) {
-    const doc = frames.get(`variant:${v.id}`)?.iframe.contentDocument;
-    return doc && doc.readyState === "complete" && doc.URL.includes("/design/") ? doc : null;
-  }
+  const pageOf = (v) => loadedPage(frames.get(`variant:${v.id}`));
 
   function sheetForVariant(id, { variant, component }) {
     const onLoad = (p) => styles.loadedFrame(p);

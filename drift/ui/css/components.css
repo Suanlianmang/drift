@@ -134,6 +134,21 @@
   text-decoration: none;
 }
 .style-key:hover { text-decoration: underline; }
+/* More than 5 elements: each group is collapsed to its name until clicked. */
+.style-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.style-toggle::before { content: "\25b8"; color: var(--color-text-muted); }
+.style-element.open > .style-toggle::before { content: "\25be"; }
+.style-element.collapsible:not(.open) > :not(.style-toggle) { display: none; }
 
 /* Review sections of a component variant's sheet (board/variant-review.js). */
 .pv-grid { display: flex; flex-wrap: wrap; gap: var(--space-3); }

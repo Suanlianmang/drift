@@ -143,6 +143,12 @@ function describe(el) {
   return `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ""}`;
 }
 
+// The loaded design page of a board frame, or null while it loads (or if the frame holds something else).
+export function loadedPage(frame) {
+  const doc = frame?.iframe?.contentDocument;
+  return doc && doc.readyState === "complete" && doc.URL.includes("/design/") ? doc : null;
+}
+
 // What `doc` changes against `base`: [{what, prop, from, to}], element by element in page order while
 // the markup matches, then a note if it stops matching. null if either page is not loaded.
 export function differences(base, doc) {
