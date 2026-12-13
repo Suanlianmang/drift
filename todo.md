@@ -79,6 +79,7 @@ The flow board places steps on one fixed grid shared by every lane (`flowGrid` i
   - steps with no links at the end of the row, after a wider gap, tagged "no links"
   - captions use the room up to the next step, so names (and tags) show
   - owner's flow should read in both lanes: Search → Checkout → Home, gap, Profile
+- [x] Owner follow-up: tree rows (a chain runs across; each further link starts its subtree on new rows below), steps with no links on their own row under the arrows, bands trimmed per lane, layout sized to the lanes' width fit; the board opens at its top and scrolls for the rest
 - [x] Verify at the owner's window size (Playwright viewport ~1210×650, Fit zoom) as well as 1440×900, on the owner's flow, before calling it done
 - Caption-width WIP stash dropped (superseded)
 

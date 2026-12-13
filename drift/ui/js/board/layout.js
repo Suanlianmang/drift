@@ -44,11 +44,12 @@ export function columnsLayout(counts, { w = 240, h = 120, colGap = 40, rowGap = 
 // A flow graph's grid: {col, row} per step id. steps: [{id}] in flow order; edges: [{from, to}].
 // Arrows that close a loop (found by a depth-first walk from the steps nothing points to, in flow
 // order) are left out of the columns and returned in `back`. A step's column is one past its
-// furthest forward predecessor. In a column, steps sit by the lowest row of their predecessors (so
-// arrows stay straight), then by reach (how many steps can be reached forward from them, most first),
-// then flow order, each below the previous: the main line takes the top row, branches stack under it.
-// Steps with no arrow at all keep flow order and get col = their flow index; `unlinked` is the set of
-// their ids and `linkedCount` how many steps have an arrow (flowPlace puts them after the linked ones).
+// furthest forward predecessor. Rows are a tree, like `tree` output: a chain continues along its row;
+// any further arrow out of a step starts a new row below all rows so far, so each branch's subtree is its
+// own block of rows under the sibling before it (siblings ordered by reach, how many steps can be
+// reached forward from them, most first, then flow order). Roots stack the same way.
+// Steps with no arrow at all keep flow order, get col = their flow index and sit on one row below every
+// linked row; `unlinked` is the set of their ids and `linkedCount` how many steps have an arrow.
 export function flowGrid(steps, edges) {
   need(Array.isArray(steps) && Array.isArray(edges), "steps and edges must be arrays");
   const ids = steps.map((s) => s.id);
@@ -108,29 +109,44 @@ export function flowGrid(steps, edges) {
   }
 
   const linked = ids.filter((id) => hasIn.has(id) || out.get(id).length > 0);
+  // Rows, depth-first over the forward arrows (an explicit stack, no recursion). A step's first child
+  // continues its row; every further child starts a new row below everything placed so far, so each
+  // branch's whole subtree is a block of rows right under the sibling before it. A step reached by a
+  // second path keeps its first placement. Along a row the columns only grow (a child's column is past
+  // its parent's), so no two steps share a cell.
   const row = new Map();
-  const cols = Math.max(0, ...linked.map((id) => col.get(id))) + 1;
-  const want = (id) => Math.min(Infinity, ...preds.get(id).map((p) => row.get(p)));
-  const above = (a, b) => {
-    const [wa, wb] = [want(a), want(b)];
-    if (wa !== wb) return wa < wb ? -1 : 1;
-    return (reach.get(b) - reach.get(a)) || (order.get(a) - order.get(b));
-  };
-  for (let c = 0; c < cols; c++) {
-    const here = linked.filter((id) => col.get(id) === c);
-    here.sort(above);
-    let last = -1;
-    for (const id of here) {
-      const w = want(id);
-      const r = Math.max(Number.isFinite(w) ? w : 0, last + 1);
-      row.set(id, r);
-      last = r;
+  let used = -1;
+  const place = (start, startRow) => {
+    row.set(start, startRow);
+    used = Math.max(used, startRow);
+    const stack = [{ kids: childrenOf(start), next: 0, rowOwn: startRow, first: true }];
+    while (stack.length) {
+      const top = stack[stack.length - 1];
+      while (top.next < top.kids.length && row.has(top.kids[top.next])) top.next++;
+      if (top.next === top.kids.length) {
+        stack.pop();
+        continue;
+      }
+      const kid = top.kids[top.next++];
+      row.set(kid, top.first ? top.rowOwn : used + 1);
+      top.first = false;
+      used = Math.max(used, row.get(kid));
+      stack.push({ kids: childrenOf(kid), next: 0, rowOwn: row.get(kid), first: true });
     }
+  };
+  function childrenOf(id) {
+    const kids = forwardOut.get(id).slice();
+    kids.sort((a, b) => (reach.get(b) - reach.get(a)) || (order.get(a) - order.get(b)));
+    return kids;
   }
+  const roots = linked.filter((id) => preds.get(id).length === 0);
+  for (const id of roots) if (!row.has(id)) place(id, used + 1);
+  for (const id of linked) if (!row.has(id)) place(id, used + 1);
+  // Steps with no arrow: one row below every linked row, col = their flow index among them.
   const alone = ids.filter((id) => !linked.includes(id));
   alone.forEach((id, i) => {
     col.set(id, i);
-    row.set(id, 0);
+    row.set(id, used + 1);
   });
   const cells = new Map(ids.map((id) => [id, { col: col.get(id), row: row.get(id) }]));
   return { cells, back: [...back].map((k) => k.split(">").map(Number)), unlinked: new Set(alone), linkedCount: linked.length };
@@ -142,8 +158,8 @@ export function flowGrid(steps, edges) {
 // and captionPx: Map stepId -> the caption's content width in screen px. s: the fit scale; text is
 // screen-sized, so room for text is measured in screen px and turned to world px by u = 1 / s.
 // Columns hold only the linked steps and are as wide as that lane needs (arrow, label, caption); the
-// steps with no arrow follow on the top row after a wider gap. Every band spans the same x range so the
-// lanes line up; lanes stack top-down, laneGap apart.
+// steps with no arrow sit on their own row below the linked rows and their back-arrow tracks, laid out
+// left to right from x = 0. Each band spans only its own lane's content; lanes stack top-down, laneGap apart.
 // Returns [{id, top, rects: Map stepId -> rect, room: Map stepId -> world px (the caption's room past
 // the frame), band, floor, unit}] (unit: the lane's gutter size, the `gap` of flowRoutes).
 export function flowPlace(grid, lanes, { s, laneGap }) {
@@ -166,15 +182,13 @@ export function flowPlace(grid, lanes, { s, laneGap }) {
     return placeLane(lane);
   });
 
-  // One shared x range, then the lanes stack down (each lane's own padY above its first row).
-  const padX = Math.max(0, ...placed.map((p) => p.padX));
-  const x1 = Math.max(...placed.map((p) => p.right)) + padX;
+  // The lanes stack down (each lane's own padY above its first row); each band is as wide as its content.
   const out = [];
   let top = 0;
   placed.forEach((p, i) => {
     const rects = new Map();
     for (const [id, r] of p.rects) rects.set(id, { x0: r.x0, y0: r.y0 + top, x1: r.x1, y1: r.y1 + top });
-    const band = { x0: -padX, y0: top - p.padY, x1, y1: top + p.bottom };
+    const band = { x0: -p.padX, y0: top - p.padY, x1: p.right + p.padX, y1: top + p.bottom };
     out.push({ id: lanes[i].id, top, rects, room: p.room, band, floor: top + p.floor, unit: p.base });
     if (i + 1 < placed.length) top = band.y1 + laneGap + placed[i + 1].padY;
   });
@@ -185,7 +199,7 @@ export function flowPlace(grid, lanes, { s, laneGap }) {
     const { width: w, height: h } = lane;
     const base = Math.max(36 * u, 0.12 * w);
     const capGap = (id) => Math.max(0, ((lane.captionPx.get(id) ?? 0) + 40) * u - w);
-    const rowGap = Math.max(0.12 * h, 72 * u);
+    const rowGap = Math.max(0.12 * h, 48 * u); // the next row's caption (~32 screen px) and a little air
     const gutter = new Array(columns).fill(base);
     for (const id of linkedIds) {
       const c = grid.cells.get(id).col;
@@ -207,11 +221,17 @@ export function flowPlace(grid, lanes, { s, laneGap }) {
       const { col, row } = grid.cells.get(id);
       put(id, xs[col], row);
     }
-    // The steps with no arrow: the top row's end, after the wider gap (when anything is linked).
-    let at = columns ? xs[columns] + Math.max(base, 60 * u) : 0;
+    // Back arrows run on tracks just under the linked rows (floor); the steps with no arrow get their own
+    // row below those tracks, from x = 0, no column shared with the linked steps.
+    const backs = lane.edges.filter((e) => backKeys.has(`${e.from}>${e.to}`)).length;
+    const linkedMaxY = Math.max(0, ...[...rects.values()].map((r) => r.y1));
+    const floor = linkedMaxY + Math.max(base * 0.3, 24 * u);
+    const tracksEnd = backs ? floor + (backs - 1) * base * 0.08 + 14 * u : linkedMaxY;
+    const aloneTop = allAlone ? 0 : tracksEnd + Math.max(0.2 * h, 56 * u);
+    let at = 0;
     aloneIds.forEach((id, i) => {
       if (i > 0) at += w + Math.max(base, capGap(aloneIds[i - 1]));
-      put(id, at, 0);
+      rects.set(id, { x0: at, y0: aloneTop, x1: at + w, y1: aloneTop + h });
     });
     // Caption room: up to the next frame on the row; the last one has its own.
     const room = new Map();
@@ -219,12 +239,9 @@ export function flowPlace(grid, lanes, { s, laneGap }) {
       const next = [...rects.values()].filter((o) => o.y0 === r.y0 && o.x0 >= r.x1 - 0.5).map((o) => o.x0);
       room.set(id, next.length ? Math.min(...next) - r.x1 : Math.max(base, capGap(id)));
     }
-    const all = [...rects.values()];
-    const maxY = Math.max(...all.map((r) => r.y1));
-    const backs = lane.edges.filter((e) => backKeys.has(`${e.from}>${e.to}`)).length;
-    const floor = maxY + Math.max(base * 0.3, 24 * u);
-    const padY = Math.max(base * 0.4, 48 * u);
-    const bottom = (backs ? floor + (backs - 1) * base * 0.08 : maxY) + padY;
+    const maxY = Math.max(tracksEnd, ...[...rects.values()].map((r) => r.y1));
+    const padY = Math.max(base * 0.4, 40 * u);
+    const bottom = maxY + padY;
     const right = Math.max(...[...rects].map(([id, r]) => r.x1 + room.get(id)));
     return { base, rects, room, floor, padY, padX: Math.max(base * 0.4, 24 * u), bottom, right };
   }
