@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.1 — 2026-12-13
+
+Flow board fixes for large flows.
+
+### Fixed
+- The zoom pill and help button no longer slide off screen on wide boards. The board was a hidden scroll container that the browser could scroll sideways; it now clips instead.
+- Highlighting a step's arrows no longer makes the whole graph flicker: faded arrows change stroke colour instead of animating opacity on every arrow.
+
+### Changed
+- Flow arrows that share an end are bundled: they share one track out of a step and one way into a step, and draw as one line until they part. Arrows into one step with the same text carry one label (224 labels down to about 15 on a 25-step flow with a shared sidebar).
+- Hovering lights a step's or arrow's arrows only after the pointer rests about 650 ms, and keeps them lit for about 300 ms after it leaves, so passing over the board does not flash.
+- Boards zoom out to 2% (was 5%).
+
 ## 0.1.0 — 2026-12-13
 
 First tagged release. drift is a terminal tool and local dashboard for tracking design exploration alongside Claude Code: screens, components and flows, each with HTML variants, moving through exploring → approved → finalised, with every decision recorded where Claude can read it.

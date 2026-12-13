@@ -2,7 +2,7 @@
 // View {x, y, s}: screen = world * s + (x, y). Viewport {l, t, r, b} in screen px.
 // Rect {x0, y0, x1, y1} in world px. Duration and curve live in tokens.css.
 
-export const MIN_SCALE = 0.05;
+export const MIN_SCALE = 0.02;
 export const MAX_SCALE = 4;
 
 function need(ok, msg) {

@@ -262,8 +262,10 @@ export function flowPlace(lanes, { s, laneGap }) {
 // its own track below `floor`) from the right edge and climbs in the gutter before its to-step. Gutters
 // are measured from the rects (columns need not be equally spaced); `gap` is only the size unit: corner
 // radius, inset, track spacing, padding.
+// bundle: arrows that share an end share its runs, so they draw as one line until they part: one port
+// per step and side, one turning track per from-step, one climb and one under-lane track per to-step.
 // gap: the lane's unit gutter width (flowPlace's `unit`). Returns Map edgeId -> {d, mid: {x, y}} (mid: where its label sits).
-export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inset = gap * 0.025 } = {}) {
+export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inset = gap * 0.025, bundle = false } = {}) {
   need(rects instanceof Map && Array.isArray(edges), "rects must be a Map and edges an array");
   need(Number.isFinite(gap) && gap > 0, `gap must be positive: ${gap}`);
   const cy = (r) => (r.y0 + r.y1) / 2;
@@ -288,7 +290,7 @@ export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inse
       const dir = side === "out" ? 1 : -1;
       list.sort((p, q) => (cy(rects.get(p[other])) - cy(rects.get(q[other]))) || dir * (rects.get(p[other]).x0 - rects.get(q[other]).x0));
       const n = list.length;
-      const step = back ? 0.05 : Math.min(0.14, 0.5 / n);
+      const step = bundle ? 0 : back ? 0.05 : Math.min(0.14, 0.5 / n);
       const at = back ? 0.8 : 0.5;
       list.forEach((e, i) => portY.set(`${e.id}:${side}`, r.y0 + (r.y1 - r.y0) * (at + (i - (n - 1) / 2) * step)));
       if (!back && n === 1) single.set(`${list[0][own]}:${side}`, list[0]);
@@ -375,18 +377,23 @@ export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inse
   for (const [key, list] of turnAt) {
     const reach = (p) => (p.e.back || p.detour ? Infinity : Math.abs(p.yb - p.ya));
     list.sort((p, q) => (reach(q) - reach(p)) || (p.ya - q.ya));
-    const n = list.length;
+    // Bundled, a track is a from-step's: all its arrows turn on it.
+    const trackOf = bundle ? (p) => p.e.from : (p) => p.e.id;
+    const tracks = [...new Set(list.map(trackOf))];
+    const n = tracks.length;
     const g = gutterAfter(list[0].a);
     const step = Math.min(gap * 0.08, ((g ?? gap) * 0.5) / n);
     // The last column has no gutter after it: its tracks stay close, inside the lane's padding.
     const centre = g === null ? gap * 0.15 + ((n - 1) / 2) * step : g / 2;
-    list.forEach((p, i) => trackX.set(p.e.id, key + centre + (i - (n - 1) / 2) * step));
+    list.forEach((p) => trackX.set(p.e.id, key + centre + (tracks.indexOf(trackOf(p)) - (n - 1) / 2) * step));
   }
 
   // Back arrows: one track each under the lane; climbs before the to-step, one track each there too.
   const backs = live.filter((e) => e.back);
   const below = floor ?? Math.max(...[...rects.values()].map((r) => r.y1)) + gap * 0.3;
   const climbs = new Map(); // to-step's x0 -> count so far
+  const climbOf = new Map(); // bundled: to-step -> its one climb index
+  const backTargets = [...new Set(backs.map((e) => e.to))];
   const out = new Map();
   for (const p of plans.values()) {
     const { e, a, b, ya, yb } = p;
@@ -405,11 +412,15 @@ export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inse
       else mid = { x: (gx + xb) / 2, y: yb };
     } else if (e.back || p.detour) {
       const kx = Math.round(b.x0);
-      const k = climbs.get(kx) || 0;
-      climbs.set(kx, k + 1);
+      let k = bundle ? climbOf.get(e.to) : undefined;
+      if (k === undefined) {
+        k = climbs.get(kx) || 0;
+        climbs.set(kx, k + 1);
+        if (bundle) climbOf.set(e.to, k);
+      }
       const cx = b.x0 - gutterBefore(b) * 0.2 - k * gap * 0.06;
       let yc;
-      if (e.back) yc = below + backs.indexOf(e) * gap * 0.08;
+      if (e.back) yc = below + (bundle ? backTargets.indexOf(e.to) : backs.indexOf(e)) * gap * 0.08;
       else {
         const lo = Math.min(a.x1, b.x0);
         const hi = Math.max(a.x1, b.x0);
