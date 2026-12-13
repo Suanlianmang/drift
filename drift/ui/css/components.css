@@ -1010,7 +1010,30 @@ a.sheet-chip:hover {
 .board-step .step-name {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   min-width: 0;
+  flex: 0 1 auto;
+}
+
+/* The number and chip keep their size; the name and the tag ellipsize, the tag giving way first. */
+.board-step .cap-name > .step-num,
+.board-step .cap-name > .step-loose {
+  flex-shrink: 0;
+}
+
+.board-step .step-again {
+  flex: 0 4 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A tag squeezed to a sliver is noise: drop it and let the name have the room. */
+@container (max-width: 150px) {
+  .board-step .step-again {
+    display: none;
+  }
 }
 
 @container (max-width: 64px) {
