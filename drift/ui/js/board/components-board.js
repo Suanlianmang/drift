@@ -15,7 +15,7 @@ import { statusMark } from "/ui/js/board/tiles.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
-import { aboutSection, conditionsSection, deltaLog, entityHead, structureSection } from "/ui/js/board/inspector-parts.js";
+import { aboutSection, conditionsSection, deltaLog, entityHead, sheetSection, structureSection } from "/ui/js/board/inspector-parts.js";
 import { createLane } from "/ui/js/board/lane.js";
 import { LANE_GAP, stackLanes, variantCaption } from "/ui/js/board/lanes.js";
 import { LANE_PAD } from "/ui/js/board/arrange.js";
@@ -364,12 +364,19 @@ export function createComponentsBoard(container, { components, logs, focus = nul
     const diff = chosen && chosen !== variant
       ? differencesSection(captionOf(component, chosen), differences(pageOf(chosen), pageOf(variant)))
       : null;
+    const usedIn = component.used_in || [];
+    const tryIn = usedIn.length
+      ? sheetSection(`Try in · ${usedIn.length}`, ...usedIn.map((screen) => h("a", {
+        class: "sheet-chip", target: "_blank", rel: "noopener",
+        href: `/screen/${screen.id}?use=${encodeURIComponent(variant.file)}`,
+      }, screen.name)))
+      : null;
     return variantSheet({
       variant, caption: captionOf(component, variant), chosen: variant.file === component.selected_file,
       onSelect: () => chooseVariant(api, variant, { win, rerender }),
       locked: component.status === "finalised",
       onVerdict: (outcome, note) => saveVerdict(api, variant, outcome, note, { win, rerender }),
-      sections: [styles.section(frames.get(id)), diff, states.el, widths.el, deltaLog(logOf(component))],
+      sections: [styles.section(frames.get(id)), tryIn, diff, states.el, widths.el, deltaLog(logOf(component))],
     });
   }
 

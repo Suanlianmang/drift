@@ -27,7 +27,7 @@ def _links_reader(design_dir: Path):
             return []
         if file not in cache:
             try:
-                html = resolve_components((design_dir / file).read_text(encoding="utf-8"), design_dir)
+                html = resolve_components((design_dir / file).read_text(encoding="utf-8"), design_dir, {})
             except (OSError, UnicodeDecodeError):
                 html = ""
             cache[file] = screen_links(html)

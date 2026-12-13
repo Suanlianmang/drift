@@ -76,7 +76,8 @@ async def index(_request: Request) -> Response:
 
 
 async def design_file(request: Request) -> Response:
-    return static.design_response(paths.DESIGN_DIR, request.path_params["path"])
+    return static.design_response(paths.DESIGN_DIR, request.path_params["path"],
+                                  request.query_params.getlist("use"))
 
 
 async def screen_page(request: Request) -> Response:
@@ -96,13 +97,13 @@ async def screen_page(request: Request) -> Response:
         if not files:
             raise HTTPException(404, f"Screen has no {type_name} variant")
         selected = screen.get("selected_file") if screen.get("selected_file") in files else files[0]
-        return static.design_response(paths.DESIGN_DIR, selected)
+        return static.design_response(paths.DESIGN_DIR, selected, request.query_params.getlist("use"))
     selected = screen.get("selected_file")
     if not selected:
         if not variants:
             raise HTTPException(404, "Screen has no variants")
         selected = variants[0]["file"]
-    return static.design_response(paths.DESIGN_DIR, selected)
+    return static.design_response(paths.DESIGN_DIR, selected, request.query_params.getlist("use"))
 
 
 async def elements_css(_request: Request) -> Response:
