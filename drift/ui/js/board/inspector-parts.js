@@ -111,25 +111,46 @@ export function deltaLog(deltas) {
 // verdict notes (verdict deltas that carry a reason) mixed in read-only, then an input. Enter saves.
 // onAdd(body, kind, variantId) and onResolve(note, resolved) write through the API; variantId (when
 // given) pre-tags a new note, and the caller has already narrowed notes and verdictDeltas to it.
-export function notesSection(notes, verdictDeltas, { variantId = null, onAdd, onResolve }) {
+// A half-typed note outlives the re-render an SSE reload causes: drafts live in DRAFTS, keyed by
+// draftScope (entity) plus variant, and are emptied when the note is saved.
+const DRAFTS = new Map();
+
+export function notesSection(notes, verdictDeltas, { variantId = null, draftScope = "", onAdd, onResolve }) {
   const verdicts = verdictDeltas.filter((d) => d.type === "verdict" && d.reason).map((d) => ({ verdict: d }));
   const items = [...notes.map((note) => ({ note })), ...verdicts]
     .sort((a, b) => (a.note || a.verdict).created_at.localeCompare((b.note || b.verdict).created_at));
   const open = notes.filter((n) => !n.resolved_at).length;
 
-  let kind = "review";
+  const draftKey = `${draftScope}:${variantId === null ? "entity" : variantId}`;
+  const draft = DRAFTS.get(draftKey) || { text: "", kind: "review", focused: false, caret: 0 };
+  let kind = draft.kind;
   const input = h("input", { type: "text", class: "note-input", placeholder: "Add a note", "aria-label": "Add a note", maxLength: 2000 });
+  input.value = draft.text;
+  const remember = () => {
+    if (!input.isConnected) return; // a replaced input also loses focus; that must not clear the draft
+    DRAFTS.set(draftKey, { text: input.value, kind, focused: document.activeElement === input, caret: input.selectionStart ?? input.value.length });
+  };
+  ["input", "keyup", "click", "focus", "blur"].forEach((type) => input.addEventListener(type, remember));
+  if (draft.focused) {
+    setTimeout(() => {
+      if (!input.isConnected) return;
+      input.focus();
+      input.setSelectionRange(draft.caret, draft.caret);
+    }, 0);
+  }
   const KINDS = ["review", "handoff"];
   const kindButtons = KINDS.map((k) => h("button", {
     type: "button", class: `note-kind${k === kind ? " active" : ""}`, onclick: () => {
       kind = k;
       kindButtons.forEach((b, i) => b.classList.toggle("active", KINDS[i] === kind));
+      remember();
     },
   }, k === "review" ? "Review" : "Handoff"));
   const save = () => {
     const body = input.value.trim();
     if (!body) return;
     input.value = "";
+    remember(); // an empty draft: the text is gone, the kind and focus stay for the next note
     onAdd(body, kind, variantId);
   };
   input.addEventListener("keydown", (e) => {
@@ -141,7 +162,7 @@ export function notesSection(notes, verdictDeltas, { variantId = null, onAdd, on
 
   const list = items.length
     ? h("div", { class: "note-list" }, items.map((item) => (item.note ? noteRow(item.note, onResolve) : verdictRow(item.verdict))))
-    : h("div", { class: "card-meta" }, "No notes yet.");
+    : h("div", { class: "card-meta note-empty" }, "No notes yet.");
   const form = h("div", { class: "note-form" }, [
     input, h("div", { class: "note-kinds" }, kindButtons),
   ]);
@@ -182,6 +203,7 @@ function verdictRow(delta) {
 // "reload" that the board's data() patches in.
 export function noteHandlers(api, entityType, entityId, win) {
   return {
+    draftScope: `${entityType}:${entityId}`,
     onAdd: async (body, kind, variantId) => {
       try { await api.addNote(entityType, entityId, body, kind, variantId); } catch (err) { win.alert(`Failed to add note: ${err.message}`); }
     },

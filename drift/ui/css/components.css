@@ -1838,12 +1838,16 @@ path.conn-hit {
   margin-bottom: var(--space-4);
 }
 
+.note-empty {
+  margin-bottom: var(--space-4);
+}
+
 .note-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  min-height: 28px;
+  min-height: 32px; /* the resolve button's height: rows without one (verdicts) must space alike */
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
 }
@@ -1919,7 +1923,7 @@ path.conn-hit {
   font-weight: var(--weight-semibold);
 }
 
-/* Approval form (board/entity-actions.js): rationale and handoff conditions. */
+/* Approval form (board/entity-actions.js): rationale and approval conditions. */
 .approval-scrim {
   position: fixed;
   inset: 0;
