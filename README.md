@@ -14,7 +14,7 @@ Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/). The installer create
 curl -fsSL https://raw.githubusercontent.com/Suanlianmang/drift/main/get.sh | bash
 ```
 
-One command installs the CLI and, when Claude Code's config directory (`${CLAUDE_CONFIG_DIR:-~/.claude}`) exists, the matching `/drift` skill. Restart your shell (or source your rc file) afterwards. To update, run `drift update` (or re-run the same command): it reinstalls the CLI and the skill that matches it.
+One command installs the CLI and, when Claude Code's config directory (`${CLAUDE_CONFIG_DIR:-~/.claude}`) exists, the matching `/drift` skill. Restart your shell (or source your rc file) afterwards. To update, run `drift update` (or re-run the same command): it reinstalls the CLI and the skill that matches it. Check the installed version with `drift --version`.
 
 ## Using drift with Claude Code
 

@@ -105,6 +105,7 @@ drift serve --status               # this project's URL, or "not running" (exit 
 drift serve --stop
 drift serve --restart             # stops the running server, then serves in the foreground like `drift serve`
 drift update
+drift --version                      # print the installed version (`drift --json --version` gives {version}); works outside a project
 
 # --json is a root option, placed before the command: drift --json context --type screen --id 1
 ```

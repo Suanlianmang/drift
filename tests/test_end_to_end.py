@@ -154,6 +154,13 @@ class EndToEnd(unittest.TestCase):
         except urllib.error.HTTPError as err:
             return err.code, json.loads(err.read())
 
+    def test_version_flag_outside_a_project(self):
+        from importlib import metadata
+
+        out = self.drift("--version")
+        self.assertEqual(out, f"drift {metadata.version('drift')}\n")
+        self.assertFalse((self.project / ".drift").exists())
+
     def test_list_order_saved_and_validated(self):
         self.drift("init")
         for name in ("One", "Two", "Three"):
