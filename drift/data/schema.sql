@@ -106,16 +106,14 @@ CREATE TABLE IF NOT EXISTS flow_edges (
 );
 CREATE INDEX IF NOT EXISTS idx_flow_edges_flow ON flow_edges(flow_id);
 
--- component_usage: scanner-derived links (origin='scanned', file set). The
--- 'manual' origin is no longer written; a surrogate key keeps the table shape.
+-- component_usage: which screen file includes which component; written by scans only.
 CREATE TABLE IF NOT EXISTS component_usage (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     component_id INTEGER NOT NULL REFERENCES components(id) ON DELETE CASCADE,
     screen_id    INTEGER NOT NULL REFERENCES screens(id) ON DELETE CASCADE,
-    origin       TEXT NOT NULL DEFAULT 'manual' CHECK(origin IN ('manual','scanned')),
     variant_id   INTEGER REFERENCES variants(id) ON DELETE SET NULL,
-    file         TEXT,
-    UNIQUE(component_id, screen_id, origin, file)
+    file         TEXT NOT NULL,
+    UNIQUE(component_id, screen_id, file)
 );
 
 -- ---------------------------------------------------------------------------
