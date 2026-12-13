@@ -103,8 +103,12 @@ Hints, alignment, missing pieces on list board and detail page.
 - [x] Element sheet: a sample that only prints raw params is hidden (the inputs list them)
 
 ## Planned features (each needs a design talk first; owner: after P8 and the open decisions)
-- [ ] Constraint spec per screen: target viewport, device, context
-- [ ] Approval with conditions ("desktop only, mobile TBD")
+- [x] Screen usage context + approval with conditions — locked spec: `docs/notes/constraints-and-conditions.md` (viewport/device = screen types, already done). One PR, in order:
+  - [x] schema.sql (`screens.context`, `approval_conditions`, header fix) + migrate step v15 + `test_schema.UpgradeFromV14`
+  - [x] `db/conditions.py` (leaf; all condition SQL); `db/entities.py`: `context` field (screens only), `conditions=` param, finalise gate, `_attach_extras`, delete cleanup
+  - [x] `cli/cmd_entities.py`: `set --context` / `--condition`, `resolve-condition`; `cli/render.py`: context head block, tree lines, `entity_set`
+  - [x] UI read-only: `inspector-parts.js` (Context row, open-count chip, Conditions section) + board/components-board/flow sheets; screenshot check
+  - [x] drift.md edits (spec §7); `tests/test_conditions.py`; full suite green
 - [ ] Review note thread per design
 - [ ] Responsive previews at several sizes
 - [ ] Handoff notes on approved designs

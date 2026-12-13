@@ -44,14 +44,18 @@ function deltaRow(delta) {
   ]);
 }
 
+const openConditionCount = (entity) => (entity.conditions || []).filter((c) => c.status === "open").length;
+
 // Header of the entity-level card: name, status, "needs review", and the ⋯ actions button.
 export function entityHead(entity, { onMore }) {
+  const open = openConditionCount(entity);
   const more = h("button", { type: "button", class: "sheet-btn", "data-tip": "More actions", "aria-label": "More actions", onclick: () => onMore(more) }, dotsIcon());
   return {
     title: entity.name,
     chips: [
       statusMark(entity.status),
       entity.needs_review ? h("span", { class: "rv" }, "needs review") : null,
+      open > 0 ? h("span", { class: "rv" }, `${open} open condition${open === 1 ? "" : "s"}`) : null,
     ],
     tools: [more],
   };
@@ -60,9 +64,22 @@ export function entityHead(entity, { onMore }) {
 export function aboutSection(entity) {
   const rows = [
     ["Description", entity.description], ["Hypothesis", entity.hypothesis],
-    ["Focus", entity.focus], ["Rationale", entity.rationale],
+    ["Focus", entity.focus], ["Context", entity.context], ["Rationale", entity.rationale],
   ].filter(([, v]) => v);
   return rows.length ? sheetSection("About", factList(rows)) : null;
+}
+
+// One row per approval condition: "#7" + the text (open), or "Resolved: text — note" / "Waived: text".
+function conditionRow(condition) {
+  const word = { resolved: "Resolved", waived: "Waived" }[condition.status];
+  const text = word ? `${word}: ${condition.text}${condition.note ? ` \u2014 ${condition.note}` : ""}` : condition.text;
+  return h("div", { class: "delta-row" }, [h("span", { class: "delta-time" }, `#${condition.id}`), h("span", {}, text)]);
+}
+
+export function conditionsSection(entity) {
+  const conditions = entity.conditions || [];
+  if (!conditions.length) return null;
+  return sheetSection(`Conditions \u00b7 ${openConditionCount(entity)} open`, h("div", { class: "delta-list" }, conditions.map(conditionRow)));
 }
 
 // A screen's components; a component's screens (used_in). Each name links to its board: a screen
