@@ -49,6 +49,8 @@ async function loadTab(api, tab) {
 // render(query) returns [{label, hint?, group?, current?, hash}]; Esc or an outside click closes it.
 function openPicker({ host, className, placeholder, render, onClose, tilesWhenEmpty = false }) {
   let index = 0;
+  // True while the query is empty: the next paint puts the highlight on the current row.
+  let seekCurrent = true;
   let rows = [];
   const input = h("input", { type: "search", placeholder, autocomplete: "off", spellcheck: false });
   const list = h("div", { class: "pick-list" });
@@ -65,6 +67,7 @@ function openPicker({ host, className, placeholder, render, onClose, tilesWhenEm
     rows = render(input.value.trim().toLowerCase());
     // Phone only (CSS): an unfiltered element list shows as two-column tiles.
     list.classList.toggle("tiles", tilesWhenEmpty && input.value.trim() === "");
+    if (seekCurrent) { index = Math.max(0, rows.findIndex((row) => row.current)); seekCurrent = false; }
     index = Math.max(0, Math.min(index, rows.length - 1));
     list.replaceChildren();
     let group = null;
@@ -83,7 +86,7 @@ function openPicker({ host, className, placeholder, render, onClose, tilesWhenEm
     list.querySelector(".hi")?.scrollIntoView?.({ block: "nearest" });
   }
 
-  input.addEventListener("input", () => { index = 0; paint(); });
+  input.addEventListener("input", () => { index = 0; seekCurrent = input.value.trim() === ""; paint(); });
   input.addEventListener("keydown", (e) => {
     if (e.key === "Escape") close();
     else if (e.key === "ArrowDown") index = rows.length ? (index + 1) % rows.length : 0;
