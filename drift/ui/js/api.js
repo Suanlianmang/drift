@@ -33,7 +33,6 @@ export const api = {
   entityDeltas: (entityType, id) => request("GET", `/api/${entityType}s/${id}/deltas`),
   updateEntity: (type, id, fields) => request("PUT", `/api/${type}s/${id}`, fields),
   deleteEntity: (type, id) => request("DELETE", `/api/${type}s/${id}`),
-  setScreenParent: (id, parentId) => request("PUT", `/api/screens/${id}/parent`, { parent_id: parentId }),
   // Flow graph writes; each returns the flow as getEntity does (wiring checked).
   addFlowStep: (id, body) => request("POST", `/api/flows/${id}/steps`, body),
   moveFlowStep: (id, stepId, position) => request("PUT", `/api/flows/${id}/steps/${stepId}`, { position }),

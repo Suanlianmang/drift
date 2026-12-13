@@ -94,13 +94,6 @@ def _fetch_variants(conn: sqlite3.Connection, entity_type: str, entity_id: int) 
     return out
 
 
-def _fetch_screen_children(conn: sqlite3.Connection, screen_id: int) -> list[int]:
-    cursor = conn.execute(
-        "SELECT id FROM screens WHERE parent_id = ? ORDER BY created_at, id", (screen_id,)
-    )
-    return [row["id"] for row in cursor.fetchall()]
-
-
 def _fetch_screen_components(conn: sqlite3.Connection, screen_id: int) -> list[dict]:
     cursor = conn.execute(
         """
@@ -130,13 +123,12 @@ def _fetch_component_used_in(conn: sqlite3.Connection, component_id: int) -> lis
 
 
 def _attach_extras(conn: sqlite3.Connection, entity_type: str, entity: dict) -> dict:
-    """Attach type-specific derived fields (variants, children/used_in, a flow's steps/edges)."""
+    """Attach type-specific derived fields (variants, components/used_in, a flow's steps/edges)."""
     if entity_type == "flow":
         entity.update(flows.graph_in(conn, entity["id"]))
         return entity
     entity["variants"] = _fetch_variants(conn, entity_type, entity["id"])
     if entity_type == "screen":
-        entity["children"] = _fetch_screen_children(conn, entity["id"])
         entity["components"] = _fetch_screen_components(conn, entity["id"])
         entity["lanes"] = _fetch_lanes(conn, entity["id"], entity["variants"])
     else:
@@ -315,51 +307,6 @@ def delete_entity(entity_type: str, entity_id: int, db_path=None) -> bool:
     conn.commit()
     conn.close()
     return deleted
-
-
-def _would_create_cycle(conn: sqlite3.Connection, screen_id: int, parent_id: int) -> bool:
-    """True if walking parent_id up to the root ever reaches screen_id.
-
-    Bounded by the number of screens: a fixed work loop with an explicit step cap.
-    """
-    max_steps = conn.execute("SELECT COUNT(*) AS n FROM screens").fetchone()["n"] + 1
-    current = parent_id
-    steps = 0
-    while current is not None and steps < max_steps:
-        if current == screen_id:
-            return True
-        row = conn.execute("SELECT parent_id FROM screens WHERE id = ?", (current,)).fetchone()
-        current = row["parent_id"] if row is not None else None
-        steps += 1
-    assert steps <= max_steps, "screen ancestor walk exceeded entity count — cycle already present?"
-    return False
-
-
-def set_screen_parent(screen_id: int, parent_id: int | None, db_path=None) -> dict | None:
-    """Set or clear the parent of a screen. Returns updated screen or None."""
-    _assert_positive_id(screen_id, "screen_id")
-    assert parent_id is None or isinstance(parent_id, int), f"parent_id must be int or None: {parent_id!r}"
-    if parent_id == screen_id:
-        raise ValueError("A screen cannot be its own parent")
-
-    conn = get_db(db_path)
-    exists = conn.execute("SELECT 1 FROM screens WHERE id = ?", (screen_id,)).fetchone()
-    if exists is None:
-        conn.close()
-        return None
-
-    if parent_id is not None and _would_create_cycle(conn, screen_id, parent_id):
-        conn.close()
-        raise ValueError(f"Screen {parent_id} is a descendant of screen {screen_id} — would create a cycle")
-
-    conn.execute(
-        "UPDATE screens SET parent_id = ?, updated_at = ? WHERE id = ?",
-        (parent_id, clock.now(), screen_id),
-    )
-    conn.commit()
-    result = get_entity("screen", screen_id, db_path)
-    conn.close()
-    return result
 
 
 def clear_scanned_usage_for_file(file: str, db_path=None) -> None:

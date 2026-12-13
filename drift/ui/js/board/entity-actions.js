@@ -44,16 +44,6 @@ export function entityActions(type, entity, { api, win = window, navigate, onBoa
     if (onBoard) navigate(`${type}s`);
   }
 
-  async function parentRows() {
-    const others = (await api.listScreens()).filter((s) => s.id !== id);
-    const rows = others.map((s) => ({
-      label: s.name, key: `parent:${s.id}`, current: s.id === entity.parent_id,
-      action: attempt("set parent", () => api.setScreenParent(id, s.id)),
-    }));
-    if (entity.parent_id) rows.push("sep", { label: "No parent", key: "parent:none", action: attempt("set parent", () => api.setScreenParent(id, null)) });
-    return rows;
-  }
-
   const safeRows = (fn, verb) => async () => {
     try {
       return await fn();
@@ -78,7 +68,6 @@ export function entityActions(type, entity, { api, win = window, navigate, onBoa
     "sep",
     { label: "Rename", key: "rename", action: attempt("rename", rename) },
     { label: "Edit description", key: "description", action: attempt("update description", describe) },
-    type === "screen" ? { label: "Set parent", key: "parent", submenu: safeRows(parentRows, "list screens") } : null,
     "sep",
     { group: "Status" },
     ...STATUSES.map((s) => ({

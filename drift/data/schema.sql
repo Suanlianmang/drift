@@ -9,7 +9,6 @@ CREATE TABLE IF NOT EXISTS screens (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     name          TEXT NOT NULL,
     description   TEXT,
-    parent_id     INTEGER REFERENCES screens(id) ON DELETE SET NULL,
     selected_file TEXT,
     rationale     TEXT,
     hypothesis    TEXT,
@@ -111,7 +110,6 @@ CREATE TABLE IF NOT EXISTS component_usage (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     component_id INTEGER NOT NULL REFERENCES components(id) ON DELETE CASCADE,
     screen_id    INTEGER NOT NULL REFERENCES screens(id) ON DELETE CASCADE,
-    variant_id   INTEGER REFERENCES variants(id) ON DELETE SET NULL,
     file         TEXT NOT NULL,
     UNIQUE(component_id, screen_id, file)
 );
