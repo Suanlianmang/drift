@@ -1,5 +1,4 @@
--- drift/data/schema.sql — full schema, applied wholesale at `drift init`.
--- No migrations: this is a fresh rebuild, existing dev data is disposable.
+-- drift/data/schema.sql — latest full schema; builds a brand-new DB. Older DBs reach it through drift/db/migrate.py.
 
 -- ---------------------------------------------------------------------------
 -- Entities: screens / components / flows
@@ -18,7 +17,8 @@ CREATE TABLE IF NOT EXISTS screens (
                   CHECK(status IN ('exploring','approved','finalised')),
     created_at    TEXT DEFAULT (datetime('now')),
     updated_at    TEXT DEFAULT (datetime('now')),
-    sort_order    INTEGER
+    sort_order    INTEGER,
+    context       TEXT
 );
 
 CREATE TABLE IF NOT EXISTS components (
@@ -235,3 +235,22 @@ CREATE TABLE IF NOT EXISTS context_reads (
     last_element_history_id      INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (entity_type, entity_id)
 ) WITHOUT ROWID;
+
+-- ---------------------------------------------------------------------------
+-- Approval conditions (v15): what an approval does not cover yet ("mobile TBD").
+-- Generic over entity type, no FK (like deltas); db/entities.delete_entity removes them.
+-- Finalising is refused while any row of the entity is 'open'.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS approval_conditions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    entity_type TEXT    NOT NULL CHECK(entity_type IN ('screen','component','flow')),
+    entity_id   INTEGER NOT NULL CHECK(entity_id > 0),
+    text        TEXT    NOT NULL CHECK(length(trim(text)) > 0),
+    status      TEXT    NOT NULL DEFAULT 'open' CHECK(status IN ('open','resolved','waived')),
+    note        TEXT,
+    created_at  TEXT    NOT NULL,
+    closed_at   TEXT,
+    CHECK ((status = 'open') = (closed_at IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_approval_conditions_entity ON approval_conditions(entity_type, entity_id);

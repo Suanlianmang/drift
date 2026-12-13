@@ -13,7 +13,7 @@ import { statusMark } from "/ui/js/board/tiles.js";
 import { createCanvas } from "/ui/js/board/canvas.js";
 import { entityActions } from "/ui/js/board/entity-actions.js";
 import { createFrame } from "/ui/js/board/frame.js";
-import { aboutSection, deltaLog, entityHead, sheetSection } from "/ui/js/board/inspector-parts.js";
+import { aboutSection, conditionsSection, deltaLog, entityHead, sheetSection } from "/ui/js/board/inspector-parts.js";
 import { flowGrid, flowPlace, flowRoutes } from "/ui/js/board/layout.js";
 import { LANE_GAP } from "/ui/js/board/lanes.js";
 import { openMenu } from "/ui/js/board/menu.js";
@@ -187,7 +187,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     }, [h("span", {}, `${i + 1}. ${s.name}${again(s) ? " (again)" : ""}`)]));
     return {
       ...entityHead(current, { onMore }),
-      sections: [aboutSection(current), sheetSection(`Steps · ${list.length}`, ...(list.length ? list : [h("div", { class: "card-meta" }, "No steps yet.")])), deltaLog(log)],
+      sections: [aboutSection(current), conditionsSection(current), sheetSection(`Steps · ${list.length}`, ...(list.length ? list : [h("div", { class: "card-meta" }, "No steps yet.")])), deltaLog(log)],
     };
   }
 
