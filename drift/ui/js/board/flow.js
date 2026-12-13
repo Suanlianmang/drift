@@ -6,7 +6,7 @@
 // chip ("off flow"; the sheet can add it as a step). Play (P) opens the flow in a new tab (ui/play.html).
 // Layout is freeform per lane (flowPlace): each lane spaces its steps by its own frame size, the gaps
 // are just wide enough for the arrow, its label and the step's caption at the fit scale, and the steps
-// with no arrow close the top row after a wider gap, tagged "no links".
+// with no arrow sit on their own row below the rest, tagged "no links".
 
 import { h } from "/ui/js/dom.js";
 import { statusMark } from "/ui/js/board/tiles.js";
@@ -20,11 +20,11 @@ import { openMenu } from "/ui/js/board/menu.js";
 import { dotsIcon, externalIcon } from "/ui/js/icons.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-// Fit-scale rounds in layout(): text is screen-sized, so the gaps depend on the scale the layout
-// itself decides; iterate until it settles.
-const FIT_START = 0.15;
-const FIT_ROUNDS = 4;
-const FIT_SETTLED = 0.03;
+// The scale layout() lays out for (the lanes' width fit): text is screen-sized, so the gaps depend on the scale the layout
+// itself decides. Fitting a layout made for a larger scale gives a smaller one, and the reverse, so the
+// scale both sides agree on is found by bisection between the zoom floor and 1.
+const FIT_LO = 0.05; // zoom.js MIN_SCALE
+const FIT_ROUNDS = 14;
 
 const HELP = [
   ["/", "Find"],
@@ -295,6 +295,8 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     })), { s, laneGap: LANE_GAP });
   }
 
+  let startView = null; // world rect the first view fits (set by layout())
+  let started = false;
   function layout() {
     // One grid (order and rows) for every lane, from the arrows of all of them; each lane then spaces it.
     const joins = new Map(edges().map((e) => [`${e.from_step}>${e.to_step}`, { from: e.from_step, to: e.to_step }]));
@@ -311,15 +313,22 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
         x0: Math.min(...placed.map((p) => p.band.x0)), y0: Math.min(...placed.map((p) => p.band.y0)),
         x1: Math.max(...placed.map((p) => p.band.x1)), y1: Math.max(...placed.map((p) => p.band.y1)),
       });
-      let scale = canvas.fitScale(union(placeAt(grid, laneList, measured, FIT_START)));
-      let placed = placeAt(grid, laneList, measured, scale);
+      // Laid out for the scale at which the lanes fit the window's width; the height may run past it
+      // (the board scrolls), so the rows keep their room however many there are.
+      const wide = (r) => ({ x0: r.x0, x1: r.x1, y0: r.y0, y1: r.y0 + 1 });
+      let lo = FIT_LO;
+      let hi = 1;
       for (let round = 0; round < FIT_ROUNDS; round++) {
-        const next = canvas.fitScale(union(placed));
-        const settled = Math.abs(next - scale) / scale < FIT_SETTLED;
-        scale = next;
-        if (settled) break;
-        placed = placeAt(grid, laneList, measured, scale);
+        const mid = (lo + hi) / 2;
+        if (canvas.fitScale(wide(union(placeAt(grid, laneList, measured, mid)))) >= mid) lo = mid;
+        else hi = mid;
       }
+      const placed = placeAt(grid, laneList, measured, lo);
+      // The first view shows the top of the board at that scale: as much height as the window holds
+      // (fitScale of a 1 × 1000 rect is the free height / 1000).
+      const all = union(placed);
+      const tall = canvas.fitScale({ x0: 0, y0: 0, x1: 1, y1: 1000 }) * 1000 / lo;
+      startView = { ...all, y1: Math.min(all.y1, all.y0 + tall) };
       placed.forEach((p, li) => {
         const lane = laneList[li];
         steps().forEach((st, i) => {
@@ -346,6 +355,10 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     for (const id of [...frames.keys()]) if (!items.some((f) => f.id === id)) { frames.delete(id); frameKey.delete(id); }
     playBtn.hidden = !steps().length; // nothing to play yet
     canvas.setItems(items);
+    if (!started && startView) {
+      started = true;
+      canvas.refit(startView);
+    }
     drawOverlay();
   }
 
@@ -368,7 +381,9 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     for (const { lane, rects, floor, unit } of lanes) {
       const own = edges().filter((e) => e.type_id === lane.type_id);
       const list = own.map((e) => ({ id: e.id, from: e.from_step, to: e.to_step, back: backSet.has(`${e.from_step}>${e.to_step}`) }));
-      const routes = flowRoutes(rects, list, { gap: unit, floor });
+      // The row of steps with no links sits below the arrows: leave it out so no detour dips under it.
+      const linkedRects = new Map([...rects].filter(([id]) => !unlinked.has(id)));
+      const routes = flowRoutes(linkedRects, list, { gap: unit, floor });
       for (const e of own) {
         const route = routes.get(e.id);
         if (!route) continue;
