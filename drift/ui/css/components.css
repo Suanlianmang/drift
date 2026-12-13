@@ -1623,7 +1623,8 @@ path.conn-hit {
     color: #fff;
   }
 
-  .board.has-sel:not(.is-focus) .board-zoom {
+  .board.has-sel:not(.is-focus) .board-zoom,
+  .board.has-sheet:not(.is-focus) .board-zoom {
     display: none;
   }
 
@@ -1642,7 +1643,7 @@ path.conn-hit {
     transition: height 0.28s cubic-bezier(0.25, 0.1, 0.25, 1), transform 0.28s cubic-bezier(0.25, 0.1, 0.25, 1);
   }
 
-  .board:not(.has-sel) .board-inspector,
+  .board:not(.has-sel):not(.has-sheet) .board-inspector,
   .board.is-focus .board-inspector {
     transform: translateY(105%);
     box-shadow: none;

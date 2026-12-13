@@ -94,7 +94,7 @@ Hints, alignment, missing pieces on list board and detail page.
 
 ## Open decisions
 - [x] Two ⓘ icons on a board: frame-caption Details removed (caption click opens the sheet); top-bar Info stays
-- [ ] Phone: top-bar Info / `I` still shows the selected variant (phone sheet is selection-first); owner: align with desktop
+- [x] Phone: top-bar Info / `I` shows the board details as on desktop; a tap shows the tapped frame; closing the sheet deselects
 - [x] Elements list tile: when the preview prints raw params, the meta line drops them
 - [x] Element sheet: a sample that only prints raw params is hidden (the inputs list them)
 
