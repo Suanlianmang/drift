@@ -368,7 +368,33 @@ def _format_lines(result: dict) -> list[str]:
     return result["lines"]
 
 
+def _format_inspect(result: dict) -> list[str]:
+    data = result["data"]
+    out = []
+    for row in data["rows"]:
+        box = row["box"]
+        label = row["key"] or row["path"]
+        styles = "; ".join(f"{name}: {value}" for name, value in row["styles"].items())
+        out.append(f"{label}  {box['w']:g}x{box['h']:g} at {box['x']:g},{box['y']:g}  {styles}")
+    checks_seen = []
+    for issue in data["issues"]:
+        if issue["check"] not in checks_seen:
+            checks_seen.append(issue["check"])
+    for check in checks_seen:
+        out.append(f"{check}:")
+        for issue in data["issues"]:
+            if issue["check"] == check:
+                where = f"{issue['path']} [{issue['key']}]" if issue["key"] else issue["path"]
+                out.append(f"  {where}  {issue['message']}")
+    for selector in data["unmatched"]:
+        out.append(f"unmatched selector: {selector}")
+    if data["truncated"]:
+        out.append("note: element cap hit; later elements were not measured")
+    return out + result["lines"]
+
+
 _FORMATTERS = {
+    "inspect": _format_inspect,
     "message": _format_message,
     "error": _format_message,
     "flow_graph": _format_flow_graph,
