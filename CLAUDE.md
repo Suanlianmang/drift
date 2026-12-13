@@ -21,7 +21,8 @@ Design exploration tracker. Terminal tool installed at `~/.drift/` (uv venv + `b
 
 ## Tests
 Stdlib `unittest` — pytest NOT installed. From repo root (uv project; `uv sync` once, and `uv run playwright install chromium` once for the browser):
-- All (155 tests, ~3 min): `uv run python -m unittest discover -s tests -t .`
+- All, parallel (155 tests, ~40 s): `uv run python tests/run.py` — one `python -m unittest tests.<module>` process per module, concurrently; prints time + result per module, failing modules' output, non-zero exit on failure. Optional module names as args (`uv run python tests/run.py test_flow_links`).
+- All, sequential (155 tests, ~100 s): `uv run python -m unittest discover -s tests -t .`
 - One module: `uv run python -m unittest tests.test_end_to_end -v`
 - One class / test: `uv run python -m unittest tests.test_board_push.<Class>.<test_name>`
 
