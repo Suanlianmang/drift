@@ -3,7 +3,7 @@ cli/cmd_entities.py — screens / components / flows subcommands.
 
 entity_app() builds the same command surface for each entity type
 (add/set/needs-review/delete/...), plus a couple of type-specific commands
-(set-variant-type, set-na and clear-na on screens; steps and arrows on flows,
+(set-variant-type, set-na and clear-na on screens; steps on flows,
 which have no variants).
 """
 
@@ -228,15 +228,13 @@ def entity_app(entity_type: str) -> typer.Typer:
         def add_step(
             id: str = typer.Option(..., "--id"),
             screen: str = typer.Option(..., "--screen"),
-            after: int | None = typer.Option(None, "--after", help="Step id: the new step comes right after it, with an arrow from it"),
-            label: str | None = typer.Option(None, "--label", help="Label for the arrow into the new step"),
-            no_arrow: bool = typer.Option(False, "--no-arrow", help="Without --after: add no arrow from the last step"),
+            after: int | None = typer.Option(None, "--after", help="Step id: the new step comes right after it (default: last)"),
         ) -> dict:
             flow_id, screen_id = _resolve_id_or_name("flow", id), _resolve_id_or_name("screen", screen)
-            made = flows_db.add_step(flow_id, screen_id, after=after, label=label, link=not no_arrow)
+            made = flows_db.add_step(flow_id, screen_id, after=after)
             return graph_result(f"Added step #{made['step_id']} (screen #{screen_id}) to flow #{flow_id}.", flow_id)
 
-        @command(app, "rm-step", help="Take a step out of its flow (its arrows go too)")
+        @command(app, "rm-step", help="Take a step out of its flow")
         def rm_step(step: int = typer.Option(..., "--step")) -> dict:
             flow_id = step_flow(step)
             if flow_id is None:
@@ -251,26 +249,5 @@ def entity_app(entity_type: str) -> typer.Typer:
                 return error(f"Step {step} not found.")
             flows_db.move_step(step, to - 1)
             return graph_result(f"Moved step #{step} to place {to}.", flow_id)
-
-        @command(app, "arrow", help="Draw an arrow between two steps (re-running it changes the label)")
-        def arrow(
-            from_step: int = typer.Option(..., "--from", help="Step id"),
-            to_step: int = typer.Option(..., "--to", help="Step id"),
-            label: str | None = typer.Option(None, "--label"),
-        ) -> dict:
-            flow_id = step_flow(from_step)
-            if flow_id is None:
-                return error(f"Step {from_step} not found.")
-            flows_db.add_edge(from_step, to_step, label)
-            return graph_result(f"Arrow #{from_step} → #{to_step} drawn.", flow_id)
-
-        @command(app, "rm-arrow", help="Remove the arrow between two steps")
-        def rm_arrow(from_step: int = typer.Option(..., "--from"), to_step: int = typer.Option(..., "--to")) -> dict:
-            edge = flows_db.find_edge(from_step, to_step)
-            if edge is None:
-                return error(f"No arrow #{from_step} → #{to_step}.")
-            flow_id = step_flow(from_step)
-            flows_db.remove_edge(edge)
-            return graph_result(f"Arrow #{from_step} → #{to_step} removed.", flow_id)
 
     return app

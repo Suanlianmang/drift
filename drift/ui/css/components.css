@@ -1005,11 +1005,6 @@ a.sheet-chip:hover {
   }
 }
 
-/* Flow sheet rows: the text leads, the tag and the button follow on the right. */
-.sheet-row.is-static.flow-row > button:first-of-type {
-  margin-left: 0;
-}
-
 .step-again {
   color: var(--color-text-muted);
   font-size: 13px;
@@ -1036,39 +1031,27 @@ path.conn {
   stroke-linejoin: round;
 }
 
-path.conn.is-unwired {
-  stroke: var(--color-warn);
-  stroke-dasharray: calc(8px / var(--s, 1)) calc(6px / var(--s, 1));
-}
-
-path.conn.is-drawing {
-  stroke-dasharray: calc(6px / var(--s, 1)) calc(6px / var(--s, 1));
-}
-
 /* Arrow heads (flow.js heads()): sized by the stroke, so they stay screen-sized at any zoom. */
-#flow-head-wired path { fill: var(--color-accent); }
-#flow-head-unwired path { fill: var(--color-warn); }
+#flow-head path { fill: var(--color-accent); }
 
 .flow-conn path.conn {
   stroke-width: calc(2px / var(--s, 1));
   transition: opacity 0.15s, stroke-width 0.15s;
 }
 
-/* A wide invisible stroke under each arrow takes the click. */
+/* A wide invisible stroke under each arrow takes the hover. */
 path.conn-hit {
   fill: none;
   stroke: transparent;
   stroke-width: calc(16px / var(--s, 1));
   pointer-events: stroke;
-  cursor: pointer;
 }
 
-.flow-edge.is-hot path.conn,
-.flow-edge.is-sel path.conn {
+.flow-edge.is-hot path.conn {
   stroke-width: calc(3px / var(--s, 1));
 }
 
-/* A hovered or selected step / arrow: its arrows stay, the rest fade back. */
+/* A hovered or selected step, or a hovered arrow: its arrows stay, the rest fade back. */
 .flow-edge,
 .flow-edge-label {
   transition: opacity 0.15s;
@@ -1085,7 +1068,6 @@ path.conn-hit {
   transform: translate(-50%, -50%) scale(calc(1 / var(--s, 1)));
   white-space: nowrap;
   font-size: 12px;
-  cursor: pointer;
 }
 
 .flow-edge-label {
@@ -1097,23 +1079,18 @@ path.conn-hit {
   line-height: 16px;
 }
 
-.flow-edge-label.is-unwired {
-  border-color: #a5750f40;
-  color: var(--color-warn);
-}
-
-.flow-edge-label:hover,
-.flow-edge-label.is-sel {
+.flow-edge-label.is-hot {
   border-color: currentColor;
 }
 
-/* Too zoomed out for labels (flow.js): they hide unless their arrow is hovered or selected. */
-.board.flow-labels-off .flow-edge-label:not(.is-hot):not(.is-sel) {
+/* Too zoomed out for labels, or no free spot for one (flow.js): it hides unless its arrow is hovered. */
+.board.flow-labels-off .flow-edge-label:not(.is-hot),
+.flow-edge-label.is-clipped:not(.is-hot) {
   opacity: 0;
   pointer-events: none;
 }
 
-/* Links in the step's file that no arrow covers: a small chip after the name. */
+/* Links in the step's file to screens outside the flow: a small chip after the name. */
 .step-loose {
   flex: none;
   padding: 0 7px;
@@ -1128,38 +1105,6 @@ path.conn-hit {
 .step-loose:hover {
   background: #0000001f;
   color: var(--color-text);
-}
-
-/* The handle on a step's right edge: drag it onto another step to draw an arrow. */
-.flow-handle {
-  position: absolute;
-  top: 50%;
-  right: 0;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: #fff;
-  border: 2px solid var(--color-accent);
-  box-shadow: 0 1px 3px #0003;
-  transform: translate(50%, -50%) scale(calc(1 / var(--s, 1)));
-  cursor: crosshair;
-  opacity: 0;
-  transition: opacity 0.12s;
-}
-
-.flow-handle:hover {
-  background: var(--color-accent);
-}
-
-.board-step:hover .flow-handle,
-.board-step.selected .flow-handle,
-.board.is-dragging .flow-handle {
-  opacity: 1;
-}
-
-.board-step.is-target .board-shot {
-  outline: calc(3px / var(--s)) solid var(--color-accent);
-  outline-offset: calc(4px / var(--s));
 }
 
 /* A step with no variant for this type: a quiet placeholder, not an alarm (the sheet says more). */
@@ -1180,43 +1125,6 @@ path.conn-hit {
 .board-step .frame-none-note b {
   font-weight: var(--weight-regular);
   color: var(--color-text-muted);
-}
-
-.flow-tag {
-  margin-left: auto;
-  padding: 1px 8px;
-  border-radius: 99px;
-  background: #0000000d;
-  font-size: 12px;
-  color: var(--color-text-muted);
-  white-space: nowrap;
-}
-
-.flow-tag.is-wired {
-  background: #e7f0ff;
-  color: var(--color-accent);
-}
-
-.flow-tag.is-unwired {
-  background: #fff2dc;
-  color: var(--color-warn);
-}
-
-.flow-link {
-  color: var(--color-text);
-  text-align: left;
-}
-
-.flow-link:hover {
-  text-decoration: underline;
-}
-
-.flow-label-input {
-  width: 100%;
-  padding: 6px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius);
-  font: inherit;
 }
 
 .zoom-play {

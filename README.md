@@ -30,7 +30,7 @@ Add `.drift/` to your `.gitignore` — it contains local state, not source.
 
 ## Concepts
 
-**Screens, components, and flows** are the three tracked entity types. Screens and components hold multiple **variants** — HTML files representing different design attempts. One variant can be marked as selected (the current working version). A **flow** is screens placed as steps and joined by arrows; drift checks each arrow against the `/screen/<id>` links in the files, and the dashboard can play a flow through the real pages.
+**Screens, components, and flows** are the three tracked entity types. Screens and components hold multiple **variants** — HTML files representing different design attempts. One variant can be marked as selected (the current working version). A **flow** is screens placed as steps; its arrows are the `/screen/<id>` links in the steps' files, and the dashboard can play a flow through the real pages.
 
 **Status** moves in one direction: `exploring` → `approved` → `finalised`.
 
