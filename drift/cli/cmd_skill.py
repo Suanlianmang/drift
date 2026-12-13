@@ -1,12 +1,12 @@
 """cli/cmd_skill.py — `drift skill install`: copy the packaged /drift skill into Claude Code's skills directory."""
 
 import os
-from importlib import metadata, resources
+from importlib import resources
 from pathlib import Path
 
 import typer
 
-from drift.cli.common import command, error, group, lines
+from drift.cli.common import command, error, group, lines, package_version
 from drift.skill_install import default_skill_dirs, install_skill
 
 app = group("skill", "Packaged /drift skill commands")
@@ -21,7 +21,7 @@ def install(
         dest, legacy = default_skill_dirs(os.environ, Path.home())
     else:
         legacy = dest.parent.parent / "commands" / "drift.md"
-    version = metadata.version("drift")
+    version = package_version()
     try:
         result = install_skill(resources.files("drift") / "skill", dest, legacy, version, force=force)
     except (ValueError, OSError) as exc:

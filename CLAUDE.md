@@ -24,8 +24,8 @@ Test the skill install with `uv run drift skill install --dest <scratch>/skills/
 
 ## Tests
 Stdlib `unittest` — pytest NOT installed. From repo root (uv project; `uv sync` once, and `uv run playwright install chromium` once for the browser):
-- All, parallel (187 tests, ~40 s): `uv run python tests/run.py` — one `python -m unittest tests.<module>` process per module, concurrently; prints time + result per module, failing modules' output, non-zero exit on failure. Optional module names as args (`uv run python tests/run.py test_flow_links`).
-- All, sequential (187 tests, ~100 s): `uv run python -m unittest discover -s tests -t .`
+- All, parallel (188 tests, ~40 s): `uv run python tests/run.py` — one `python -m unittest tests.<module>` process per module, concurrently; prints time + result per module, failing modules' output, non-zero exit on failure. Optional module names as args (`uv run python tests/run.py test_flow_links`).
+- All, sequential (188 tests, ~100 s): `uv run python -m unittest discover -s tests -t .`
 - One module: `uv run python -m unittest tests.test_end_to_end -v`
 - One class / test: `uv run python -m unittest tests.test_board_push.<Class>.<test_name>`
 

@@ -10,6 +10,7 @@ is the only place output is printed.
 import functools
 import shutil
 import sqlite3
+from importlib import metadata
 from pathlib import Path
 from typing import Callable, Literal, get_args
 
@@ -29,6 +30,15 @@ _state = {"json": False}
 
 def set_json(value: bool) -> None:
     _state["json"] = value
+
+
+def json_enabled() -> bool:
+    return _state["json"]
+
+
+def package_version() -> str:
+    """Installed drift version; the single source for --version and the skill installer."""
+    return metadata.version("drift")
 
 
 def emit(result: dict) -> None:
