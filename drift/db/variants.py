@@ -114,10 +114,12 @@ def get_variant(variant_id: int, db_path=None) -> dict | None:
     return variant
 
 
-def select_variant(variant_id: int, db_path=None) -> dict | None:
+def select_variant(variant_id: int, db_path=None, log_board: bool = False) -> dict | None:
     """Set a variant's file as the parent entity's selected_file.
 
-    Returns the updated parent entity dict, or None if the variant is not found.
+    Returns the updated parent entity dict, or None if the variant is not found. log_board: the
+    board is the caller; a "chosen" delta is written in the same transaction, and only when the
+    selection actually changes.
     """
     variant = get_variant(variant_id, db_path)
     if variant is None:
@@ -128,7 +130,13 @@ def select_variant(variant_id: int, db_path=None) -> dict | None:
     conn = get_db(db_path)
     try:
         assert_open(conn, entity_type, entity_id)
-        conn.execute(f"UPDATE {TABLE[entity_type]} SET selected_file = ? WHERE id = ?", (variant["file"], entity_id))
+        table = TABLE[entity_type]
+        before = conn.execute(f"SELECT selected_file FROM {table} WHERE id = ?", (entity_id,)).fetchone()
+        conn.execute(f"UPDATE {table} SET selected_file = ? WHERE id = ?", (variant["file"], entity_id))
+        if log_board and before["selected_file"] != variant["file"]:
+            from drift.db import deltas  # deltas imports db.entities, which this module also imports
+            deltas.add_delta(entity_type, entity_id, "chosen", target=variant.get("label") or variant["file"],
+                             variant_id=variant_id, conn=conn)
         conn.commit()
     finally:
         conn.close()

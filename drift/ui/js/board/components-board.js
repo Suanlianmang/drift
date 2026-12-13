@@ -20,7 +20,7 @@ import { createLane } from "/ui/js/board/lane.js";
 import { LANE_GAP, stackLanes, variantCaption } from "/ui/js/board/lanes.js";
 import { LANE_PAD } from "/ui/js/board/arrange.js";
 import { openMenu } from "/ui/js/board/menu.js";
-import { chooseVariant, variantSheet, variantsSection } from "/ui/js/board/variant-sheet.js";
+import { chooseVariant, saveVerdict, variantSheet, variantsSection } from "/ui/js/board/variant-sheet.js";
 import { createVariantStyles, keepingParamFocus } from "/ui/js/board/variant-styles.js";
 import { differences, differencesSection, statesSection, widthsSection } from "/ui/js/board/variant-review.js";
 
@@ -371,6 +371,8 @@ export function createComponentsBoard(container, { components, logs, focus = nul
     return variantSheet({
       variant, caption: captionOf(component, variant), chosen: variant.file === component.selected_file,
       onSelect: () => chooseVariant(api, variant, { win, rerender }),
+      locked: component.status === "finalised",
+      onVerdict: (outcome, note) => saveVerdict(api, variant, outcome, note, { win, rerender }),
       sections: [styles.section(frames.get(id)), diff, states.el, widths.el, deltaLog(logOf(component))],
     });
   }
@@ -445,11 +447,11 @@ export function createComponentsBoard(container, { components, logs, focus = nul
     entries.set(id, { variant: v, component: c });
     const old = frames.get(id);
     if (old && old.file === v.file) {
-      old.setCaption(caption, chosen);
+      old.setCaption(caption, chosen, v.verdict);
       return old;
     }
     const f = createFrame({ id, file: v.file, caption, fit: true, live: true, sizeNote: "", onMeasured: () => measured(id) });
-    f.setCaption(caption, chosen);
+    f.setCaption(caption, chosen, v.verdict);
     f.variantId = v.id;
     // After frame.js measured the page: paint the style drafts into it, and list its elements.
     f.iframe.addEventListener("load", () => {
