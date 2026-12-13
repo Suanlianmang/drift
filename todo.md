@@ -72,15 +72,15 @@
 
 ## Next: freeform flow layout (start in a new session)
 The flow board places steps on one fixed grid shared by every lane (`flowGrid` in `drift/ui/js/board/layout.js`, placed by `layout()` in `flow.js`). PRs #57/#58 only changed which cell a step gets, so the owner's flow (flowdev, http://127.0.0.1:7844/#/flow?id=1: Search → Checkout → Home, Profile with no links) looked the same. At the owner's window (~1210×650 CSS px, Fit ≈ 7%) #58 also made it worse: captions are clamped to the frame width, so mobile captions show only the step number, and the "no links" tag (hidden under 150px) shows nowhere.
-- [ ] Replace the fixed grid with a freeform automatic layout (no dragging):
+- [x] Replace the fixed grid with a freeform automatic layout (no dragging): gaps sized from measured caption and label widths at the fit scale (`flowPlace` in layout.js); arrow labels no longer hide on a zoom threshold, only when they would overlap a frame or another label
   - each lane spaced by its own screen size (mobile compact, desktop wider); no columns shared across lanes
   - gaps just wide enough for the arrow and its label, not a fixed pitch
   - linked steps left → right along the arrows; a branch sits just below its source, not snapped to a grid
   - steps with no links at the end of the row, after a wider gap, tagged "no links"
   - captions use the room up to the next step, so names (and tags) show
   - owner's flow should read in both lanes: Search → Checkout → Home, gap, Profile
-- [ ] Verify at the owner's window size (Playwright viewport ~1210×650, Fit zoom) as well as 1440×900, on the owner's flow, before calling it done
-- Unfinished caption-width attempt is in `git stash` ("flow caption width WIP"); probably superseded by the above, drop it once the new layout lands
+- [x] Verify at the owner's window size (Playwright viewport ~1210×650, Fit zoom) as well as 1440×900, on the owner's flow, before calling it done
+- Caption-width WIP stash dropped (superseded)
 
 ## Now
 - [x] Help card: keys and mouse sections, aligned columns (#41)

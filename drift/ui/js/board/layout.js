@@ -47,8 +47,8 @@ export function columnsLayout(counts, { w = 240, h = 120, colGap = 40, rowGap = 
 // furthest forward predecessor. In a column, steps sit by the lowest row of their predecessors (so
 // arrows stay straight), then by reach (how many steps can be reached forward from them, most first),
 // then flow order, each below the previous: the main line takes the top row, branches stack under it.
-// Steps with no arrow at all sit in a row of their own below everything else, in flow order; `unlinked`
-// is the set of their ids and `linkedCount` how many steps have an arrow.
+// Steps with no arrow at all keep flow order and get col = their flow index; `unlinked` is the set of
+// their ids and `linkedCount` how many steps have an arrow (flowPlace puts them after the linked ones).
 export function flowGrid(steps, edges) {
   need(Array.isArray(steps) && Array.isArray(edges), "steps and edges must be arrays");
   const ids = steps.map((s) => s.id);
@@ -128,13 +128,106 @@ export function flowGrid(steps, edges) {
     }
   }
   const alone = ids.filter((id) => !linked.includes(id));
-  const aloneRow = linked.length ? Math.max(...linked.map((id) => row.get(id))) + 1 : 0;
   alone.forEach((id, i) => {
     col.set(id, i);
-    row.set(id, aloneRow);
+    row.set(id, 0);
   });
   const cells = new Map(ids.map((id) => [id, { col: col.get(id), row: row.get(id) }]));
   return { cells, back: [...back].map((k) => k.split(">").map(Number)), unlinked: new Set(alone), linkedCount: linked.length };
+}
+
+// Where every step of a flow sits, lane by lane, each lane spaced by its own frame size. grid: flowGrid's
+// result (the order and topology are shared by every lane). lanes: [{id, width, height, edges:
+// [{from, to, labelPx}], captionPx}] where labelPx is the arrow label's width in screen px (0 for none)
+// and captionPx: Map stepId -> the caption's content width in screen px. s: the fit scale; text is
+// screen-sized, so room for text is measured in screen px and turned to world px by u = 1 / s.
+// Columns hold only the linked steps and are as wide as that lane needs (arrow, label, caption); the
+// steps with no arrow follow on the top row after a wider gap. Every band spans the same x range so the
+// lanes line up; lanes stack top-down, laneGap apart.
+// Returns [{id, top, rects: Map stepId -> rect, room: Map stepId -> world px (the caption's room past
+// the frame), band, floor, unit}] (unit: the lane's gutter size, the `gap` of flowRoutes).
+export function flowPlace(grid, lanes, { s, laneGap }) {
+  need(grid && grid.cells instanceof Map && grid.unlinked instanceof Set, "grid must come from flowGrid");
+  need(Array.isArray(lanes), "lanes must be an array");
+  need(Number.isFinite(s) && s > 0, `s must be positive: ${s}`);
+  need(Number.isFinite(laneGap) && laneGap >= 0, `laneGap must be non-negative: ${laneGap}`);
+  need(grid.cells.size > 0, "grid must have steps");
+  const u = 1 / Math.max(s, 0.04);
+  const allAlone = grid.linkedCount === 0;
+  const ids = [...grid.cells.keys()];
+  const linkedIds = allAlone ? [] : ids.filter((id) => !grid.unlinked.has(id));
+  const aloneIds = ids.filter((id) => allAlone || grid.unlinked.has(id)).sort((a, b) => grid.cells.get(a).col - grid.cells.get(b).col);
+  const columns = linkedIds.length ? Math.max(...linkedIds.map((id) => grid.cells.get(id).col)) + 1 : 0;
+  const backKeys = new Set(grid.back.map(([a, b]) => `${a}>${b}`));
+
+  const placed = lanes.map((lane) => {
+    need(Number.isFinite(lane.width) && lane.width > 0 && Number.isFinite(lane.height) && lane.height > 0, "lane size must be positive");
+    need(lane.captionPx instanceof Map && Array.isArray(lane.edges), "lane needs captionPx (Map) and edges (array)");
+    return placeLane(lane);
+  });
+
+  // One shared x range, then the lanes stack down (each lane's own padY above its first row).
+  const padX = Math.max(0, ...placed.map((p) => p.padX));
+  const x1 = Math.max(...placed.map((p) => p.right)) + padX;
+  const out = [];
+  let top = 0;
+  placed.forEach((p, i) => {
+    const rects = new Map();
+    for (const [id, r] of p.rects) rects.set(id, { x0: r.x0, y0: r.y0 + top, x1: r.x1, y1: r.y1 + top });
+    const band = { x0: -padX, y0: top - p.padY, x1, y1: top + p.bottom };
+    out.push({ id: lanes[i].id, top, rects, room: p.room, band, floor: top + p.floor, unit: p.base });
+    if (i + 1 < placed.length) top = band.y1 + laneGap + placed[i + 1].padY;
+  });
+  return out;
+
+  // One lane laid out from y = 0 (the caller shifts it down).
+  function placeLane(lane) {
+    const { width: w, height: h } = lane;
+    const base = Math.max(36 * u, 0.12 * w);
+    const capGap = (id) => Math.max(0, ((lane.captionPx.get(id) ?? 0) + 40) * u - w);
+    const rowGap = Math.max(0.12 * h, 72 * u);
+    const gutter = new Array(columns).fill(base);
+    for (const id of linkedIds) {
+      const c = grid.cells.get(id).col;
+      gutter[c] = Math.max(gutter[c], capGap(id));
+    }
+    for (const e of lane.edges) {
+      if (backKeys.has(`${e.from}>${e.to}`) || !grid.cells.has(e.from) || grid.unlinked.has(e.from)) continue;
+      const c = grid.cells.get(e.from).col;
+      gutter[c] = Math.max(gutter[c], (e.labelPx + 32) * u);
+    }
+    const xs = [0];
+    for (let c = 0; c < columns; c++) xs.push(xs[c] + w + gutter[c]);
+    const rects = new Map();
+    const put = (id, x0, row) => {
+      const y0 = row * (h + rowGap);
+      rects.set(id, { x0, y0, x1: x0 + w, y1: y0 + h });
+    };
+    for (const id of linkedIds) {
+      const { col, row } = grid.cells.get(id);
+      put(id, xs[col], row);
+    }
+    // The steps with no arrow: the top row's end, after the wider gap (when anything is linked).
+    let at = columns ? xs[columns] + Math.max(base, 60 * u) : 0;
+    aloneIds.forEach((id, i) => {
+      if (i > 0) at += w + Math.max(base, capGap(aloneIds[i - 1]));
+      put(id, at, 0);
+    });
+    // Caption room: up to the next frame on the row; the last one has its own.
+    const room = new Map();
+    for (const [id, r] of rects) {
+      const next = [...rects.values()].filter((o) => o.y0 === r.y0 && o.x0 >= r.x1 - 0.5).map((o) => o.x0);
+      room.set(id, next.length ? Math.min(...next) - r.x1 : Math.max(base, capGap(id)));
+    }
+    const all = [...rects.values()];
+    const maxY = Math.max(...all.map((r) => r.y1));
+    const backs = lane.edges.filter((e) => backKeys.has(`${e.from}>${e.to}`)).length;
+    const floor = maxY + Math.max(base * 0.3, 24 * u);
+    const padY = Math.max(base * 0.4, 48 * u);
+    const bottom = (backs ? floor + (backs - 1) * base * 0.08 : maxY) + padY;
+    const right = Math.max(...[...rects].map(([id, r]) => r.x1 + room.get(id)));
+    return { base, rects, room, floor, padY, padX: Math.max(base * 0.4, 24 * u), bottom, right };
+  }
 }
 
 // Orthogonal flow arrows with rounded corners, for one lane. rects: Map stepId -> rect (world px);
@@ -144,8 +237,10 @@ export function flowGrid(steps, edges) {
 // sits, so arrows do not cross at the frame. A forward arrow turns in the gutter after its from-step
 // (each arrow its own track there); when a frame stands in the way (a skip over a column) it drops into
 // the row gap below and climbs in the gutter before its to-step. A back arrow runs under the whole lane
-// (each on its own track below `floor`) and climbs in the gutter before its to-step.
-// gap: the column gutter width. Returns Map edgeId -> {d, mid: {x, y}} (mid: where its label sits).
+// (each on its own track below `floor`) and climbs in the gutter before its to-step. Gutters are measured
+// from the rects (columns need not be equally spaced); `gap` is only the size unit: corner radius,
+// inset, track spacing, padding.
+// gap: the lane's unit gutter width (flowPlace's `unit`). Returns Map edgeId -> {d, mid: {x, y}} (mid: where its label sits).
 export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inset = gap * 0.025 } = {}) {
   need(rects instanceof Map && Array.isArray(edges), "rects must be a Map and edges an array");
   need(Number.isFinite(gap) && gap > 0, `gap must be positive: ${gap}`);
@@ -192,6 +287,18 @@ export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inse
     else if (single.get(`${e.to}:in`) === e) portY.set(`${e.id}:in`, clampMid(ya, b));
   }
 
+  // The gutter after a frame: the room to the nearest frame at or past its right edge (null: none, so
+  // it is the last column). The gutter before a frame: the room back to the nearest frame ending at or
+  // before its left edge (gap when none).
+  const gutterAfter = (r) => {
+    const next = [...rects.values()].filter((o) => o.x0 >= r.x1 - 0.5).map((o) => o.x0);
+    return next.length ? Math.min(...next) - r.x1 : null;
+  };
+  const gutterBefore = (r) => {
+    const prev = [...rects.values()].filter((o) => o.x1 <= r.x0 + 0.5).map((o) => o.x1);
+    return prev.length ? r.x0 - Math.max(...prev) : gap;
+  };
+
   // Is the horizontal run at y between x0 and x1 clear of every frame but `skip`?
   const pad = gap * 0.06;
   const blocked = (y, x0, x1, skip) => [...rects].some(([id, r]) => !skip.includes(id)
@@ -206,7 +313,7 @@ export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inse
     const ya = portY.get(`${e.id}:out`);
     const yb = portY.get(`${e.id}:in`);
     const plan = { e, a, b, ya, yb, detour: false };
-    if (!e.back) plan.detour = blocked(yb, a.x1 + gap / 2, b.x0, [e.from, e.to]) || blocked(ya, a.x1, a.x1 + gap / 2, [e.from]);
+    if (!e.back) plan.detour = blocked(yb, a.x1 + (gutterAfter(a) ?? gap) / 2, b.x0, [e.from, e.to]) || blocked(ya, a.x1, a.x1 + (gutterAfter(a) ?? gap) / 2, [e.from]);
     plans.set(e.id, plan);
     if (e.back || plan.detour || Math.abs(ya - yb) > 0.5) {
       const key = Math.round(a.x1);
@@ -219,10 +326,10 @@ export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inse
     const reach = (p) => (p.e.back || p.detour ? Infinity : Math.abs(p.yb - p.ya));
     list.sort((p, q) => (reach(q) - reach(p)) || (p.ya - q.ya));
     const n = list.length;
-    const step = Math.min(gap * 0.08, (gap * 0.5) / n);
+    const g = gutterAfter(list[0].a);
+    const step = Math.min(gap * 0.08, ((g ?? gap) * 0.5) / n);
     // The last column has no gutter after it: its tracks stay close, inside the lane's padding.
-    const last = ![...rects.values()].some((r) => r.x0 > key);
-    const centre = last ? gap * 0.15 + ((n - 1) / 2) * step : gap / 2;
+    const centre = g === null ? gap * 0.15 + ((n - 1) / 2) * step : g / 2;
     list.forEach((p, i) => trackX.set(p.e.id, key + centre + (i - (n - 1) / 2) * step));
   }
 
@@ -235,14 +342,14 @@ export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inse
     const { e, a, b, ya, yb } = p;
     const x0 = a.x1 + inset;
     const x1 = b.x0 - inset;
-    const tx = trackX.get(e.id) ?? a.x1 + gap / 2;
+    const tx = trackX.get(e.id) ?? a.x1 + (gutterAfter(a) ?? gap) / 2;
     let pts;
     let mid;
     if (e.back || p.detour) {
       const kx = Math.round(b.x0);
       const k = climbs.get(kx) || 0;
       climbs.set(kx, k + 1);
-      const cx = b.x0 - gap * 0.2 - k * gap * 0.06;
+      const cx = b.x0 - gutterBefore(b) * 0.2 - k * gap * 0.06;
       let yc;
       if (e.back) yc = below + backs.indexOf(e) * gap * 0.08;
       else {
