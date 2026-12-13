@@ -118,6 +118,7 @@ Hints, alignment, missing pieces on list board and detail page.
 ## Housekeeping
 - [x] Stray old server on port 7842 stopped
 - [x] `CLAUDE.md` tracked in git (owner, 2026-12-13)
+- [x] `/drift` instructions as a packaged skill: `drift/skill/` (SKILL.md + references), `drift skill install` (version-matched, honours CLAUDE_CONFIG_DIR), asks before installing (2026-12-13)
 
 ## Done (this round)
 - [x] Components and Elements: one board each, no detail page; live component frames; elements edited in place

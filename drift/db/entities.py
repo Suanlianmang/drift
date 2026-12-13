@@ -44,7 +44,7 @@ def locked_message(entity_type: str, entity_id: int) -> str:
 
 
 def assert_open(conn, entity_type: str, entity_id: int) -> None:
-    """ValueError when the entity is missing or finalised (drift.md: finalised means locked, no further changes)."""
+    """ValueError when the entity is missing or finalised (the drift skill: finalised means locked, no further changes)."""
     row = conn.execute(f"SELECT status FROM {TABLE[entity_type]} WHERE id = ?", (entity_id,)).fetchone()
     if row is None:
         raise ValueError(f"{entity_type.capitalize()} {entity_id} not found.")

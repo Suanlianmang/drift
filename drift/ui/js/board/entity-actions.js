@@ -9,7 +9,7 @@ const STATUSES = ["exploring", "approved", "finalised"];
 // The approval form: why this design won, and, when approving, optional approval conditions (one
 // per line: what the approval does not cover yet; open ones block finalising). Resolves
 // {rationale, conditions}, or null when cancelled. The rationale is prefilled from the entity;
-// Approve stays disabled while it is empty (drift.md requires one). The server accepts
+// Approve stays disabled while it is empty (the drift skill requires one). The server accepts
 // conditions only together with status approved, so finalising shows no conditions field.
 function askApproval(win, { type, status, rationale }) {
   return new Promise((resolve) => {
@@ -64,7 +64,7 @@ export function entityActions(type, entity, { api, win = window, navigate, onBoa
     }
   };
 
-  // Approving needs a rationale (drift.md); the approval form asks for it, plus approval conditions.
+  // Approving needs a rationale (the drift skill); the approval form asks for it, plus approval conditions.
   async function setStatus(status) {
     const fields = { status };
     if (status !== "exploring") {

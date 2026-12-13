@@ -82,7 +82,7 @@ def _safe_lint_summary(file_name: str) -> tuple[dict | None, str]:
 @command(root, "init", help="Init DB, copy system.md, seed from design/")
 def init() -> dict:
     init_db()
-    lines = ["Initialized: DB schema created, screenshots dir ready."]
+    lines = ["Initialized: DB schema created, screenshots dir ready.", "In Claude Code, run /drift to start a design session."]
 
     top_level_design = Path.cwd() / "design"
     if top_level_design.is_dir():
@@ -757,12 +757,8 @@ def inspect(
 
 @command(root, "update", help="Update the drift CLI to the latest version")
 def update() -> dict:
-    r1 = subprocess.run(f"curl -fsSL {_UPDATE_BASE_URL}/get.sh | bash", shell=True)
-    if r1.returncode != 0:
+    result = subprocess.run(f"curl -fsSL {_UPDATE_BASE_URL}/get.sh | bash", shell=True)
+    if result.returncode != 0:
         text = "Error: CLI update failed."
-        return error(text)
-    r2 = subprocess.run(f"curl -fsSL {_UPDATE_BASE_URL}/skill-install.sh | bash", shell=True)
-    if r2.returncode != 0:
-        text = "Error: skill update failed."
         return error(text)
     return {"kind": "message", "text": "drift updated.", "data": {"updated": True}}

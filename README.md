@@ -14,7 +14,7 @@ Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/). The installer create
 curl -fsSL https://raw.githubusercontent.com/Suanlianmang/drift/main/get.sh | bash
 ```
 
-Restart your shell (or source your rc file) after install. Re-running the same command updates an existing install.
+One command installs the CLI and, when Claude Code's config directory (`${CLAUDE_CONFIG_DIR:-~/.claude}`) exists, the matching `/drift` skill. Restart your shell (or source your rc file) and start a new Claude Code session afterwards. Re-running the same command updates both. To install only the skill: `drift skill install`.
 
 ## Setup
 
@@ -34,7 +34,11 @@ Add `.drift/` to your `.gitignore` — it contains local state, not source.
 
 **Status** moves in one direction: `exploring` → `approved` → `finalised`.
 
-**Notes** are short review or handoff comments on a screen, component or flow (optionally tagged to one variant). The user writes them in the board's Info sheet, Claude with `drift note add` / `drift note resolve`; handoff notes are free-form notes for whoever builds the design, separate from approval conditions (what an approval does not cover; they block finalising). `drift context` lists open notes and handoff notes, and reports new or resolved ones since the last read.
+**Usage context and approval conditions.** A screen can carry a usage context (`drift screens set --id N --context "one-handed, outdoors"`): how and where it is used, shown in `drift context`, `drift tree` and the board's Info sheet. Approving can carry conditions: `drift screens set --id N --status approved --condition "desktop only"` (repeatable) records what the approval does not cover. Conditions stay open until closed with `drift screens resolve-condition --condition-id N` (or `--waive`, `--note`), and any open condition blocks finalising.
+
+**Trying a component variant in a screen.** `?use=FILE` on `/design/<host>.html` or `/screen/<id>` renders the screen with another variant of an included component swapped in, at every include depth. Nothing is written. `drift screenshot` and `drift inspect` take `--use FILE` (repeatable, needs the server), and the component variant sheet on the board lists a "Try in" link per screen that uses it, opening the screen's variant file that includes the component (the chosen one when it does).
+
+**Notes** are short review or handoff comments on a screen, component or flow (optionally tagged to one variant). The user writes them in the board's Info sheet, Claude with `drift note add` / `drift note resolve`; handoff notes are free-form notes for whoever builds the design, separate from approval conditions. `drift context` lists open notes and handoff notes, and reports new or resolved ones since the last read.
 
 **Element identities** are the propagation mechanism. Mark an element `data-drift="role/variant"` in markup; the server generates `/drift/elements.css` with one rule block per identity and auto-injects it into every served design file. Change a param once, every screen using that identity updates. A per-instance inline-style override still works (it wins on CSS specificity) but `drift lint` flags it as a divergence and suggests forking a new identity instead of silently drifting.
 
@@ -42,7 +46,7 @@ Add `.drift/` to your `.gitignore` — it contains local state, not source.
 
 ## Full command reference and workflow
 
-See [`drift.md`](drift.md) — the `/drift` skill file — for the complete command reference, the mandatory pre-flight/post-flight iteration loop, and the element-identity workflow.
+See the drift skill (`drift/skill/SKILL.md` and `drift/skill/references/`) for the mandatory iteration loop, the complete command reference and the element-identity workflow.
 
 ## Project structure
 
@@ -63,10 +67,15 @@ drift/
   paths.py         cwd-relative path constants + configure(cwd) — the only path source
   clock.py         now() — the only time source
   ids.py           filename suffixes — the only randomness source
+  flows.py         a flow's arrows, derived from the /screen/<id> links in its step files
+  swap.py          validates ?use / --use and builds the component-variant swap map
+  since.py         the SINCE LAST CONTEXT block of `drift context`
   data/            schema.sql, system.md template
   db/              connection + schema init, split by domain: entities, variants, elements,
-                   prefs, deltas, positions, screen types, scan cache. SQL lives here, nowhere else.
-  analysis/        scan (selectolax), css (tinycss2), lint, var_scope — str -> result functions;
+                   prefs, deltas, positions, screen_types, quality (scan cache), conditions,
+                   notes, flows, context_reads; migrate.py upgrades older DBs. SQL lives here, nowhere else.
+  analysis/        scan (selectolax), css (tinycss2), lint, inspect (layout checks over measured
+                   page facts), screen_links, screen_types, var_scope — str -> result functions;
                    var_scope asks the browser which elements a selector hits
   capture/         browser.py — every headless-browser job (screenshots, lint matching), through Playwright
   server/          Starlette app run by uvicorn: app.py (routes, origin check, serve()), api.py (JSON
@@ -87,9 +96,9 @@ drift lint                 # raw hex, hardcoded params that should be a fork, fo
 
 ## Internals
 
-Mechanics moved out of the `/drift` skill file (`drift.md`) to keep it short.
+Mechanics moved out of the `/drift` skill (`drift/skill/SKILL.md`) into its `references/` to keep it short.
 
-**Capture.** `drift screenshot` drives Playwright's Chromium: load the page, wait for the network to go idle (at most 5 s, so the dashboard's API fetches land), apply `--class`/`--js`, then save the viewport or the `--element` box. `--route` loads `/?capture=1#/<route>`: the `capture` flag turns off the dashboard's SSE connection, which would otherwise keep the network busy for the whole 5 s.
+**Capture.** `drift screenshot` drives Playwright's Chromium: load the page, wait for the network to go idle (at most 5 s, so the dashboard's API fetches land), apply `--class`/`--js`, then save the viewport or the `--element` box. `--use FILE` goes through the server's `?use=` swap and saves `variant_<id>+<uses>.png` (several uses sorted and joined with `+`; a folder stays in the name, `a/card.html` → `a__card`; e.g. `variant_<id>+compose-v2.png`), never the plain capture. `--route` loads `/?capture=1#/<route>`: the `capture` flag turns off the dashboard's SSE connection, which would otherwise keep the network busy for the whole 5 s.
 
 **The server is per project.** Each project runs its own server (`.drift/server.pid` holds an flock, `.drift/server.json` the port); a second `drift serve` in the same project reports the running one, and different projects run side by side, each auto-picking a free port from 7842 up. `drift serve --status` prints the URL for the current project. `--route` needs that server running and fails with a plain error otherwise; a design-file capture with no server falls back to `file://` (with the usual "drift params unresolved" warning).
 
@@ -106,7 +115,8 @@ Contributors use [uv](https://docs.astral.sh/uv/). Users install with the comman
 ```sh
 uv sync                                                  # create .venv from pyproject.toml
 uv run playwright install chromium                       # once: the browser for screenshots and tests
-uv run python -m unittest discover -s tests -t .         # all tests: board drag/push rules + one end-to-end CLI run (~1 min)
+uv run python tests/run.py                               # all tests, one process per module in parallel (~40 s); module names as args run only those
+uv run python -m unittest discover -s tests -t .         # all tests, sequential (~100 s)
 uv run --project <repo> drift serve                      # dev server, run from a scratch project dir
 ```
 
