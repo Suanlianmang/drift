@@ -58,8 +58,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   let log = deltas;
   let screens = []; // every screen, for the add-step menu
   let lanes = []; // [{lane, top, rects: Map stepId -> rect, band, floor, unit}]
-  let unlinked = new Set(); // step ids with no arrow in any lane (while others have)
-  let backSet = new Set(); // "from>to" for arrows that close a loop (in any lane)
+  let grids = new Map(); // lane type id -> flowGrid of that lane's own arrows
   const bands = []; // lane band elements (with labels)
   let labelSlots = []; // [{el, lane, spots: [{x, y}]}]: each arrow label and where it may sit
   let overlaySvg = null; // the arrows' svg; null until the first layout
@@ -211,6 +210,16 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
 
   // Number, name, "again", and a chip for links in this type's file to screens outside the flow (the
   // sheet lists them). The name gives way first when the frame is small on screen (CSS container query).
+  // Steps with no arrow in this lane (none when the lane has no arrows at all: it would tag every step),
+  // and this lane's loop-closing arrows as "from>to".
+  function unlinkedIn(typeId) {
+    const g = grids.get(typeId);
+    return g && g.linkedCount ? g.unlinked : new Set();
+  }
+  function backIn(typeId) {
+    return new Set((grids.get(typeId)?.back || []).map(([a, b]) => `${a}>${b}`));
+  }
+
   function caption(step, n, lane) {
     const loose = offFlowOf(step.id, lane.type_id).length;
     const id = `${lane.type_id}:${step.id}`;
@@ -218,7 +227,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       h("span", { class: "step-num" }, String(n)),
       h("b", { class: "step-name" }, step.name),
       again(step) ? h("span", { class: "step-again" }, "again") : null,
-      unlinked.has(step.id) ? h("span", { class: "step-again" }, "no links") : null,
+      unlinkedIn(lane.type_id).has(step.id) ? h("span", { class: "step-again" }, "no links") : null,
       loose ? h("button", {
         type: "button", class: "step-loose", "data-canvas-ignore": "", "data-tip": loose === 1 ? "A link off the flow" : "Links off the flow",
         onclick: (e) => { e.stopPropagation(); canvas.select(id); canvas.showSheet(); },
@@ -284,9 +293,10 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   }
 
   // Places every lane at scale s (see flowPlace).
-  function placeAt(grid, laneList, measured, s) {
-    return flowPlace(grid, laneList.map((lane, i) => ({
+  function placeAt(laneList, measured, s) {
+    return flowPlace(laneList.map((lane, i) => ({
       id: lane.type_id,
+      grid: grids.get(lane.type_id),
       width: lane.width,
       height: lane.height,
       captionPx: measured[i].captionPx,
@@ -298,11 +308,12 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
   let startView = null; // world rect the first view fits (set by layout())
   let started = false;
   function layout() {
-    // One grid (order and rows) for every lane, from the arrows of all of them; each lane then spaces it.
-    const joins = new Map(edges().map((e) => [`${e.from_step}>${e.to_step}`, { from: e.from_step, to: e.to_step }]));
-    const grid = flowGrid(steps().map((s) => ({ id: s.id })), [...joins.values()]);
-    unlinked = grid.linkedCount ? grid.unlinked : new Set(); // all-unlinked flows would tag every step
-    backSet = new Set(grid.back.map(([a, b]) => `${a}>${b}`));
+    // Each lane is laid out from its own arrows only: a link in one type's file says nothing about another's.
+    grids = new Map((current.lanes || []).map((lane) => {
+      const joins = new Map(edges().filter((e) => e.type_id === lane.type_id)
+        .map((e) => [`${e.from_step}>${e.to_step}`, { from: e.from_step, to: e.to_step }]));
+      return [lane.type_id, flowGrid(steps().map((s) => ({ id: s.id })), [...joins.values()])];
+    }));
     const items = [];
     lanes = [];
     // No steps: no lane bands either, just the empty note on the plain board.
@@ -320,10 +331,10 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       let hi = 1;
       for (let round = 0; round < FIT_ROUNDS; round++) {
         const mid = (lo + hi) / 2;
-        if (canvas.fitScale(wide(union(placeAt(grid, laneList, measured, mid)))) >= mid) lo = mid;
+        if (canvas.fitScale(wide(union(placeAt(laneList, measured, mid)))) >= mid) lo = mid;
         else hi = mid;
       }
-      const placed = placeAt(grid, laneList, measured, lo);
+      const placed = placeAt(laneList, measured, lo);
       // The first view shows the top of the board at that scale: as much height as the window holds
       // (fitScale of a 1 × 1000 rect is the free height / 1000).
       const all = union(placed);
@@ -380,9 +391,9 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     labelSlots = [];
     for (const { lane, rects, floor, unit } of lanes) {
       const own = edges().filter((e) => e.type_id === lane.type_id);
-      const list = own.map((e) => ({ id: e.id, from: e.from_step, to: e.to_step, back: backSet.has(`${e.from_step}>${e.to_step}`) }));
+      const list = own.map((e) => ({ id: e.id, from: e.from_step, to: e.to_step, back: backIn(lane.type_id).has(`${e.from_step}>${e.to_step}`) }));
       // The row of steps with no links sits below the arrows: leave it out so no detour dips under it.
-      const linkedRects = new Map([...rects].filter(([id]) => !unlinked.has(id)));
+      const linkedRects = new Map([...rects].filter(([id]) => !unlinkedIn(lane.type_id).has(id)));
       const routes = flowRoutes(linkedRects, list, { gap: unit, floor });
       for (const e of own) {
         const route = routes.get(e.id);
