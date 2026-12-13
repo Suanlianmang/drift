@@ -197,8 +197,10 @@ def component_ids_for_file(file: str) -> list[int]:
     """Ids of the components that have a variant using this file."""
     assert file and file.strip(), "file must not be empty"
     conn = get_db()
-    rows = conn.execute(
-        "SELECT DISTINCT component_id FROM variants WHERE file = ? AND component_id IS NOT NULL", (file,)
-    ).fetchall()
-    conn.close()
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT component_id FROM variants WHERE file = ? AND component_id IS NOT NULL", (file,)
+        ).fetchall()
+    finally:
+        conn.close()
     return [r["component_id"] for r in rows]
