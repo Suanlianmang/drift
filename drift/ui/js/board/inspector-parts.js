@@ -49,7 +49,7 @@ export function entityHead(entity, { onMore }) {
 
 export function aboutSection(entity) {
   const rows = [
-    ["Description", entity.description], ["Usage", entity.usage], ["Hypothesis", entity.hypothesis],
+    ["Description", entity.description], ["Hypothesis", entity.hypothesis],
     ["Focus", entity.focus], ["Rationale", entity.rationale],
   ].filter(([, v]) => v);
   return rows.length ? sheetSection("About", factList(rows)) : null;

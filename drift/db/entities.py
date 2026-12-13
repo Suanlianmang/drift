@@ -1,8 +1,8 @@
 """
 db/entities.py — CRUD for the three entity types: screen, component, flow.
 
-All three share an identical shape (name/description/usage/
-rationale/hypothesis/focus/needs_review/status; screens and components add selected_file), so this module is generic
+All three share an identical shape (name/description/rationale/needs_review/status;
+screens and components add hypothesis, focus and selected_file), so this module is generic
 over `entity_type` rather than tripling the same functions three times.
 """
 
@@ -23,7 +23,7 @@ FK_COLUMN = {
 
 _VALID_STATUSES = {"exploring", "approved", "finalised"}
 _VALID_FIELDS = {
-    "name", "description", "usage", "selected_file", "rationale",
+    "name", "description", "selected_file", "rationale",
     "status", "hypothesis", "focus", "needs_review",
 }
 
@@ -237,8 +237,7 @@ def get_entity_by_name(entity_type: str, name: str, db_path=None) -> dict | None
     return None
 
 
-def create_entity(entity_type: str, name: str, description: str | None = None,
-                   usage: str | None = None, db_path=None) -> dict:
+def create_entity(entity_type: str, name: str, description: str | None = None, db_path=None) -> dict:
     """Insert a new entity and return it as a dict."""
     _assert_entity_type(entity_type)
     assert name and name.strip(), "name must not be empty"
@@ -246,8 +245,8 @@ def create_entity(entity_type: str, name: str, description: str | None = None,
 
     conn = get_db(db_path)
     cursor = conn.execute(
-        f"INSERT INTO {table} (name, description, usage) VALUES (?, ?, ?)",
-        (name.strip(), description, usage),
+        f"INSERT INTO {table} (name, description) VALUES (?, ?)",
+        (name.strip(), description),
     )
     entity_id = cursor.lastrowid
     assert entity_id is not None, f"INSERT into {table} returned no rowid"
@@ -272,8 +271,8 @@ def update_entity(entity_type: str, entity_id: int, db_path=None, **fields) -> d
     # here because `python -O` strips it, turning the whitelist into a no-op
     # and this into a SQL-injection-via-arbitrary-column-name.
     unknown = set(fields) - _VALID_FIELDS
-    if entity_type == "flow" and "selected_file" in fields:
-        unknown.add("selected_file")
+    if entity_type == "flow":
+        unknown |= set(fields) & {"selected_file", "hypothesis", "focus"}
     if unknown:
         raise ValueError(f"Unknown {entity_type} fields: {unknown}")
     if "status" in fields and fields["status"] not in _VALID_STATUSES:
@@ -363,35 +362,12 @@ def set_screen_parent(screen_id: int, parent_id: int | None, db_path=None) -> di
     return result
 
 
-def link_component_screen(component_id: int, screen_id: int, db_path=None) -> bool:
-    """Manually link a component to a screen. INSERT OR IGNORE — always True.
-
-    Uses '' (not NULL) for the manual link's file: SQLite treats every NULL
-    as distinct from every other NULL, so the UNIQUE(component_id, screen_id,
-    origin, file) index never matched on repeat calls with file=NULL and
-    INSERT OR IGNORE silently inserted a duplicate row every time.
-    """
-    _assert_positive_id(component_id, "component_id")
-    _assert_positive_id(screen_id, "screen_id")
-
-    conn = get_db(db_path)
-    conn.execute(
-        "INSERT OR IGNORE INTO component_usage (component_id, screen_id, origin, file) "
-        "VALUES (?, ?, 'manual', '')",
-        (component_id, screen_id),
-    )
-    conn.commit()
-    conn.close()
-    return True
-
-
 def clear_scanned_usage_for_file(file: str, db_path=None) -> None:
     """Delete scanned component_usage rows recorded for a given screen file (scan prelude).
 
     Mirrors elements_db.clear_usage_for_file: the scanner deletes stale
     scanned rows before re-inserting, so a removed `rel="drift-component"`
-    include doesn't leave a phantom link behind. Manual links (origin
-    'manual') are never touched here.
+    include doesn't leave a phantom link behind.
     """
     assert file and file.strip(), "file must not be empty"
     conn = get_db(db_path)
@@ -410,19 +386,3 @@ def add_scanned_component_usage(component_ids: list[int], screen_id: int, file: 
     )
     conn.commit()
     conn.close()
-
-
-def unlink_component_screen(component_id: int, screen_id: int, db_path=None) -> bool:
-    """Remove manual links between a component and a screen. Returns True if any removed."""
-    _assert_positive_id(component_id, "component_id")
-    _assert_positive_id(screen_id, "screen_id")
-
-    conn = get_db(db_path)
-    cursor = conn.execute(
-        "DELETE FROM component_usage WHERE component_id = ? AND screen_id = ? AND origin = 'manual'",
-        (component_id, screen_id),
-    )
-    deleted = cursor.rowcount > 0
-    conn.commit()
-    conn.close()
-    return deleted

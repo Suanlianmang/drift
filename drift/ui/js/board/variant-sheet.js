@@ -28,7 +28,7 @@ export function variantSheet({ variant, caption, chosen, where = null, onSelect,
   const open = onOpen
     ? h("button", { type: "button", class: "sheet-btn", "data-tip": "Open in new tab", "data-key": "↵", "aria-label": "Open in new tab", onclick: onOpen }, externalIcon())
     : null;
-  const about = [["Rationale", variant.rationale], ["Notes", variant.notes]].filter(([, text]) => text);
+  const about = [["Rationale", variant.rationale]].filter(([, text]) => text);
   return {
     title: caption,
     subtitle: [variant.file, where].filter(Boolean).join(" · "),

@@ -123,15 +123,6 @@ async def select_variant(request: Request) -> JSONResponse:
     return JSONResponse(entity) if entity else _error("variant not found", 404)
 
 
-async def link_screen(request: Request) -> JSONResponse:
-    _kind(request, ("components",))
-    try:
-        entities_db.link_component_screen(request.path_params["id"], _int_field(await _body(request), "screen_id"))
-    except _BAD_INPUT as exc:
-        return _error(str(exc))
-    return JSONResponse({"linked": True})
-
-
 async def list_deltas(request: Request) -> JSONResponse:
     return JSONResponse(deltas_db.list_deltas(_kind(request), request.path_params["id"]))
 
@@ -359,7 +350,6 @@ ROUTES = [
     Route("/api/{kind}/{id:int}", get_entity, methods=["GET"]),
     Route("/api/{kind}/{id:int}", update_entity, methods=["PUT"]),
     Route("/api/{kind}/{id:int}", delete_entity, methods=["DELETE"]),
-    Route("/api/{kind}/{id:int}/link-screen", link_screen, methods=["POST"]),
     Route("/api/{kind}/{id:int}/positions", save_positions, methods=["PUT"]),
     Route("/api/{kind}/{id:int}/positions", clear_positions, methods=["DELETE"]),
     Route("/api/{kind}/{id:int}/deltas", list_deltas, methods=["GET"]),

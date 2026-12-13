@@ -1,6 +1,6 @@
 """
-cli/cmd_top.py — top-level commands: init, context, tree, log, serve,
-add-variant, screenshot, update.
+cli/cmd_top.py — top-level commands: init, context, tree, log, record-outcome,
+serve, add-variant, screenshot, update.
 """
 
 import os
@@ -10,14 +10,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Literal, get_args
 
 import difflib
 
 import typer
 
 from drift import ids, paths
-from drift.cli.cmd_entities import Outcome
 from drift.cli.common import lines as lines_result
 from drift.cli.common import (ENTITY_TYPES, EntityType, VariantType, command, emit, error, message, place_design_file, root,
                               variant_id_option)
@@ -30,6 +29,9 @@ from drift.db import prefs as prefs_db
 from drift.db import screen_types as screen_types_db
 from drift.db import variants as variants_db
 from drift.server import liveness
+
+Outcome = Literal["accepted", "rejected", "revised"]
+assert set(get_args(Outcome)) == set(deltas_db.VALID_OUTCOME_TYPES), "Outcome must match db.deltas.VALID_OUTCOME_TYPES"
 
 _ENTITY_TYPES = ENTITY_TYPES
 _TYPE = typer.Option(..., "--type")
@@ -234,7 +236,12 @@ def log(
     id: int = typer.Option(..., "--id"),
     variant_id: int | None = variant_id_option(),
     outcome: Outcome | None = typer.Option(None, "--outcome"),
+    target: str | None = typer.Option(None, "--target", help="What changed (an element, a section, a property)"),
+    from_val: str | None = typer.Option(None, "--from", help="Value before the change"),
+    to_val: str | None = typer.Option(None, "--to", help="Value after the change"),
 ) -> dict:
+    if target is None and (from_val is not None or to_val is not None):
+        return error("--from and --to need --target.")
     item = _get_item(type, id)
     if item is None:
         return _not_found(type, id)
@@ -246,21 +253,36 @@ def log(
             text = f"Error: variant #{variant_id} not found on {type} #{id}."
             return error(text)
 
+    repeats = 0
+    if target is not None:
+        repeats = sum(1 for d in deltas_db.list_deltas(type, id) if d.get("target") == target)
     delta = deltas_db.add_delta(
-        entity_type=type, entity_id=id, type="other", reason=message,
-        variant_id=variant_id, outcome_type=outcome,
+        entity_type=type, entity_id=id, type="other", target=target, from_val=from_val, to_val=to_val,
+        reason=message, variant_id=variant_id, outcome_type=outcome,
     )
     outcome_suffix = f"  outcome: {outcome}" if outcome else ""
     variant_suffix = f" variant #{variant_id}" if variant_id is not None else ""
-    text = f"Logged on {type} #{id}{variant_suffix} (delta #{delta['id']}): {message}{outcome_suffix}"
+    target_suffix = f" target \"{target}\"" if target is not None else ""
+    text = f"Logged on {type} #{id}{variant_suffix}{target_suffix} (delta #{delta['id']}): {message}{outcome_suffix}"
 
     lint_target_file = variant["file"] if variant is not None else item.get("selected_file")
     lines = [text]
+    if repeats:
+        lines.insert(0, f"Warning: target \"{target}\" was changed {repeats} time(s) before — check for regressions.")
     summary = None
     if lint_target_file is not None:
         summary, lint_line = _safe_lint_summary(lint_target_file)
         lines.append(lint_line)
     return {"kind": "lines", "lines": lines, "data": {**delta, "lint": summary}}
+
+
+@command(root, "record-outcome", help="Record the outcome of a logged delta")
+def record_outcome(delta: int = typer.Option(..., "--delta", min=1),
+                   outcome: Outcome = typer.Option(..., "--outcome")) -> dict:
+    updated = deltas_db.update_delta_outcome(delta, outcome)
+    if updated is None:
+        return error(f"Delta {delta} not found.")
+    return message(f"Delta #{delta} outcome recorded.", updated)
 
 
 def _stop_server(pid: int, kill: Callable[[int, int], None] = os.kill,
@@ -360,8 +382,6 @@ def add_variant(
     file: str | None = typer.Option(None, "--file", help="Source file (path or filename already in .drift/design/)"),
     from_variant_id: int | None = variant_id_option(name="--from-variant-id", help="Copy an existing variant's file instead of --file"),
     label: str | None = typer.Option(None, "--label"),
-    ui_description: str | None = typer.Option(None, "--ui-description"),
-    notes: str | None = typer.Option(None, "--notes"),
     rationale: str | None = typer.Option(None, "--rationale"),
     screen_type: str | None = typer.Option(None, "--screen-type",
                                            help="Screen type name (screen variants; needed when the project has more than one)"),
@@ -390,8 +410,6 @@ def add_variant(
         variant = variants_db.create_variant(
             type, id, new_name,
             label=label,
-            ui_description=ui_description or source_variant.get("ui_description"),
-            notes=notes,
             rationale=rationale or source_variant.get("rationale"),
             screen_type_id=screen_type_id,
         )
@@ -414,7 +432,6 @@ def add_variant(
 
     variant = variants_db.create_variant(
         type, id, stored, label=label,
-        ui_description=ui_description, notes=notes,
         rationale=rationale, screen_type_id=screen_type_id,
     )
     lines.append(f"Created {type} variant #{variant['id']}: {variant['file']}")

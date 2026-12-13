@@ -41,7 +41,6 @@ export const api = {
   addFlowEdge: (id, body) => request("POST", `/api/flows/${id}/edges`, body),
   setFlowEdgeLabel: (id, edgeId, label) => request("PUT", `/api/flows/${id}/edges/${edgeId}`, { label }),
   removeFlowEdge: (id, edgeId) => request("DELETE", `/api/flows/${id}/edges/${edgeId}`),
-  linkScreen: (type, id, screenId) => request("POST", `/api/${type}s/${id}/link-screen`, { screen_id: screenId }),
   selectVariant: (variantId) => request("PUT", `/api/variants/${variantId}/select`),
 
   // positions: [{variant_id, x, y}], lane-relative world px; replaces the entity's set.
