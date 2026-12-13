@@ -1,5 +1,5 @@
 """
-cli/cmd_quality.py — `drift scan` and `drift lint`.
+cli/cmd_quality.py — `drift scan` and `drift lint` (incl. `lint --resolve`).
 
 Scan orchestration lives here (not in analysis/) because it does file I/O
 and DB writes; analysis/scan.py stays a pure str -> ScanResult function.
@@ -14,6 +14,7 @@ from drift.analysis import lint as lint_analysis
 from drift.analysis import var_scope
 from drift.analysis.scan import scan_html
 from drift.capture import browser
+from drift.cli import resolve_view
 from drift.cli.common import command, error, message, root
 from drift.db import elements as elements_db
 from drift.db import entities as entities_db
@@ -222,8 +223,65 @@ def lint_summary_line(summary: dict) -> str:
     return f"lint: {summary['total']} issue(s) in {summary['file']} — {breakdown} → run `drift lint --file {summary['file']}`"
 
 
+def resolve_file(file_name: str, line: int | None, var: str | None, unresolved: bool) -> dict:
+    """The `lint --resolve` report for one design file (lines + JSON data)."""
+    path = paths.DESIGN_DIR / file_name
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return error(f"Error: not found or unreadable in .drift/design/: {file_name}")
+
+    report = scope_report(text, path)
+    scan_keys = [element.key for element in scan_html(text).elements]
+    keyed_params = params_by_key(resolve_view.ordered_key_union(report, scan_keys))
+
+    uses = list(report.uses)
+    if line is not None:
+        uses = [use for use in uses if use.line == line]
+    if var:
+        wanted_name = var[2:] if var.startswith("--") else var
+        uses = [use for use in uses if use.name[2:] == wanted_name]
+
+    # VarScope/Target are NamedTuples of only hashable fields, so `use` itself
+    # is a safe, collision-free dict key here (no need for id()).
+    statuses = {use: var_scope.use_status(use, keyed_params) for use in uses}
+    if unresolved:
+        uses = [use for use in uses if statuses[use] != "resolved"]
+
+    counts = {"total": len(uses), "resolved": 0, "unresolved": 0, "partial": 0, "unknown": 0}
+    for use in uses:
+        counts[statuses[use]] += 1
+
+    out = [
+        f"=== RESOLVE {file_name}: {counts['total']} var() use(s) — {counts['resolved']} resolved, "
+        f"{counts['unresolved']} unresolved, {counts['partial']} partial, {counts['unknown']} unknown ==="
+    ]
+    uses_json = []
+    for use in uses:
+        out.extend(resolve_view.format_resolve_use(use, keyed_params, report))
+        uses_json.append(resolve_view.use_to_json(use, keyed_params, report, statuses[use]))
+    if not uses:
+        out.append("  (none)")
+
+    data = {"file": file_name, "summary": counts, "uses": uses_json}
+    return {"kind": "lines", "lines": out, "data": data}
+
+
 @command(root, "lint", help="Run lint checks across .drift/design/")
-def lint(file_arg: str | None = typer.Option(None, "--file", help="Lint one file instead of every file")) -> dict:
+def lint(
+    file_arg: str | None = typer.Option(None, "--file", help="Lint one file instead of every file"),
+    resolve: bool = typer.Option(False, "--resolve", help="Instead of linting, show what each var() in --file resolves to"),
+    line: int | None = typer.Option(None, "--line", help="With --resolve: only var() uses on this line"),
+    var: str | None = typer.Option(None, "--var", help='With --resolve: only this param, e.g. "radius" or "--radius"'),
+    unresolved: bool = typer.Option(False, "--unresolved", help="With --resolve: only uses whose status isn't fully resolved"),
+) -> dict:
+    if resolve:
+        if not file_arg:
+            return error("--resolve requires --file.")
+        return resolve_file(file_arg, line, var, unresolved)
+    if line is not None or var is not None or unresolved:
+        return error("--line, --var and --unresolved only apply with --resolve.")
+
     skipped: list[str] = []
 
     if file_arg:
@@ -255,7 +313,7 @@ def lint(file_arg: str | None = typer.Option(None, "--file", help="Lint one file
     if not all_issues and not skipped:
         lines.append("  (none)")
     if any(issue.check in ("var-fallback", "unregistered-param") for issue in all_issues):
-        lines.append("  tip: `drift elements resolve --file <f> --unresolved` shows which data-drift key each var() resolves against")
+        lines.append("  tip: `drift lint --resolve --file <f> --unresolved` shows which data-drift key each var() resolves against")
     data = {
         "issues": [{"check": i.check, "file": i.file, "message": i.message, "severity": i.severity} for i in all_issues],
         "skipped": skipped,

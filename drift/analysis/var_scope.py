@@ -9,7 +9,7 @@ selector or style attribute lands on and their data-drift ancestry.
 resolve()/use_status() take already-resolved param data from the caller
 (cmd_quality.params_by_key).
 
-Shared by lint.py and `drift elements resolve`.
+Shared by lint.py and `drift lint --resolve`.
 """
 
 import re

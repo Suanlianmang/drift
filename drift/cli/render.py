@@ -346,14 +346,6 @@ def _format_context(result: dict) -> list[str]:
     return lines
 
 
-def _format_elements_list(result: dict) -> list[str]:
-    lines = [f"=== ELEMENTS ({len(result['items'])}) ==="]
-    for el in result["items"]:
-        params = ", ".join(f"{k}={v}" for k, v in el["params"].items()) or "(no params)"
-        lines.append(f"  #{el['id']} {el['key']}  [{el['origin']}]  {params}")
-    return lines
-
-
 def _format_element_detail(result: dict) -> list[str]:
     el = result["item"]
     lines = [f"#{el['id']} {el['key']}  [{el['origin']}]"]
@@ -383,7 +375,6 @@ _FORMATTERS = {
     "tree": _format_tree,
     "context": _format_context,
     "context_global": _format_context_global,
-    "elements_list": _format_elements_list,
     "element_detail": _format_element_detail,
     "lines": _format_lines,
 }
