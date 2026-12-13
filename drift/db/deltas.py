@@ -7,6 +7,7 @@ from drift.db.entities import ENTITY_TYPES, TABLE, assert_open
 # which variant they chose, and a status or needs-review change.
 VALID_DELTA_TYPES = {"layout", "copy", "color", "spacing", "interaction", "other",
                      "verdict", "chosen", "status", "review"}
+BOARD_DELTA_TYPES = ("verdict", "chosen", "status", "review")
 VALID_OUTCOME_TYPES = {"accepted", "rejected", "revised"}
 
 

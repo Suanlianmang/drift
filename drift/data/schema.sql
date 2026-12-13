@@ -218,3 +218,20 @@ WHEN NEW.screen_id IS NOT OLD.screen_id OR NEW.component_id IS NOT OLD.component
 BEGIN
     DELETE FROM board_positions WHERE variant_id = OLD.id;
 END;
+
+-- ---------------------------------------------------------------------------
+-- Context reads: when `drift context` last ran per entity (or project-wide: 'project', 0),
+-- so the next run can say what changed since. read_at is UTC "YYYY-MM-DD HH:MM:SS" (age text, file
+-- mtimes); the last_*_id columns are the highest delta / variant / param-history ids at that moment,
+-- so "since" for table rows is "id above the watermark", exact even within one second.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS context_reads (
+    entity_type TEXT NOT NULL CHECK(entity_type IN ('screen','component','flow','project')),
+    entity_id   INTEGER NOT NULL,
+    read_at     TEXT NOT NULL,
+    last_delta_id                INTEGER NOT NULL DEFAULT 0,
+    last_variant_id              INTEGER NOT NULL DEFAULT 0,
+    last_element_history_id      INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (entity_type, entity_id)
+) WITHOUT ROWID;

@@ -622,6 +622,21 @@ def _v13_drop_flow_edges(conn: StepConn) -> None:
     conn.execute("DROP TABLE flow_edges")
 
 
+def _v14_context_reads(conn: StepConn) -> None:
+    """Remember when `drift context` last ran per entity, for its "since last context" block."""
+    conn.execute("""
+        CREATE TABLE context_reads (
+            entity_type TEXT NOT NULL CHECK(entity_type IN ('screen','component','flow','project')),
+            entity_id   INTEGER NOT NULL,
+                    read_at     TEXT NOT NULL,
+            last_delta_id                INTEGER NOT NULL DEFAULT 0,
+            last_variant_id              INTEGER NOT NULL DEFAULT 0,
+            last_element_history_id      INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (entity_type, entity_id)
+        ) WITHOUT ROWID
+    """)
+
+
 MIGRATIONS: tuple[Step, ...] = (
     Step(1, "baseline", _v1_baseline),
     Step(2, "board_positions", _v2_board_positions),
@@ -636,6 +651,7 @@ MIGRATIONS: tuple[Step, ...] = (
     Step(11, "component_usage_without_origin", _v11_component_usage_without_origin),
     Step(12, "drop_nesting_and_usage_variant", _v12_drop_nesting_and_usage_variant),
     Step(13, "drop_flow_edges", _v13_drop_flow_edges),
+    Step(14, "context_reads", _v14_context_reads),
 )
 
 

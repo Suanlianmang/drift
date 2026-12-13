@@ -14,6 +14,9 @@ import sys
 from rich.console import Console
 from rich.text import Text
 
+from drift import clock
+from drift.db.deltas import BOARD_DELTA_TYPES
+
 _STYLES = (
     ("Error:", "bold red"),
     ("===", "bold"),
@@ -135,7 +138,6 @@ def _render_screen_line(screen: dict, indent: int, full: bool) -> list[str]:
 
 
 # The board's own delta types carry their outcome in the row itself, so they never count as open questions.
-_BOARD_TYPES = ("verdict", "chosen", "status", "review")
 _VERDICT_WORD = {"accepted": "kept", "revised": "revised", "rejected": "dropped"}
 
 
@@ -160,7 +162,7 @@ def _board_delta_text(d: dict) -> str:
 
 def _delta_summary(d: dict) -> str:
     """`date  type  what` for a delta; a board delta's what already includes its reason and outcome."""
-    if d["type"] in _BOARD_TYPES:
+    if d["type"] in BOARD_DELTA_TYPES:
         what = _board_delta_text(d)
     else:
         change = f"{d.get('from_val') or ''!r} → {d.get('to_val') or ''!r}" if (d.get("from_val") or d.get("to_val")) else ""
@@ -170,7 +172,7 @@ def _delta_summary(d: dict) -> str:
 
 def _change_line(d: dict) -> str:
     head = _delta_summary(d)
-    if d["type"] in _BOARD_TYPES:
+    if d["type"] in BOARD_DELTA_TYPES:
         return head
     reason = f" — {d['reason']}" if d.get("reason") else ""
     outcome = f" [{d['outcome_type']}]" if d.get("outcome_type") else ""
@@ -236,9 +238,43 @@ def _coverage_line(lanes: list[dict] | None) -> str | None:
     return "coverage: " + ", ".join(parts)
 
 
+def _since_lines(since: dict | None, show_entity: bool) -> list[str]:
+    """The "since last context" block; empty on a first read (since is None)."""
+    if since is None:
+        return []
+    board, added = since["board"], since["variants_added"]
+    files, edits = since["files_edited"], since["element_edits"]
+    if not (board or added or files or edits):
+        return ["Since last context: no changes."]
+
+    lines = [f"SINCE LAST CONTEXT ({clock.ago(since['last_read_at'])}):"]
+    for d in board:
+        where = f"{d['entity_type']} #{d['entity_id']} {d['entity_name']}  " if show_entity else ""
+        lines.append(f"  board    {where}{d['type']}  {_board_delta_text(d)}")
+    for v in added:
+        label = f"  [{v['label']}]" if v.get("label") else ""
+        where = f"{v['entity_type']} #{v['entity_id']}  " if show_entity else ""
+        lines.append(f"  added    {where}#{v['id']} {v['file']}{label}")
+    for f in files:
+        label = f"  [{f['label']}]" if f.get("label") else ""
+        lines.append(f"  {f['file']} edited outside drift{label}")
+    for e in edits:
+        lines.append(f"  element  {e['key']}  {e['name']} set to {e['value']}")
+    return lines
+
+
+def _format_context_global(result: dict) -> list[str]:
+    block = _since_lines(result["since"], show_entity=True)
+    head, rest = result["lines"][:1], result["lines"][1:]
+    return head + (["", *block] if block else []) + rest
+
+
 def _format_context(result: dict) -> list[str]:
     item, entity_type = result["item"], result["entity_type"]
     lines = [f"=== CONTEXT: {entity_type.capitalize()} #{item['id']} — {item['name']} ==="]
+    block = _since_lines(result["since"], show_entity=False)
+    if block:
+        lines += ["", *block, ""]
     if item.get("hypothesis"):
         lines.append(f"HYPOTHESIS: {item['hypothesis']}")
     if item.get("focus"):
@@ -289,7 +325,7 @@ def _format_context(result: dict) -> list[str]:
     if deltas:
         for d in reversed(deltas):
             lines.append(f"  #{d['id']}  {_delta_summary(d)}")
-            if d["type"] in _BOARD_TYPES:
+            if d["type"] in BOARD_DELTA_TYPES:
                 continue
             if d.get("reason"):
                 lines.append(f"        Reason:  {d['reason']}")
@@ -297,7 +333,7 @@ def _format_context(result: dict) -> list[str]:
     else:
         lines.append("  (none)")
 
-    open_questions = [d for d in deltas if not d.get("outcome_type") and d["type"] not in _BOARD_TYPES]
+    open_questions = [d for d in deltas if not d.get("outcome_type") and d["type"] not in BOARD_DELTA_TYPES]
     if open_questions:
         lines += ["", "OPEN QUESTIONS (no outcome recorded):"]
         for d in open_questions:
@@ -346,6 +382,7 @@ _FORMATTERS = {
     "flow_graph": _format_flow_graph,
     "tree": _format_tree,
     "context": _format_context,
+    "context_global": _format_context_global,
     "elements_list": _format_elements_list,
     "element_detail": _format_element_detail,
     "lines": _format_lines,
