@@ -233,6 +233,7 @@ CREATE TABLE IF NOT EXISTS context_reads (
     last_delta_id                INTEGER NOT NULL DEFAULT 0,
     last_variant_id              INTEGER NOT NULL DEFAULT 0,
     last_element_history_id      INTEGER NOT NULL DEFAULT 0,
+    last_note_id                 INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (entity_type, entity_id)
 ) WITHOUT ROWID;
 
@@ -254,3 +255,24 @@ CREATE TABLE IF NOT EXISTS approval_conditions (
     CHECK ((status = 'open') = (closed_at IS NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_approval_conditions_entity ON approval_conditions(entity_type, entity_id);
+
+-- ---------------------------------------------------------------------------
+-- Notes (v16): free-form review notes and handoff notes. No FK on
+-- entity_id (it points at one of three tables); delete_entity removes an entity's notes.
+-- Deleting a variant keeps its notes, untagged.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS notes (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    entity_type TEXT NOT NULL CHECK(entity_type IN ('screen','component','flow')),
+    entity_id   INTEGER NOT NULL,
+    variant_id  INTEGER REFERENCES variants(id) ON DELETE SET NULL,
+    kind        TEXT NOT NULL CHECK(kind IN ('review','handoff')),
+    author      TEXT NOT NULL CHECK(author IN ('user','claude')),
+    body        TEXT NOT NULL,
+    resolved_at TEXT,
+    resolved_by TEXT CHECK(resolved_by IS NULL OR resolved_by IN ('user','claude')),
+    created_at  TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_notes_entity ON notes(entity_type, entity_id);

@@ -2,7 +2,55 @@
 // tile overflow menus and the board inspector's "More actions" button. No refresh
 // after success: the server's SSE "reload" reaches the view's data() handler.
 
+import { h } from "/ui/js/dom.js";
+
 const STATUSES = ["exploring", "approved", "finalised"];
+
+// The approval form: why this design won, and, when approving, optional approval conditions (one
+// per line: what the approval does not cover yet; open ones block finalising). Resolves
+// {rationale, conditions}, or null when cancelled. The rationale is prefilled from the entity;
+// Approve stays disabled while it is empty (drift.md requires one). The server accepts
+// conditions only together with status approved, so finalising shows no conditions field.
+function askApproval(win, { type, status, rationale }) {
+  return new Promise((resolve) => {
+    const why = h("textarea", { class: "approval-input", rows: 2, "aria-label": "Rationale", placeholder: `Why did this ${type} win?` });
+    why.value = rationale || "";
+    const withConditions = status === "approved";
+    const conditions = h("textarea", {
+      class: "approval-input", rows: 3, "aria-label": "Conditions", placeholder: "Conditions, one per line (optional)\ne.g. desktop only, mobile TBD",
+    });
+    const confirm = h("button", { type: "button", class: "btn primary" }, status === "finalised" ? "Finalise" : "Approve");
+    const cancel = h("button", { type: "button", class: "btn" }, "Cancel");
+    const card = h("div", { class: "approval-card", role: "dialog", "aria-label": `Mark ${type} ${status}` }, [
+      h("div", { class: "approval-title" }, `Mark ${status}`),
+      h("label", { class: "approval-label" }, ["Rationale", why]),
+      ...(withConditions ? [h("label", { class: "approval-label" }, ["Conditions", conditions])] : []),
+      h("div", { class: "approval-actions" }, [cancel, confirm]),
+    ]);
+    const scrim = h("div", { class: "approval-scrim" }, card);
+
+    const sync = () => { confirm.disabled = !why.value.trim(); };
+    const close = (value) => { scrim.remove(); resolve(value); };
+    const submit = () => {
+      if (confirm.disabled) return;
+      close({ rationale: why.value.trim(), conditions: withConditions ? conditions.value.split("\n").map((l) => l.trim()).filter(Boolean) : [] });
+    };
+    why.addEventListener("input", sync);
+    cancel.addEventListener("click", () => close(null));
+    confirm.addEventListener("click", submit);
+    scrim.addEventListener("pointerdown", (e) => { if (e.target === scrim) close(null); });
+    scrim.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" && !(e.key === "Enter" && (e.metaKey || e.ctrlKey))) return;
+      e.preventDefault();
+      e.stopPropagation(); // the board's own Esc / Enter must not also fire
+      if (e.key === "Escape") close(null);
+      else submit();
+    });
+    sync();
+    win.document.body.appendChild(scrim);
+    why.focus();
+  });
+}
 
 export function entityActions(type, entity, { api, win = window, navigate, onBoard }) {
   const { id, name } = entity;
@@ -16,13 +64,14 @@ export function entityActions(type, entity, { api, win = window, navigate, onBoa
     }
   };
 
-  // Approving needs a rationale (drift.md); ask for it here instead of failing.
+  // Approving needs a rationale (drift.md); the approval form asks for it, plus approval conditions.
   async function setStatus(status) {
     const fields = { status };
-    if (status !== "exploring" && !(entity.rationale || "").trim()) {
-      const why = (win.prompt(`Why did this ${type} win?`, "") || "").trim();
-      if (!why) return;
-      fields.rationale = why;
+    if (status !== "exploring") {
+      const answer = await askApproval(win, { type, status, rationale: entity.rationale });
+      if (!answer) return;
+      fields.rationale = answer.rationale;
+      if (answer.conditions.length) fields.conditions = answer.conditions;
     }
     await api.updateEntity(type, id, fields);
   }

@@ -9,13 +9,14 @@ import sys
 
 import typer
 
-from drift.cli import cmd_elements, cmd_quality, cmd_screen_types, cmd_top  # noqa: F401  (register root commands)
+from drift.cli import cmd_elements, cmd_notes, cmd_quality, cmd_screen_types, cmd_top  # noqa: F401  (register root commands)
 from drift.cli.cmd_entities import entity_app
 from drift.cli.common import ENTITY_TYPES, root, set_json, upgrade_line  # noqa: F401  (upgrade_line: server/app.py)
 
 for _entity_type in ENTITY_TYPES:
     root.add_typer(entity_app(_entity_type))
 root.add_typer(cmd_elements.app)
+root.add_typer(cmd_notes.app)
 root.add_typer(cmd_screen_types.app)
 
 

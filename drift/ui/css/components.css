@@ -1829,3 +1829,147 @@ path.conn-hit {
   color: #b3261e;
   border-color: #b3261e;
 }
+
+/* Notes section of the side sheet: thread, input, Review / Handoff toggle. */
+.note-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+
+.note-empty {
+  margin-bottom: var(--space-4);
+}
+
+.note-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 32px; /* the resolve button's height: rows without one (verdicts) must space alike */
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.note-author {
+  color: var(--color-text);
+  font-weight: var(--weight-semibold);
+}
+
+.note-meta .delta-time {
+  flex: 0 1 auto;
+}
+
+.note-meta .sheet-btn {
+  margin-left: auto;
+}
+
+.note-body {
+  margin-top: 2px;
+  font-size: var(--font-size-base);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.note-row.resolved .note-body {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+
+.note-row.verdict .note-body {
+  color: var(--color-text-muted);
+}
+
+.note-resolve.on {
+  color: #1a8a4a;
+}
+
+.note-form {
+  display: flex;
+  gap: 6px;
+}
+
+.note-input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: var(--font-size-sm);
+}
+
+.note-kinds {
+  display: flex;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.note-kind {
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.note-kind.active {
+  background: var(--color-lane);
+  color: var(--color-text);
+  font-weight: var(--weight-semibold);
+}
+
+/* Approval form (board/entity-actions.js): rationale and approval conditions. */
+.approval-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.approval-card {
+  width: min(420px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
+}
+
+.approval-title {
+  font-weight: var(--weight-semibold);
+}
+
+.approval-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.approval-input {
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: var(--font-size-base);
+  color: var(--color-text);
+  resize: vertical;
+}
+
+.approval-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}

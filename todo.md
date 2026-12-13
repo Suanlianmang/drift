@@ -109,9 +109,9 @@ Hints, alignment, missing pieces on list board and detail page.
   - [x] `cli/cmd_entities.py`: `set --context` / `--condition`, `resolve-condition`; `cli/render.py`: context head block, tree lines, `entity_set`
   - [x] UI read-only: `inspector-parts.js` (Context row, open-count chip, Conditions section) + board/components-board/flow sheets; screenshot check
   - [x] drift.md edits (spec §7); `tests/test_conditions.py`; full suite green
-- [ ] Review note thread per design
+- [x] Review note thread per design: `drift note add|resolve`, board Notes section (Info + variant sheet), OPEN NOTES / SINCE in context
 - [x] ~~Responsive previews at several sizes~~ dropped (owner, 2026-12-13): screens are designed one variant per screen type, so screen-type lanes already show each size, and `drift screenshot` / `drift inspect --width` cover reflow checks. Rejected with it: a read-only ghost of the chosen variant in a screen's missing lane, until real use shows the need
-- [ ] Handoff notes on approved designs
+- [x] Handoff notes on approved designs: note kind `handoff` (`--handoff`), HANDOFF block in context; approval conditions stay #70
 - [x] Swap a component variant inside a screen, temporarily: render the screen with another variant of an included component (`<link rel="drift-component">`) without writing any file. Shipped as target-only: `?use=compose-v2.html` on `/design` and `/screen` (every included sibling variant of that component becomes it, all depths), `drift screenshot` / `drift inspect --use FILE` (needs the server), and a Try in section on the component variant sheet. Cut: compare lane, saved combos, verdicts on swapped views. Rejected with it: a working-set / "Recent" screens list (2026-12-13)
 - [x] Claude inspects the served UI itself: `drift inspect` (computed styles, overflow / overlap / tap-target / contrast / console / request checks) and an `inspect:` line on every screenshot, instead of Playwright MCP
 

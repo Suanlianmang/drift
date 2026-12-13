@@ -29,6 +29,7 @@ from drift.capture.browser import BrowserError, inspect_page
 from drift.capture.browser import screenshot as browser_screenshot
 from drift.db import init_db
 from drift.db import deltas as deltas_db
+from drift.db import notes as notes_db
 from drift.db import elements as elements_db
 from drift.db import entities as entities_db
 from drift.db import prefs as prefs_db
@@ -157,8 +158,10 @@ def context(
         item = flow_view.checked(item)
     deltas = deltas_db.list_deltas(type, id)
     since = since_last_context(type, id, item.get("variants", []))
-    result = {"item": item, "entity_type": type, "rules_text": rules_text, "deltas": deltas, "since": since}
-    return {"kind": "context", **result, "data": {"item": item, "deltas": deltas, "since": since}}
+    notes = notes_db.list_notes(type, id)
+    result = {"item": item, "entity_type": type, "rules_text": rules_text, "deltas": deltas, "since": since,
+              "notes": notes}
+    return {"kind": "context", **result, "data": {"item": item, "deltas": deltas, "since": since, "notes": notes}}
 
 
 def _context_global() -> dict:
