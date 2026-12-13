@@ -35,7 +35,7 @@ Do not tell the user unless the server was just started. If started, run `drift 
 
 Run `drift tree`: one-shot project overview; use it before touching anything. Variations:
 
-- `drift context` — project-wide reuse briefing (preferred defaults, elements, components, recent outcomes, in that order). Add `--new-screen "<description>"` to rank existing components as reuse candidates before building something new.
+- `drift context` — project-wide reuse briefing (preferred defaults, elements, components, recent outcomes, in that order), with the same `SINCE LAST CONTEXT` block at the top: board actions on any entity and element params set by hand since the previous project-wide run (no file scan). Add `--new-screen "<description>"` to rank existing components as reuse candidates before building something new.
 - `drift tree --full` — use when resuming after a gap: adds rationale, all variants, and last 3 changes per item.
 
 Read `.drift/system.md` for global rules.
@@ -81,6 +81,7 @@ data-drift inside `<script>` is scanned too: write literal keys (no `${...}` int
 
 Before touching any HTML file, run `drift context --type screen|component|flow --id N`. Then **respond to the output before generating anything**:
 
+0. **Read `SINCE LAST CONTEXT` first** (top of the output, right under the header). It lists what changed since your previous `drift context` for this item: board verdicts (Keep / Revise / Drop with notes), choices, status and needs-review changes, variants added, design files `edited outside drift` (the user hand-edited them: reread before you change them, and keep their edits), and element params the user set. React to each before generating: act on a Revise or Drop note, and do not undo a hand edit. `Since last context: no changes.` means nothing moved; no block means this is the first read. Each run stamps the time, so the next run reports only newer changes. Removed variants are not reported. `--json` carries the same data under `since` (null on the first read): `last_read_at`, `board`, `variants_added`, `files_edited`, `element_edits`.
 1. **State constraints** — which patterns from hypothesis, focus, global rules, and recent changes apply. Be explicit: "The hypothesis is X. The focus is Y. These recent rejections apply: Z."
 2. **State the test** — what specific thing is this iteration testing?
 3. **Only then** write or modify HTML.
@@ -179,7 +180,7 @@ drift tree
 drift tree --full              # full context: rationale, all variants, last 3 changes per item
 drift context                                                # project-wide reuse briefing
 drift context --new-screen "<description>"                   # + ranked component reuse candidates
-drift context --type screen|component|flow --id N            # per-entity: state, everything tried, open questions
+drift context --type screen|component|flow --id N            # per-entity: what changed since last run, state, everything tried, open questions
 
 # Screens / Components / Flows (same surface on all three, plus a few type-specific commands)
 drift screens add --name "..." [--description "..."] [--file "file.html" [--screen-type NAME]]

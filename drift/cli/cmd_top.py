@@ -17,6 +17,7 @@ import difflib
 import typer
 
 from drift import ids, paths
+from drift.since import since_last_context
 from drift.cli.common import lines as lines_result
 from drift.cli.common import (ENTITY_TYPES, EntityType, VariantType, command, emit, error, message, place_design_file, root,
                               variant_id_option)
@@ -152,8 +153,9 @@ def context(
         from drift import flows as flow_view
         item = flow_view.checked(item)
     deltas = deltas_db.list_deltas(type, id)
-    result = {"item": item, "entity_type": type, "rules_text": rules_text, "deltas": deltas}
-    return {"kind": "context", **result, "data": {"item": item, "deltas": deltas}}
+    since = since_last_context(type, id, item.get("variants", []))
+    result = {"item": item, "entity_type": type, "rules_text": rules_text, "deltas": deltas, "since": since}
+    return {"kind": "context", **result, "data": {"item": item, "deltas": deltas, "since": since}}
 
 
 def _context_global(new_screen: str | None) -> dict:
@@ -166,6 +168,7 @@ def _context_global(new_screen: str | None) -> dict:
     recent_accepted = deltas_db.list_recent_outcome_deltas("accepted", days=14, limit=5)
     recent_rejected = deltas_db.list_recent_outcome_deltas("rejected", days=14, limit=5)
 
+    since = since_last_context()
     lines = ["=== PROJECT CONTEXT ==="]
 
     lines += ["", "PREFERRED DEFAULTS"]
@@ -210,10 +213,10 @@ def _context_global(new_screen: str | None) -> dict:
         lines.append("  (none)")
 
     data = {
-        "preferred_defaults": global_prefs, "elements": elements, "components": components,
+        "since": since, "preferred_defaults": global_prefs, "elements": elements, "components": components,
         "recent_outcomes": {"accepted": recent_accepted, "rejected": recent_rejected},
     }
-    return {"kind": "lines", "lines": lines, "data": data}
+    return {"kind": "context_global", "lines": lines, "since": since, "data": data}
 
 
 @command(root, "tree", help="Show project tree")
