@@ -23,7 +23,7 @@ FK_COLUMN = {
 }
 
 _VALID_STATUSES = {"exploring", "approved", "finalised"}
-_VALID_FIELDS = {
+EDITABLE_FIELDS = {
     "name", "description", "selected_file", "rationale",
     "status", "hypothesis", "focus", "needs_review", "context",
 }
@@ -284,7 +284,7 @@ def update_entity(entity_type: str, entity_id: int, db_path=None, log_board: boo
     # the column list interpolated into the UPDATE below — assert is wrong
     # here because `python -O` strips it, turning the whitelist into a no-op
     # and this into a SQL-injection-via-arbitrary-column-name.
-    unknown = set(fields) - _VALID_FIELDS
+    unknown = set(fields) - EDITABLE_FIELDS
     if entity_type == "flow":
         unknown |= set(fields) & {"selected_file", "hypothesis", "focus", "context"}
     elif entity_type == "component":
