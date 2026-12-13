@@ -103,10 +103,10 @@ Hints, alignment, missing pieces on list board and detail page.
 - [x] Element sheet: a sample that only prints raw params is hidden (the inputs list them)
 
 ## Planned features (each needs a design talk first; owner: after P8 and the open decisions)
-- [ ] Constraint spec per screen: target viewport, device, context
+- [ ] Constraint spec per screen: device and context notes (target viewport cut: screen types already are target viewports; owner, 2026-12-13)
 - [ ] Approval with conditions ("desktop only, mobile TBD")
 - [ ] Review note thread per design
-- [ ] Responsive previews at several sizes
+- [x] ~~Responsive previews at several sizes~~ dropped (owner, 2026-12-13): screens are designed one variant per screen type, so screen-type lanes already show each size, and `drift screenshot` / `drift inspect --width` cover reflow checks. Rejected with it: a read-only ghost of the chosen variant in a screen's missing lane, until real use shows the need
 - [ ] Handoff notes on approved designs
 - [ ] Swap a component variant inside a screen, temporarily: render the screen with another variant of an included component (`<link rel="drift-component">`) without writing any file. Strategist's shape: serve-time `?swap=compose.html:compose-v2.html` in `server/inline.py`, `drift screenshot` / `drift inspect --swap A=B`, an easy board entry point (Screens board control, or the component sheet's Used in links). Cut: compare lane, saved combos, verdicts on swapped views. Rejected with it: a working-set / "Recent" screens list (2026-12-13)
 - [x] Claude inspects the served UI itself: `drift inspect` (computed styles, overflow / overlap / tap-target / contrast / console / request checks) and an `inspect:` line on every screenshot, instead of Playwright MCP
