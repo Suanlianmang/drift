@@ -11,11 +11,13 @@ import sys
 import time
 from pathlib import Path
 from typing import Callable, Literal, get_args
+from urllib.parse import urlencode
 
 import typer
 
 from drift import ids, paths
 from drift.since import since_last_context
+from drift.swap import expand_uses
 from drift.cli.common import lines as lines_result
 from drift.cli.common import (ENTITY_TYPES, EntityType, VariantType, command, emit, error, message, place_design_file, root,
                               variant_id_option)
@@ -505,6 +507,24 @@ def _route_url(port: int, route: str) -> str:
     return f"http://localhost:{port}/?capture=1{_normalize_route(route)}"
 
 
+def _use_query(use: list[str]) -> str:
+    """The ?use=FILE query for the swapped include files, "" when there are none."""
+    return "?" + urlencode([("use", f) for f in use]) if use else ""
+
+
+def _check_use(use: list[str], selected_file: str, port: int | None) -> dict | None:
+    """An error result when --use cannot be honoured, else None."""
+    if not use:
+        return None
+    if port is None:
+        return error("Error: --use needs the drift server running ('drift serve').")
+    try:
+        expand_uses(use, selected_file, paths.DESIGN_DIR)
+    except ValueError as exc:
+        return error(f"Error: {exc}")
+    return None
+
+
 def _design_url(selected_file: str, port: int | None) -> str:
     """The served design file when the server runs (elements.css injected), else file://."""
     if port is None:
@@ -581,9 +601,11 @@ def screenshot(
     route: str | None = typer.Option(None, "--route", metavar="ROUTE",
                                      help='Capture a dashboard route instead of a design file, e.g. "elements", '
                                           '"#/elements?key=button/primary". Server must be running.'),
+    use: list[str] = typer.Option([], "--use", metavar="FILE",
+                                  help="Render with this component variant swapped in (repeatable). Server must be running."),
 ) -> dict:
     if route is not None:
-        conflicts = type is not None or id is not None or variant_id is not None or bool(element or js or classes)
+        conflicts = type is not None or id is not None or variant_id is not None or bool(element or js or classes or use)
         return _screenshot_route(route, width, height, conflicts)
 
     target = _resolve_target(type, id, variant_id)
@@ -600,12 +622,16 @@ def screenshot(
         return error(text)
 
     paths.SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
-    out = paths.SCREENSHOTS_DIR / (f"variant_{variant['id']}.png" if variant else f"{entity_type}-{entity_id}-x.png")
+    stem = f"variant_{variant['id']}" if variant else f"{entity_type}-{entity_id}-x"
+    out = paths.SCREENSHOTS_DIR / "".join([stem, *(f"+{Path(f).stem}" for f in use), ".png"])
 
     server_info = _running_server_info()
     port = int(server_info["port"]) if server_info else None
+    use_error = _check_use(use, selected_file, port)
+    if use_error is not None:
+        return use_error
     try:
-        facts = inspect_page(_design_url(selected_file, port), width, height, selectors=[], props=[],
+        facts = inspect_page(_design_url(selected_file, port) + _use_query(use), width, height, selectors=[], props=[],
                              js=js, classes=classes, out=out, crop=element)
     except BrowserError as exc:
         return error(f"Error: {exc}")
@@ -622,7 +648,7 @@ def screenshot(
     lines.append(lint_line)
     lines.append(inspect_line)
     return {"kind": "lines", "lines": lines, "data": {"path": str(out), "lint": summary, "inspect": inspect_summary,
-                     "elements_css": port is not None, "width": width, "height": height}}
+                     "elements_css": port is not None, "width": width, "height": height, "use": list(use)}}
 
 
 def _resolve_target(type, id, variant_id) -> dict:
@@ -686,6 +712,8 @@ def inspect(
     js: str | None = typer.Option(None, "--js", help="Run this JS in the page before measuring"),
     classes: list[str] = typer.Option([], "--class", metavar="SELECTOR:CLASS",
                                       help="Add CLASS to the first SELECTOR match before measuring (repeatable)"),
+    use: list[str] = typer.Option([], "--use", metavar="FILE",
+                                  help="Render with this component variant swapped in (repeatable). Server must be running."),
 ) -> dict:
     target = _resolve_target(type, id, variant_id)
     if target.get("kind") == "error":
@@ -699,8 +727,11 @@ def inspect(
 
     server_info = _running_server_info()
     port = int(server_info["port"]) if server_info else None
+    use_error = _check_use(use, selected_file, port)
+    if use_error is not None:
+        return use_error
     try:
-        facts = inspect_page(_design_url(selected_file, port), width, height, selectors=selector, props=prop,
+        facts = inspect_page(_design_url(selected_file, port) + _use_query(use), width, height, selectors=selector, props=prop,
                              js=js, classes=classes)
     except BrowserError as exc:
         return error(f"Error: {exc}")
@@ -708,7 +739,7 @@ def inspect(
     issues = [asdict(i) for i in find_issues(facts)]
     row_data = [asdict(r) for r in inspect_rows(facts)]
     data = {"file": selected_file, "variant_id": variant["id"] if variant else None, "width": width, "height": height,
-            "elements_css": port is not None, "rows": row_data, "issues": issues,
+            "elements_css": port is not None, "use": list(use), "rows": row_data, "issues": issues,
             "unmatched": list(facts.unmatched), "truncated": facts.truncated}
     summary, summary_line = _safe_inspect_line(facts, selected_file, variant, target["entity_type"], target["entity_id"])
     lines = [_NO_SERVER_WARNING] if port is None else []

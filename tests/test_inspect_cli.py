@@ -195,7 +195,7 @@ class InspectMobile(ProjectCase):
 
         self.assertEqual(
             set(data),
-            {"file", "variant_id", "width", "height", "elements_css", "rows", "issues", "unmatched", "truncated"},
+            {"file", "variant_id", "width", "height", "elements_css", "rows", "issues", "unmatched", "truncated", "use"},
         )
         self.assertEqual(data["file"], "dirty.html")
         self.assertIsInstance(data["variant_id"], int)
