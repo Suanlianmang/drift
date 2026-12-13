@@ -21,7 +21,8 @@
 // sheet and deselecting. Enter on the selected frame calls onOpen(id) (the owner opens it in a new
 // tab). Phone: a selection opens the bottom sheet (has-sel) on that frame; I and the pill's info button
 // open it on the board's details (has-sheet), as on a desktop. Esc steps back: leave focus, close
-// help, close sheet, deselect, then fit. Backspace calls onExit (back to the list), if given.
+// help, close sheet, deselect, then fit. fitRect() (optional) is the world rect Fit shows instead of
+// every item; fitTip is the Fit button's hint. Backspace calls onExit (back to the list), if given.
 
 import { h } from "/ui/js/dom.js";
 import { closeIcon } from "/ui/js/icons.js";
@@ -61,6 +62,7 @@ const DOUBLE_TAP_PX = 24;
 export function createCanvas(container, {
   keymap, win = window, help = [], emptyNote = null, inspector = null, onPick = null, onOpen = null,
   dragItems = null, pillExtras = [], extraRects = () => [], fitInset = 0, onExit = null,
+  fitRect = null, fitTip = "Fit all",
 }) {
   const doc = win.document;
   const css = win.getComputedStyle(doc.documentElement);
@@ -102,7 +104,7 @@ export function createCanvas(container, {
     pct,
     zoomBtn("+", "Zoom in", () => stepZoom(ZOOM_STEP), "", "="),
     h("span", { class: "zoom-sep" }),
-    zoomBtn("Fit", "Fit all", () => fit(), "zoom-fit", "F"),
+    zoomBtn("Fit", fitTip, () => fit(), "zoom-fit", "F"),
     zoomBtn("100%", "Actual size", () => actualSize(), "", "1"),
     ...(pillExtras.length ? [h("span", { class: "zoom-sep" }), ...pillExtras] : []),
   ]);
@@ -602,22 +604,28 @@ export function createCanvas(container, {
     inspectorEl.addEventListener("pointerup", onSheetUp);
   }
 
+  // What Fit shows: the owner's fitRect() (a flow: the lanes' width, not a tall board shrunk to a speck),
+  // else every item.
+  function fitTarget() {
+    return (fitRect && fitRect()) || allRect();
+  }
+
   function fit() {
-    const all = allRect();
+    const all = fitTarget();
     if (!focusId && all) fitAnimated();
   }
 
   function fitAnimated() {
-    animateTo(fitView(allRect(), fitViewport(), fitPad()));
+    animateTo(fitView(fitTarget(), fitViewport(), fitPad()));
     atFit = true;
   }
 
   // The first fit ran before the frames knew their sizes. The owner calls this once when they all
   // have; it fits again unless the view was moved since (d-080). `rect` fits that world rect
-  // instead of everything (a component lane to focus).
+  // instead of the fit target (a component lane to focus).
   function refit(rect = null) {
     if (viewMoved || !items.size) return;
-    view = fitView(rect || allRect(), fitViewport(), fitPad());
+    view = fitView(rect || fitTarget(), fitViewport(), fitPad());
     atFit = true;
     paint();
   }

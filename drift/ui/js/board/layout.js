@@ -249,14 +249,19 @@ export function flowPlace(lanes, { s, laneGap }) {
 
 // Orthogonal flow arrows with rounded corners, for one lane. rects: Map stepId -> rect (world px);
 // edges: [{id, from, to, back}] where back marks an arrow that closes a loop (flowGrid's `back`).
-// Every arrow leaves its from-step's right edge and enters its to-step's left edge, so a flow always
-// reads left to right. Ports spread along those edges, one per arrow, ordered by where the other end
-// sits, so arrows do not cross at the frame. A forward arrow turns in the gutter after its from-step
-// (each arrow its own track there); when a frame stands in the way (a skip over a column) it drops into
-// the row gap below and climbs in the gutter before its to-step. A back arrow runs under the whole lane
-// (each on its own track below `floor`) and climbs in the gutter before its to-step. Gutters are measured
-// from the rects (columns need not be equally spaced); `gap` is only the size unit: corner radius,
-// inset, track spacing, padding.
+// A forward arrow leaves its from-step's right edge and enters its to-step's left edge, so a flow reads
+// left to right. Ports spread along those edges, one per arrow, ordered by where the other end sits, so
+// arrows do not cross at the frame. A forward arrow turns in the gutter after its from-step (each arrow
+// its own track there); when a frame stands in the way (a skip over a column) it drops into the row gap
+// below and climbs in the gutter before its to-step. A back arrow whose to-step lies wholly left of its
+// from-step goes the short way: out of the from-step's left edge, along one gutter (the one right after
+// the to-step, else the one right before the from-step; the first whose three runs are clear of other
+// frames), into the to-step's right edge, so its head points left and reads as "back". Back arrows
+// sharing a gutter get their own tracks, off the centre where the forward arrows turn. When neither
+// gutter is clear, or the to-step is not wholly left (same column), it runs under the whole lane (each on
+// its own track below `floor`) from the right edge and climbs in the gutter before its to-step. Gutters
+// are measured from the rects (columns need not be equally spaced); `gap` is only the size unit: corner
+// radius, inset, track spacing, padding.
 // gap: the lane's unit gutter width (flowPlace's `unit`). Returns Map edgeId -> {d, mid: {x, y}} (mid: where its label sits).
 export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inset = gap * 0.025 } = {}) {
   need(rects instanceof Map && Array.isArray(edges), "rects must be a Map and edges an array");
@@ -265,7 +270,8 @@ export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inse
   const live = edges.filter((e) => rects.has(e.from) && rects.has(e.to));
 
   // Ports: forward arrows spread round the middle of the edge, by the far end's height; back arrows
-  // low on the edge (they come and go below the lane).
+  // low on the edge (their own group, on the from-step's left / to-step's right edge, or the same
+  // edges as forward ones on the under-the-lane fallback).
   const portY = new Map(); // `${edgeId}:out` | `${edgeId}:in` -> y
   const single = new Map(); // `${stepId}:out|in` -> the step's only forward arrow on that side
   function ports(side, own, other) {
@@ -321,6 +327,32 @@ export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inse
   const blocked = (y, x0, x1, skip) => [...rects].some(([id, r]) => !skip.includes(id)
     && r.x1 > Math.min(x0, x1) && r.x0 < Math.max(x0, x1) && y > r.y0 - pad && y < r.y1 + pad);
 
+  // Is the vertical run at x between y0 and y1 clear of every frame but `skip`?
+  const blockedVertical = (x, y0, y1, skip) => [...rects].some(([id, r]) => !skip.includes(id)
+    && r.y1 > Math.min(y0, y1) && r.y0 < Math.max(y0, y1) && x > r.x0 - pad && x < r.x1 + pad);
+
+  // The gutter track x of a back arrow that goes the short way (b wholly left of a), or null: the
+  // first of the two candidate gutters whose runs are clear. The track sits left of the gutter centre
+  // (the to-step's side), by a share of the gutter's width, and arrows in one gutter step further left.
+  // A back arrow's ports are low on both frames and a forward arrow's are mid-height, so a track left of
+  // the centre, where the forward arrows turn, crosses neither their vertical nor their horizontals.
+  const shortUsed = new Map(); // gutter centre -> back arrows so far
+  function backGutterX(e, a, b, ya, yb) {
+    if (b.x1 > a.x0 + 0.5) return null;
+    const after = gutterAfter(b);
+    const before = gutterBefore(a);
+    const candidates = [{ centre: b.x1 + after / 2, width: after }, { centre: a.x0 - before / 2, width: before }];
+    for (const { centre, width } of candidates) {
+      const key = Math.round(centre);
+      const gx = centre - Math.max(gap * 0.12, width * 0.3) - (shortUsed.get(key) || 0) * gap * 0.06;
+      const skip = [e.from, e.to];
+      if (blocked(ya, gx, a.x0, skip) || blocked(yb, b.x1, gx, skip) || blockedVertical(gx, ya, yb, skip)) continue;
+      shortUsed.set(key, (shortUsed.get(key) || 0) + 1);
+      return gx;
+    }
+    return null;
+  }
+
   // Tracks in each gutter: arrows that turn there, the longest climb nearest the frame it leaves.
   const plans = new Map();
   const turnAt = new Map(); // gutter key -> [edge]
@@ -329,10 +361,11 @@ export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inse
     const b = rects.get(e.to);
     const ya = portY.get(`${e.id}:out`);
     const yb = portY.get(`${e.id}:in`);
-    const plan = { e, a, b, ya, yb, detour: false };
+    const plan = { e, a, b, ya, yb, detour: false, backX: e.back ? backGutterX(e, a, b, ya, yb) : null };
     if (!e.back) plan.detour = blocked(yb, a.x1 + (gutterAfter(a) ?? gap) / 2, b.x0, [e.from, e.to]) || blocked(ya, a.x1, a.x1 + (gutterAfter(a) ?? gap) / 2, [e.from]);
     plans.set(e.id, plan);
-    if (e.back || plan.detour || Math.abs(ya - yb) > 0.5) {
+    // A short back arrow has its own gutter track and turns nothing at the from-step's right edge.
+    if (plan.backX === null && (e.back || plan.detour || Math.abs(ya - yb) > 0.5)) {
       const key = Math.round(a.x1);
       if (!turnAt.has(key)) turnAt.set(key, []);
       turnAt.get(key).push(plan);
@@ -362,7 +395,15 @@ export function flowRoutes(rects, edges, { gap, floor, radius = gap * 0.08, inse
     const tx = trackX.get(e.id) ?? a.x1 + (gutterAfter(a) ?? gap) / 2;
     let pts;
     let mid;
-    if (e.back || p.detour) {
+    if (p.backX !== null) {
+      const gx = p.backX;
+      const xa = a.x0 - inset;
+      const xb = b.x1 + inset;
+      pts = [[xa, ya], [gx, ya], [gx, yb], [xb, yb]];
+      if (Math.abs(ya - yb) > gap * 0.3) mid = { x: gx, y: (ya + yb) / 2 };
+      else if (xa - gx >= gx - xb) mid = { x: (xa + gx) / 2, y: ya };
+      else mid = { x: (gx + xb) / 2, y: yb };
+    } else if (e.back || p.detour) {
       const kx = Math.round(b.x0);
       const k = climbs.get(kx) || 0;
       climbs.set(kx, k + 1);

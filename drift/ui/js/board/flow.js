@@ -32,7 +32,7 @@ const HELP = [
   ["[ ]", "Previous / next board"],
   ["⌫", "Back to the list"],
   ["P", "Play the flow (new tab)"],
-  ["F", "Fit all steps"],
+  ["F", "Fit the lanes' width (top of the board)"],
   ["1", "Actual size (selected step, or centre)"],
   ["- =", "Zoom out / in"],
   ["I", "Show / hide board details"],
@@ -204,6 +204,8 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     pillExtras: [addBtn, playBtn],
     extraRects: () => lanes.map((l) => l.band).filter(Boolean),
     fitInset: 150,
+    fitRect: () => startView,
+    fitTip: "Fit lanes' width",
     onOpen: (id) => { const f = frames.get(id); if (f?.file) win.open(`/design/${f.file}`, "_blank", "noopener"); },
   });
   const unbind = keymap.bind({ p: () => play() }, "board");
