@@ -3,6 +3,7 @@
 // after success: the server's SSE "reload" reaches the view's data() handler.
 
 import { h } from "/ui/js/dom.js";
+import { laneOfFile, openUrl } from "/ui/js/board/view-url.js";
 
 const STATUSES = ["exploring", "approved", "finalised"];
 
@@ -112,7 +113,7 @@ export function entityActions(type, entity, { api, win = window, navigate, onBoa
       }
       : {
         label: "View selected file", key: "view", hint: "new tab", disabled: !entity.selected_file,
-        action: () => win.open(`/design/${entity.selected_file}`, "_blank", "noopener"),
+        action: () => win.open(openUrl(entity.selected_file, laneOfFile(entity, entity.selected_file)), "_blank", "noopener"),
       },
     "sep",
     { label: "Rename", key: "rename", action: attempt("rename", rename) },

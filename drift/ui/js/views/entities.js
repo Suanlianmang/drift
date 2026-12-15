@@ -8,6 +8,7 @@ import { entityActions } from "/ui/js/board/entity-actions.js";
 import { gridLayout, gridSlotAt } from "/ui/js/board/layout.js";
 import { openMenu } from "/ui/js/board/menu.js";
 import { createTile, entityThumb } from "/ui/js/board/tiles.js";
+import { laneOfFile } from "/ui/js/board/view-url.js";
 
 const HELP = [
   ["/", "Find"],
@@ -37,6 +38,10 @@ const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const metaOf = (e) => (e.steps ? count(e.steps.length, "step") : count(e.variants.length, "variant"));
 // A flow has no file of its own: its tile shows its first step's screen.
 const fileOf = (e) => (e.steps ? (e.steps[0]?.selected_file ?? null) : e.selected_file);
+// A screen's thumbnail is laid out at its selected variant's screen type size; a flow's (no lanes in
+// the list payload) falls back to the desktop default.
+const sizeOf = (e) => (e.lanes ? laneOfFile(e, fileOf(e)) : null);
+const sizeKey = (e) => { const s = sizeOf(e); return s ? `${s.width}x${s.height}` : ""; };
 const fieldsOf = (e) => ({ title: e.name, status: e.status, needsReview: Boolean(e.needs_review), meta: metaOf(e) });
 
 export function entityListView(entityType, label) {
@@ -65,14 +70,14 @@ export function entityListView(entityType, label) {
     function tileFor(e) {
       const id = itemId(e.id);
       const old = tiles.get(id);
-      if (old && old.file === fileOf(e)) {
+      if (old && old.file === fileOf(e) && old.size === sizeKey(e)) {
         old.entity = e;
         old.tile.update(fieldsOf(e));
         return old.tile;
       }
-      const rec = { file: fileOf(e), entity: e, rect: null };
+      const rec = { file: fileOf(e), size: sizeKey(e), entity: e, rect: null };
       rec.tile = createTile({
-        id, ...fieldsOf(e), thumb: entityThumb(fileOf(e), e.steps && !e.steps.length ? "no steps" : "no variant"),
+        id, ...fieldsOf(e), thumb: entityThumb(fileOf(e), e.steps && !e.steps.length ? "no steps" : "no variant", sizeOf(e)),
         // Reads rec.entity at click time: data() swaps in the fresh entity.
         onMore: (anchor) => openMenu({ anchor, keymap, items: entityActions(entityType, rec.entity, { api, navigate, onBoard: false }) }),
       });

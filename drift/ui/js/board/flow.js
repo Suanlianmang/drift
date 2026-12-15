@@ -17,6 +17,7 @@ import { aboutSection, conditionsSection, deltaLog, entityHead, noteHandlers, no
 import { flowGrid, flowPlace, flowRoutes } from "/ui/js/board/layout.js";
 import { LANE_GAP } from "/ui/js/board/lanes.js";
 import { openMenu } from "/ui/js/board/menu.js";
+import { openUrl } from "/ui/js/board/view-url.js";
 import { dotsIcon, externalIcon } from "/ui/js/icons.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -169,7 +170,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
       subtitle: `Step ${n} of ${steps().length} · ${lane?.name || ""}`,
       chips: [statusMark(step.status)],
       tools: [
-        file ? h("button", { type: "button", class: "sheet-btn", "data-tip": "Open in new tab", "data-key": "↵", "aria-label": "Open in new tab", onclick: () => win.open(`/design/${file}`, "_blank", "noopener") }, externalIcon()) : null,
+        file ? h("button", { type: "button", class: "sheet-btn", "data-tip": "Open in new tab", "data-key": "↵", "aria-label": "Open in new tab", onclick: () => win.open(openUrl(file, laneOf(typeId)), "_blank", "noopener") }, externalIcon()) : null,
         stepMore(step, n),
       ].filter(Boolean),
       sections: [
@@ -210,7 +211,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     fitInset: 150,
     fitRect: () => startView,
     fitTip: "Fit lanes' width",
-    onOpen: (id) => { const f = frames.get(id); if (f?.file) win.open(`/design/${f.file}`, "_blank", "noopener"); },
+    onOpen: (id) => { const f = frames.get(id); if (f?.file) win.open(openUrl(f.file, laneOf(typeOf(id))), "_blank", "noopener"); },
   });
   const unbind = keymap.bind({ p: () => play() }, "board");
 
@@ -253,7 +254,7 @@ export function createFlowBoard(container, { entity, deltas, api, keymap, naviga
     }
     const f = createFrame({
       id, file, caption: caption(step, n, lane), width: lane.width, height: lane.height, fixed: true, empty: !file, na,
-      sizeNote: "", tools: { onOpen: () => win.open(`/design/${file}`, "_blank", "noopener") },
+      sizeNote: "", tools: { onOpen: () => win.open(openUrl(file, lane), "_blank", "noopener") },
     });
     f.inert = false; // a missing step is still a step: select it
     f.note = !file; // but its note shrinks like a stub's when small on screen

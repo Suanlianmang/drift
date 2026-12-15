@@ -58,3 +58,10 @@ body { background: #e9e9ec; overflow: hidden; }
   color: var(--color-text-muted);
 }
 .play-missing b { color: var(--color-text); }
+
+/* view.html: the whole window is the stage (no bar). */
+.view-stage {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}

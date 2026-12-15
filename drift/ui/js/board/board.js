@@ -13,6 +13,7 @@ import { LANE_GAP, laneChoice, stackLanes, variantCaption } from "/ui/js/board/l
 import { LANE_PAD } from "/ui/js/board/arrange.js";
 import { FRAME_W, START_H } from "/ui/js/board/layout.js";
 import { openMenu } from "/ui/js/board/menu.js";
+import { openUrl } from "/ui/js/board/view-url.js";
 import { chooseVariant, saveVerdict, variantSheet, variantsSection } from "/ui/js/board/variant-sheet.js";
 import { createVariantStyles, keepingParamFocus } from "/ui/js/board/variant-styles.js";
 import { differences, differencesSection, loadedPage } from "/ui/js/board/variant-review.js";
@@ -170,7 +171,7 @@ export function createBoard(container, { entityType, entity, deltas, api, keymap
     glide();
   }
 
-  const openVariant = (v) => win.open(`/design/${v.file}`, "_blank", "noopener");
+  const openVariant = (v) => win.open(openUrl(v.file, laneOfVariant(v)), "_blank", "noopener");
 
   const selectVariant = (variant) => chooseVariant(api, variant, { win, rerender });
 

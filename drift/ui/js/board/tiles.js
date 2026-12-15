@@ -5,15 +5,23 @@ import { h } from "/ui/js/dom.js";
 import { dotsIcon } from "/ui/js/icons.js";
 
 const THUMB_W = 320;
+const THUMB_H = 200;
 const PAGE_W = 1440;
 const PAGE_H = 900;
 
-export function entityThumb(file, none = "no variant") {
+// `size` ({width, height}, the file's screen type) is how big the page is laid out; with none the
+// page is taken as 1440 x 900. It is scaled to fit inside the thumbnail and centred in it.
+export function entityThumb(file, none = "no variant", size = null) {
   if (!file) return h("div", { class: "tile-none" }, none);
+  const width = size ? size.width : PAGE_W;
+  const height = size ? size.height : PAGE_H;
+  const scale = Math.min(THUMB_W / width, THUMB_H / height);
   const iframe = h("iframe", { src: `/design/${file}`, loading: "lazy", tabIndex: -1, title: file });
-  iframe.style.width = `${PAGE_W}px`;
-  iframe.style.height = `${PAGE_H}px`;
-  iframe.style.transform = `scale(${THUMB_W / PAGE_W})`;
+  iframe.style.width = `${width}px`;
+  iframe.style.height = `${height}px`;
+  iframe.style.transform = `scale(${scale})`;
+  iframe.style.marginLeft = `${(THUMB_W - width * scale) / 2}px`;
+  iframe.style.marginTop = `${(THUMB_H - height * scale) / 2}px`;
   return iframe;
 }
 
